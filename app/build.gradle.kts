@@ -49,18 +49,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    testOptions {
-        // Each test in its own process, with the app's data cleared
-        // between tests by the orchestrator. This is load-bearing for
-        // the gesture suite: the tests reset the app by relaunching
-        // from the seed state, and the seemingly obvious in-test
-        // alternative — `pm clear` on our own package — force-stops
-        // the very process the instrumentation runs in and kills the
-        // test run ("Process crashed"). The orchestrator issues the
-        // clear from outside the app process, which is the only place
-        // it can safely be done.
-        execution = "ANDROIDX_TEST_ORCHESTRATOR"
-    }
 }
 
 dependencies {
@@ -78,6 +66,5 @@ dependencies {
     // in code and carries no view IDs for matchers to hold on to.
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:orchestrator:1.5.1")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
