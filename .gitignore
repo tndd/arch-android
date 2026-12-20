@@ -9,6 +9,11 @@ app/build/
 local.properties
 .buildtmp/
 
+# Signing keys are never committed; CI restores the shared debug
+# keystore from a GitHub Secret instead.
+*.keystore
+*.jks
+
 # Vendored AndroidX build inputs for the manual pipeline. Reproducible
 # from Google Maven; Gradle resolves the declared dependency instead.
 app/libs-manual/
