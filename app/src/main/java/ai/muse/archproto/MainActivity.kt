@@ -2512,6 +2512,14 @@ class MainActivity : Activity() {
      * and the tab-list drag carried the layout-managed row itself,
      * whose on-screen position is recomputed at every item swap —
      * the teleporting ("warp") motion the user reported.
+     *
+     * The ghost is added to the root last, but child order alone does
+     * not put it in front: ViewGroup draws children in Z order
+     * (elevation + translationZ), and the sidebar carries 10dp of
+     * elevation, the full-screen pages 12dp. At 8dp the ghost lost to
+     * both and flew BEHIND the sidebar (v16 on the device: visible
+     * over the page, hidden over the sidebar). Its elevation must
+     * stay above every sibling in the root — hence 24dp below.
      */
     private inner class MorphGhost(
         private val rowW: Int, private val rowH: Int,
@@ -2536,7 +2544,10 @@ class MainActivity : Activity() {
             bg.setColor(rowColor)
             bg.cornerRadius = dpF(10)
             background = bg
-            elevation = dpF(8)
+            // Above the sidebar (10dp) and the full-screen pages
+            // (12dp): Z order, not add order, decides what is in
+            // front among the root's children (see the class doc).
+            elevation = dpF(24)
             addView(tileFace, LayoutParams(tileW, tileH).apply {
                 gravity = Gravity.CENTER
             })
