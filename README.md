@@ -11,16 +11,26 @@ Android のシステム WebView の殻に載せた試作ブラウザ。
 
 ## ビルド
 
-通常環境では Gradle:
+正は Gradle＋GitHub Actions。push／PR のたびに CI が
+`./gradlew assembleDebug` で APK をビルドし、エミュレータで
+起動スモークテスト（インストールして起動し、起動直後に落ちない
+こと）まで確認する。APK は Actions の artifact から取得する。
+署名は CI が Secrets から復元する共有 debug 鍵で行うため、
+手動ビルドの APK と上書きインストール互換がある。
+
+通常環境のローカルでは:
 
     ./gradlew assembleDebug
 
-依存は AndroidX RecyclerView のみ。
+依存は AndroidX RecyclerView のみ（推移的依存は Gradle が解決する）。
 
-Gradle デーモンが使えない環境向けに、手動パイプライン
+Gradle デーモンが使えない環境（作者のビルド VM では loopback の
+事情でデーモンが起動しない）向けに、手動パイプライン
 （aapt2 → kotlinc → d8 → zipalign → apksigner）の `manual-build.sh`
-も用意している。その場合は AndroidX の AAR を展開した
-`app/libs-manual/` が別途必要になる（手順はスクリプト冒頭のコメント参照）。
+も残しているが、こちらは予備という位置づけ。その場合は AndroidX の
+AAR を展開した `app/libs-manual/` が別途必要になる（手順はスクリプト
+冒頭のコメント参照）。この VM では Gradle が動かないため、検証は
+push → CI の結果が正になる。
 
 ## 版の履歴について
 

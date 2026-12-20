@@ -1,0 +1,520 @@
+package ai.muse.archproto
+
+import android.content.Intent
+import android.graphics.Point
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import java.io.FileInputStream
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Gesture journey tests: the six gesture paths that kept breaking on
+ * the real device, driven black-box through UiAutomator — real input
+ * events through the same pipeline a finger uses — with every verdict
+ * read back from the app's own persisted state file (via run-as; the
+ * debug build is debuggable) plus on-screen checks where the screen
+ * itself is the claim.
+ *
+ * Two gesture instruments:
+ * - UiDevice.swipe for the plain swipes (sidebar summon, row reveals,
+ *   the address pill): a fast down-move-up is all those handlers read.
+ * - A hand-injected MotionEvent stream for the long-press drags:
+ *   UiDevice's stock drag starts moving immediately, but both drag
+ *   systems in this app arm on the framework long-press (the tab
+ *   list's ItemTouchHelper, the tiles' OnLongClickListener), and a
+ *   finger that moves before the long-press timeout turns the press
+ *   into a scroll instead. So the stream holds still past the timeout
+ *   first, then travels in small steps — the shape of a real hold.
+ *
+ * Waiting is always "poll until the state/screen says so", never a
+ * fixed sleep long enough to hope. Every test starts from the seed
+ * state, arranged from OUTSIDE the app: the CI driver runs each test
+ * method as its own `am instrument` invocation and issues
+ * `pm clear` on the app package between runs, while no test process
+ * is alive. The clear cannot be done from inside a test — the
+ * instrumentation runs in the app's own process, so clearing our own
+ * package force-stops the test itself ("Process crashed"). The
+ * AndroidX Test Orchestrator was tried for the same job and, under
+ * this AGP/UTP combination, never got as far as listing the tests
+ * (its services APK was never installed and its shell executor
+ * aborted), so the driver-level split is the mechanism that works.
+ *
+ * What this layer proves: each gesture is accepted, moves what it
+ * should, and lands the state where the spec says. What it cannot
+ * prove: how the drag feels under a real finger on the Fold — the
+ * emulator's touch path is not the device's, so the final call on
+ * feel stays with the real device.
+ */
+class GestureJourneyTest {
+
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private lateinit var device: UiDevice
+
+    private val density: Float
+        get() = instrumentation.targetContext.resources.displayMetrics.density
+    private val rowHPx: Int get() = (50 * density).toInt() // tabRowH in MainActivity
+
+    @Before
+    fun setUp() {
+        device = UiDevice.getInstance(instrumentation)
+    }
+
+    // ---- Shell / state plumbing -------------------------------------------
+
+    private fun shell(cmd: String): String {
+        val pfd = instrumentation.uiAutomation.executeShellCommand(cmd)
+        return try {
+            FileInputStream(pfd.fileDescriptor).bufferedReader().readText()
+        } finally {
+            pfd.close()
+        }
+    }
+
+    private fun readState(): JSONObject? = try {
+        val raw = shell("run-as $PKG cat files/arch-state.json")
+        if (raw.isBlank()) null else JSONObject(raw)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun awaitState(
+        desc: String,
+        timeoutMs: Long = 20_000,
+        cond: (JSONObject) -> Boolean
+    ): JSONObject {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var last: JSONObject? = null
+        while (SystemClock.uptimeMillis() < deadline) {
+            val s = readState()
+            if (s != null) {
+                last = s
+                if (cond(s)) return s
+            }
+            SystemClock.sleep(300)
+        }
+        fail("Timed out waiting for state [$desc]. Last state: $last")
+        throw AssertionError("unreachable")
+    }
+
+    /** True if the condition held within the timeout (no failure raised). */
+    private fun stateBecomes(timeoutMs: Long, cond: (JSONObject) -> Boolean): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            val s = readState()
+            if (s != null && cond(s)) return true
+            SystemClock.sleep(300)
+        }
+        return false
+    }
+
+    private fun space(state: JSONObject): JSONObject {
+        val spaces = state.getJSONArray("spaces")
+        val currentId = state.getLong("currentSpaceId")
+        for (i in 0 until spaces.length()) {
+            val s = spaces.getJSONObject(i)
+            if (s.getLong("id") == currentId) return s
+        }
+        return spaces.getJSONObject(0)
+    }
+
+    private fun tabsOf(state: JSONObject): List<JSONObject> {
+        val tabs = space(state).getJSONArray("tabs")
+        return (0 until tabs.length()).map { tabs.getJSONObject(it) }
+    }
+
+    /** URLs of the current space's tabs, in state order (pinned included). */
+    private fun tabUrls(state: JSONObject): List<String> =
+        tabsOf(state).map { it.getString("url") }
+
+    private fun unpinnedUrls(state: JSONObject): List<String> =
+        tabsOf(state).filter { !it.optBoolean("pinned", false) }.map { it.getString("url") }
+
+    private fun activeTabUrl(state: JSONObject): String? {
+        val activeId = space(state).getLong("activeTabId")
+        return tabsOf(state).firstOrNull { it.getLong("id") == activeId }?.getString("url")
+    }
+
+    private fun favoriteUrls(state: JSONObject): List<String> {
+        val favs = space(state).getJSONArray("favorites")
+        return (0 until favs.length()).map { favs.getJSONObject(it).getString("url") }
+    }
+
+    private fun archiveUrls(state: JSONObject): List<String> {
+        val arch = state.optJSONArray("archive") ?: return emptyList()
+        return (0 until arch.length()).map { arch.getJSONObject(it).getString("url") }
+    }
+
+    // ---- Launch / sidebar plumbing -----------------------------------------
+
+    private fun resetAndLaunch() {
+        // No data clearing here: the CI driver cleared the app's data
+        // (pm clear) before this test's instrument run started, so
+        // the launch below is a genuine first launch onto the seed.
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ctx.startActivity(intent)
+        assertTrue(
+            "app window did not appear",
+            device.wait(Until.hasObject(By.pkg(PKG).depth(0)), 15_000)
+        )
+        // The seed page's first finish persists the state file; its
+        // presence is the "app is really up" signal the tests build on.
+        awaitState("seed state written", 30_000) { true }
+    }
+
+    private fun onScreen(obj: UiObject2?): Boolean =
+        obj != null && obj.visibleBounds.width() > 0 && obj.visibleBounds.height() > 0
+
+    private fun awaitObject(
+        desc: String,
+        timeoutMs: Long = 15_000,
+        finder: () -> UiObject2?
+    ): UiObject2 {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            val obj = finder()
+            if (onScreen(obj)) return obj!!
+            SystemClock.sleep(250)
+        }
+        fail("Timed out waiting for UI [$desc]")
+        throw AssertionError("unreachable")
+    }
+
+    private fun awaitCondition(desc: String, timeoutMs: Long = 15_000, cond: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (cond()) return
+            SystemClock.sleep(250)
+        }
+        fail("Timed out waiting for condition [$desc]")
+    }
+
+    private fun addressField(): UiObject2? =
+        device.findObject(By.clazz("android.widget.EditText"))
+
+    private fun openSidebar() {
+        val w = device.displayWidth
+        val h = device.displayHeight
+        device.swipe((w * 0.15).toInt(), h / 2, (w * 0.65).toInt(), h / 2, 20)
+        awaitObject("sidebar open") { addressField() }
+    }
+
+    private fun tabRecycler(): UiObject2 =
+        awaitObject("tab list") {
+            device.findObject(By.clazz("androidx.recyclerview.widget.RecyclerView"))
+        }
+
+    /** Centre of the index-th visible row of the tab list. */
+    private fun rowCenter(index: Int): Point {
+        val b = tabRecycler().visibleBounds
+        return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
+    }
+
+    // ---- The hand-injected long-press drag ---------------------------------
+
+    private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
+        val ev = MotionEvent.obtain(
+            downTime, SystemClock.uptimeMillis(), action, x, y, 0
+        )
+        instrumentation.uiAutomation.injectInputEvent(ev, true)
+        ev.recycle()
+    }
+
+    /**
+     * Hold still until the framework long-press arms (its timeout is
+     * 400 ms; 900 leaves margin), then travel in small steps, then
+     * release — the temporal shape of a real finger's drag.
+     */
+    private fun longPressDrag(x1: Int, y1: Int, x2: Int, y2: Int) {
+        val downTime = SystemClock.uptimeMillis()
+        inject(MotionEvent.ACTION_DOWN, x1.toFloat(), y1.toFloat(), downTime)
+        SystemClock.sleep(900)
+        val steps = 28
+        for (i in 1..steps) {
+            inject(
+                MotionEvent.ACTION_MOVE,
+                x1 + (x2 - x1) * i / steps.toFloat(),
+                y1 + (y2 - y1) * i / steps.toFloat(),
+                downTime
+            )
+            SystemClock.sleep(25)
+        }
+        inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
+    }
+
+    // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------
+
+    @Test
+    fun pageSwipes_summonSidebar_and_newTabOnce() {
+        resetAndLaunch()
+
+        // The sidebar starts off-screen: its address field has no
+        // visible bounds.
+        assertFalse("sidebar should start closed", onScreen(addressField()))
+
+        // Rightward swipe on the page summons it.
+        openSidebar()
+
+        // A tap on the scrim (the strip right of the sidebar) closes it.
+        device.click((device.displayWidth * 0.93).toInt(), device.displayHeight / 2)
+        awaitCondition("sidebar closed") { !onScreen(addressField()) }
+
+        // Leftward swipe: the new page is dragged in and commits past
+        // the threshold — a new example.com tab appears and activates.
+        val w = device.displayWidth
+        val h = device.displayHeight
+        device.swipe((w * 0.85).toInt(), h / 2, (w * 0.15).toInt(), h / 2, 25)
+        val afterFirst = awaitState("swipe-created tab") { s ->
+            tabUrls(s).size == 6 && activeTabUrl(s) == "https://example.com/"
+        }
+        assertEquals(6, tabUrls(afterFirst).size)
+
+        // The guard: the swipe-created tab refuses to spawn another
+        // until it has been navigated somewhere. A second left swipe
+        // must leave the tab count exactly where it was.
+        SystemClock.sleep(1_000)
+        device.swipe((w * 0.85).toInt(), h / 2, (w * 0.15).toInt(), h / 2, 25)
+        SystemClock.sleep(1_500)
+        val afterSecond = readState()
+        assertTrue("state readable after second swipe", afterSecond != null)
+        assertEquals(
+            "repeated left swipe must not pile up tabs",
+            6, tabUrls(afterSecond!!).size
+        )
+    }
+
+    // ---- 2. Long-press drag reorders the tab list ---------------------------
+
+    @Test
+    fun tabDrag_reordersList() {
+        resetAndLaunch()
+        openSidebar()
+
+        val before = awaitState("seed order") { true }
+        assertEquals(
+            listOf(URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(before)
+        )
+
+        // Drag the first row down onto the third row. The drop point
+        // sits BELOW the third row's centre on purpose: ItemTouchHelper
+        // swaps when the dragged row's centre PASSES the target's
+        // centre, and the first CI run landed exactly on the centre —
+        // only the first swap fired and the row moved a single place.
+        val src = rowCenter(0)
+        val dst = rowCenter(2)
+        longPressDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("reordered list") { s ->
+            unpinnedUrls(s) == listOf(URL_MOON, URL_GOOGLE, URL_ORION, URL_ZIGZAG)
+        }
+        assertEquals(
+            listOf(URL_MOON, URL_GOOGLE, URL_ORION, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+    }
+
+    // ---- 3. Tab dragged onto the favorites grid registers (copy) ------------
+
+    @Test
+    fun tabDrag_ontoFavoritesGrid_registersFavorite_tabStays() {
+        resetAndLaunch()
+        openSidebar()
+
+        // The Gmail tile's label sits inside the favorites grid; the
+        // dragged row's centre landing there is the drop.
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.text("Gmail")) }
+        val target = Point(gmail.visibleBounds.centerX(), gmail.visibleBounds.centerY())
+
+        // Drag the Moon row (list index 1) up onto the grid.
+        val src = rowCenter(1)
+        longPressDrag(src.x, src.y, target.x, target.y)
+
+        val after = awaitState("favorite registered") { s ->
+            URL_MOON in favoriteUrls(s)
+        }
+        assertEquals(5, favoriteUrls(after).size)
+        assertTrue("the tab itself stays (a copy)", URL_MOON in tabUrls(after))
+    }
+
+    // ---- 4. Favorite tile dragged onto the list moves (not a copy) ----------
+
+    @Test
+    fun favoriteDrag_ontoList_movesToTab() {
+        resetAndLaunch()
+        openSidebar()
+
+        val claude = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
+        val rv = tabRecycler().visibleBounds
+        longPressDrag(src.x, src.y, rv.centerX(), rv.centerY())
+
+        val after = awaitState("favorite moved to a tab") { s ->
+            URL_CLAUDE !in favoriteUrls(s) && URL_CLAUDE in tabUrls(s)
+        }
+        assertEquals(3, favoriteUrls(after).size)
+        assertEquals(6, tabUrls(after).size)
+        // Opening the favorite as a tab closes the sidebar behind it.
+        awaitCondition("sidebar closed after the move") { !onScreen(addressField()) }
+    }
+
+    // ---- 5. Row swipes reveal the buttons; archive lands in history ---------
+
+    @Test
+    fun rowSwipes_revealButtons_pinAndArchive() {
+        resetAndLaunch()
+        openSidebar()
+
+        // -- Right swipe reveals pin / favorite; tapping pin pins. --
+        val seed = awaitState("seed") { true }
+        val zigzagIndex = unpinnedUrls(seed).indexOf(URL_ZIGZAG)
+        assertTrue("zigzag row present", zigzagIndex >= 0)
+        revealAndTap(zigzagIndex, rightward = true) // pin button
+        awaitState("zigzag pinned") { s ->
+            tabsOf(s).first { it.getString("url") == URL_ZIGZAG }
+                .optBoolean("pinned", false)
+        }
+
+        // -- Left swipe reveals archive; tapping it archives. --
+        // The tab archived here is Moon (index 1), not the last row:
+        // the sidebar's floating New Tab button overlaps the bottom
+        // row's right end (measured on screen at [116,569][250,618]
+        // against the last row's [16,570][252,620]), so a tap aimed
+        // at the last row's archive button lands on New Tab instead —
+        // which is exactly what the state showed (a fresh
+        // example.com tab) in three consecutive CI runs.
+        assertTrue("sidebar still open after pinning", onScreen(addressField()))
+        val now = awaitState("post-pin state") { true }
+        val moonIndex = unpinnedUrls(now).indexOf(URL_MOON)
+        assertTrue("moon row present", moonIndex >= 0)
+        revealAndTap(moonIndex, rightward = false) // archive button
+        val after = awaitState("moon archived") { s ->
+            URL_MOON in archiveUrls(s) && URL_MOON !in tabUrls(s)
+        }
+        assertEquals(listOf(URL_MOON), archiveUrls(after))
+    }
+
+    /**
+     * Swipe a row open in the given direction, then tap the revealed
+     * button at the x the lambda computes from the list's bounds (the
+     * tap's y is the row's centre). The buttons live under the row's
+     * face, so a successful tap is itself the proof of the reveal:
+     * if the face were still covering them, the tap would land on the
+     * face instead and the caller's state wait would time out.
+     */
+    /**
+     * Swipe a row open and tap the revealed action button.
+     *
+     * The tap is a coordinate computed from the app's own layout
+     * constants (read from MainActivity): a rightward reveal snaps
+     * the face to +144dp, exposing two 72dp buttons — pin first, its
+     * centre at rowLeft + 36dp; a leftward reveal snaps to −84dp,
+     * one archive button centred at rowRight − 42dp.
+     *
+     * Finding the button by its label in the UI tree was tried and
+     * abandoned: every row carries a hidden button layer whose
+     * visibleBounds UiAutomator reports at full size even while the
+     * face covers it (bounds account for clipping, not occlusion),
+     * so the search kept returning other rows' buried buttons and
+     * the click selected their tabs instead. The state assertion
+     * after the tap is the verdict on whether it landed.
+     */
+    private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
+        val b = tabRecycler().visibleBounds
+        val center = rowCenter(rowIndex)
+        // The travel is clamped INSIDE the row's bounds. On the CI
+        // emulator's small 320px-wide screen, the unclamped start of
+        // the leftward swipe landed past the row's right edge, on the
+        // scrim — and the page underneath read the whole motion as
+        // its own left-swipe new-tab gesture and created a tab. The
+        // hierarchy dump of that failure is what showed the sidebar
+        // open, the row unrevealed, and the swipe's start point
+        // outside the row.
+        // The leftward swipe also starts clear of the row's right
+        // end: the row's ✕ (close) button sits there, and a stream
+        // that starts on the ✕ is consumed by the button — the face
+        // never sees it and no reveal happens (also from CI state:
+        // the tap after such a swipe simply re-selected the row).
+        if (rightward) {
+            device.swipe(
+                maxOf(center.x - 100, b.left + 8), center.y,
+                minOf(center.x + 200, b.right - 8), center.y, 18
+            )
+        } else {
+            device.swipe(
+                center.x + 40, center.y,
+                maxOf(center.x - 200, b.left + 8), center.y, 18
+            )
+        }
+        // The settle animation is 160 ms in the app (and scaled to
+        // zero on the CI emulator); this waits for the face to come
+        // to rest, not for state — the state assertions do that.
+        SystemClock.sleep(700)
+        if (rightward) {
+            device.click(b.left + (36 * density).toInt(), center.y)
+        } else {
+            device.click(b.right - (42 * density).toInt(), center.y)
+        }
+    }
+
+    // ---- 6. Address-pill swipe opens the history page ------------------------
+
+    @Test
+    fun pillSwipe_opensHistoryPage() {
+        resetAndLaunch()
+        openSidebar()
+
+        // Make one real visit so the history has a row to show: tap
+        // the YouTube favorite (loads in the active tab and records).
+        val youtube = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
+        youtube.click()
+        val visited = awaitState("visit recorded in history", 30_000) { s ->
+            s.optJSONArray("history")?.length()?.let { it >= 1 } == true
+        }
+        val visitedHost = android.net.Uri.parse(
+            visited.getJSONArray("history").getJSONObject(0).getString("url")
+        ).host ?: ""
+
+        openSidebar()
+
+        // Rightward swipe across the address pill, finger-tracked like
+        // the new-page drag: past ~35% of the width it commits.
+        val pill = awaitObject("address pill") { addressField() }
+        val pb = pill.visibleBounds
+        device.swipe(
+            pb.left + 40, pb.centerY(),
+            (device.displayWidth * 0.62).toInt(), pb.centerY(), 25
+        )
+
+        // The history page is up: its archive toggle exists only there.
+        awaitObject("history page open") { device.findObject(By.text("アーカイブ")) }
+        // And the recorded visit is listed (its URL line carries the host).
+        if (visitedHost.isNotEmpty()) {
+            awaitObject("history row for the visit") {
+                device.findObject(By.textContains(visitedHost))
+            }
+        }
+    }
+
+    private companion object {
+        const val PKG = "ai.muse.archproto"
+        const val URL_ORION = "https://www.google.com/search?q=github+orion"
+        const val URL_MOON = "https://www.moonofalabama.org/"
+        const val URL_GOOGLE = "https://www.google.com/"
+        const val URL_ZIGZAG = "https://github.com/ZigaoWang/zigzag"
+        const val URL_CLAUDE = "https://claude.ai/"
+    }
+}

@@ -14,6 +14,21 @@
 # core 1.12.0 and their POM dependency closure); they are build inputs,
 # not sources, and are gitignored.
 #
+# v14 WARNING — KMP metadata jars: androidx.collection and
+# androidx.annotation were once vendored as their Kotlin-multiplatform
+# ROOT artifacts, which contain only .knm metadata and no .class files
+# at all. d8 accepted the empty jars silently, so every build from v10
+# to v12 shipped without androidx.collection.SimpleArrayMap (and the
+# whole androidx.annotation / androidx.arch.core sets) and died at
+# startup in RecyclerView.<init> with NoClassDefFoundError. The
+# vendored set now uses the plain artifacts (collection 1.1.0 JAR,
+# annotation 1.2.0 JAR) and adds the previously missing arch-core
+# 2.2.0 (core-common / core-runtime, referenced by LifecycleRegistry)
+# and core-ktx 1.5.0 (declared runtime dep of poolingcontainer). Two
+# gates below make this class of failure a build error: every vendored
+# jar must contain real .class files, and every class of every
+# vendored jar must be defined in the finished APK's dex.
+#
 # Usage: ./manual-build.sh <versionCode> <versionName> <output.apk>
 set -euo pipefail
 
@@ -79,6 +94,19 @@ if [ -d "$LIBS/jars" ]; then
   done
 fi
 
+# Gate (v14): every vendored jar fed to d8 must contain real .class
+# files. A Kotlin-multiplatform root artifact contains only .knm
+# metadata; feeding one cost v10-v12 the whole androidx.collection
+# set and killed the app at startup (see header). Fail here, naming
+# the jar, instead of discovering it on a device.
+for j in "${LIBJARS[@]}"; do
+  n=$(unzip -Z1 "$j" '*.class' 2>/dev/null | grep -c . || true)
+  if [ "$n" -eq 0 ]; then
+    echo "ERROR: vendored jar contains no .class files: $j" >&2
+    exit 1
+  fi
+done
+
 "$BT/aapt2" link -o "$WORK/base.apk" --manifest "$WORK/AndroidManifest.xml" \
   -I "$AJ" --output-text-symbols "$WORK/R.txt" "${APP_RES[@]}" "${RESZIPS[@]}"
 
@@ -127,5 +155,39 @@ grep -q 'android:dataExtractionRules' <<<"$XMLTREE"
 grep -q 'android:fullBackupContent' <<<"$XMLTREE"
 unzip -l "$OUT" | grep -q 'res/xml/data_extraction_rules.xml'
 unzip -l "$OUT" | grep -q 'res/xml/backup_rules.xml'
+# Gate (v14): every class of every vendored dependency jar must be
+# DEFINED in the finished APK's dex (all dex files). d8 without
+# shrinking keeps all input classes, so anything missing here means
+# the jar that was supposed to provide it did not really contain it —
+# exactly the v10-v12 startup death (NoClassDefFoundError:
+# androidx/collection/SimpleArrayMap in RecyclerView.<init>), which
+# badging/signature checks cannot see. Fail the build instead.
+if [ "${#LIBJARS[@]}" -gt 0 ]; then
+  python3 - "$WORK/required-classes.txt" "${LIBJARS[@]}" <<'PYEOF'
+import sys, zipfile
+req = set()
+for j in sys.argv[2:]:
+    with zipfile.ZipFile(j) as z:
+        for n in z.namelist():
+            if n.endswith('.class') and not n.startswith('META-INF/') \
+                    and n != 'module-info.class':
+                req.add('L' + n[:-len('.class')])
+with open(sys.argv[1], 'w') as f:
+    f.write('\n'.join(sorted(req)) + '\n')
+PYEOF
+  : > "$WORK/defined-classes.txt"
+  for d in $(unzip -Z1 "$OUT" '*.dex'); do
+    unzip -p "$OUT" "$d" > "$WORK/one.dex"
+    "$BT/dexdump" "$WORK/one.dex" | grep -oE "Class descriptor  : 'L[^']*'" \
+      | sed "s/^Class descriptor  : '//; s/;'\$//" >> "$WORK/defined-classes.txt"
+  done
+  LC_ALL=C sort -u "$WORK/defined-classes.txt" -o "$WORK/defined-classes.txt"
+  MISSING="$(LC_ALL=C comm -23 "$WORK/required-classes.txt" "$WORK/defined-classes.txt")"
+  if [ -n "$MISSING" ]; then
+    echo "ERROR: dependency classes missing from final dex:" >&2
+    head -20 <<<"$MISSING" >&2
+    exit 1
+  fi
+fi
 head -3 <<<"$BADGING"
 echo "BUILT: $OUT ($(stat -c%s "$OUT") bytes)"
