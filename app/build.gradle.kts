@@ -20,6 +20,7 @@ android {
         targetSdk = 34
         versionCode = 15
         versionName = "0.1-prototype.15"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -58,4 +59,12 @@ dependencies {
     // where the v11 startup crash came from (androidx.collection was
     // missing from the dex). Declaring the dependency here is the fix.
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+
+    // Gesture journey tests (androidTest): black-box, driven through
+    // UiAutomator exactly like a finger, with verdicts read back from
+    // the app's own state file. No Espresso: the UI is built entirely
+    // in code and carries no view IDs for matchers to hold on to.
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
