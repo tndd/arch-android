@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Backup / transfer exclusions for API 31+ (the manifest also sets
+  allowBackup="false"; these rules are the second layer, and they
+  keep the state file out of device-to-device transfer, which
+  allowBackup alone does not govern on newer Android).
+
+  The state file is the user's whole browsing state in one JSON.
+  A cloud-restored copy of it once came back on reinstall after the
+  user had already wiped the app, resurrecting data they believed
+  deleted; the crash report is a diagnostic scratch file and has no
+  business travelling either. Nothing else lives in filesDir.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="arch-state.json" />
+        <exclude domain="file" path="arch-state.json.tmp" />
+        <exclude domain="file" path="arch-state.corrupt.json" />
+        <exclude domain="file" path="arch-crash.txt" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="arch-state.json" />
+        <exclude domain="file" path="arch-state.json.tmp" />
+        <exclude domain="file" path="arch-state.corrupt.json" />
+        <exclude domain="file" path="arch-crash.txt" />
+    </device-transfer>
+</data-extraction-rules>

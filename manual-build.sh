@@ -48,6 +48,22 @@ sed -e 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android">|
 grep -q 'versionCode' "$WORK/AndroidManifest.xml"
 grep -q 'android:minSdkVersion="26"' "$WORK/AndroidManifest.xml"
 grep -q 'android:targetSdkVersion="34"' "$WORK/AndroidManifest.xml"
+# The backup opt-out lives in the project manifest itself; make sure
+# it is present in the copy being linked (a silent drop would quietly
+# resurrect the backup-restore path — see the post-sign gate below).
+grep -q 'android:allowBackup="false"' "$WORK/AndroidManifest.xml"
+grep -q 'android:dataExtractionRules="@xml/data_extraction_rules"' "$WORK/AndroidManifest.xml"
+grep -q 'android:fullBackupContent="@xml/backup_rules"' "$WORK/AndroidManifest.xml"
+
+# The app's own resources (the backup-rule XML files since v12, the
+# first app resources this project has). Compiled and linked exactly
+# like the diag probe's; without this the @xml/ references in the
+# manifest would not resolve at link time.
+APP_RES=()
+if [ -d "$PROJ/app/src/main/res" ]; then
+  "$BT/aapt2" compile --dir "$PROJ/app/src/main/res" -o "$WORK/app-res.zip"
+  APP_RES=("$WORK/app-res.zip")
+fi
 
 LIBJARS=()
 RESZIPS=()
@@ -64,7 +80,7 @@ if [ -d "$LIBS/jars" ]; then
 fi
 
 "$BT/aapt2" link -o "$WORK/base.apk" --manifest "$WORK/AndroidManifest.xml" \
-  -I "$AJ" --output-text-symbols "$WORK/R.txt" "${RESZIPS[@]}"
+  -I "$AJ" --output-text-symbols "$WORK/R.txt" "${APP_RES[@]}" "${RESZIPS[@]}"
 
 # Per-library R classes (see genlibR.py), compiled with javac and jarred
 # for d8, which does not accept class directories.
@@ -99,5 +115,17 @@ cp "$WORK/base.apk" "$WORK/app.apk"
 BADGING="$("$BT/aapt" dump badging "$OUT")"
 grep -q "^sdkVersion:'26'$" <<<"$BADGING"
 grep -q "^targetSdkVersion:'34'$" <<<"$BADGING"
+# Gate (v12): the backup opt-out must survive into the finished APK —
+# allowBackup=false in the binary manifest, and both rule files
+# present as compiled resources. If any of these silently dropped
+# out, a reinstalled app could again inherit a cloud-restored state
+# file (the path behind the v10/v11 startup deaths not being cured
+# by reinstalling).
+XMLTREE="$("$BT/aapt" dump xmltree "$OUT" AndroidManifest.xml)"
+grep 'android:allowBackup' <<<"$XMLTREE" | grep -q '0x0'
+grep -q 'android:dataExtractionRules' <<<"$XMLTREE"
+grep -q 'android:fullBackupContent' <<<"$XMLTREE"
+unzip -l "$OUT" | grep -q 'res/xml/data_extraction_rules.xml'
+unzip -l "$OUT" | grep -q 'res/xml/backup_rules.xml'
 head -3 <<<"$BADGING"
 echo "BUILT: $OUT ($(stat -c%s "$OUT") bytes)"

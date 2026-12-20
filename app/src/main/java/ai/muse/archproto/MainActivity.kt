@@ -119,6 +119,108 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---- Crash reporter (last resort, v12) ------------------------------
+    // An uncaught exception anywhere writes its stack trace to a file
+    // before the process dies, and the next launch shows that file
+    // before building the normal UI (see onCreate). This exists because
+    // a startup crash otherwise leaves the user with nothing but the
+    // system's "this app has a bug" dialog and no way to read what
+    // actually happened on the device itself. It cannot prevent the
+    // crash it reports; it only makes the crash legible after the fact.
+    private val crashFile: File get() = File(filesDir, "arch-crash.txt")
+    private var crashReportShown = false
+
+    private fun installCrashReporter() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous is CrashReporter) return
+        Thread.setDefaultUncaughtExceptionHandler(CrashReporter(previous))
+    }
+
+    private inner class CrashReporter(
+        private val previous: Thread.UncaughtExceptionHandler?
+    ) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(t: Thread, e: Throwable) {
+            try {
+                val trace = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(trace))
+                crashFile.writeText(
+                    "thread: ${t.name}\ntime: ${java.util.Date()}\n\n$trace"
+                )
+            } catch (_: Exception) {
+                // Best-effort: reporting must never mask the real crash.
+            }
+            // Hand over to the handler that was in place before this
+            // one (on Android, the runtime's, which records the crash
+            // and kills the process) so the death itself is unchanged.
+            if (previous != null) {
+                previous.uncaughtException(t, e)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }
+    }
+
+    private fun readPendingCrash(): String? {
+        return try {
+            if (crashFile.exists()) {
+                crashFile.readText().takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // Shown instead of the normal UI when a crash report is waiting.
+    // Nothing of the app exists yet at this point (no state, no
+    // WebView), so this screen is built from plain framework views
+    // only. Continuing deletes the report and runs the normal startup;
+    // leaving with Back keeps the file, so the report reappears on
+    // the next launch.
+    private fun showCrashReport(report: String, onContinue: () -> Unit) {
+        crashReportShown = true
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(sbBg)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        page.addView(TextView(this).apply {
+            text = "前回のクラッシュレポート"
+            setTextColor(textMain)
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        val scroll = ScrollView(this)
+        scroll.addView(TextView(this).apply {
+            text = report
+            setTextColor(muted)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        })
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(TextView(this).apply {
+            text = "このまま起動する"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = rounded(accent, 22)
+            setPadding(0, dp(12), 0, dp(12))
+            setOnClickListener {
+                try {
+                    crashFile.delete()
+                } catch (_: Exception) {
+                    // If the delete fails the report will simply be
+                    // shown once more on the next launch.
+                }
+                crashReportShown = false
+                onContinue()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        setContentView(page)
+    }
+
     // ---- Views ------------------------------------------------------------
     private lateinit var root: FrameLayout
     private lateinit var webView: WebView
@@ -150,9 +252,25 @@ class MainActivity : Activity() {
     private var sidebarOpen = false
     private var uiReady = false
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashReporter()
+        // If a previous run died on an uncaught exception, its stack
+        // trace is waiting in a file. Show it before building anything:
+        // the fault may live in the normal startup path itself, and the
+        // trace is the only evidence the device can offer. The normal
+        // startup runs only when no report is waiting, or when the
+        // user has read the report and chosen to continue.
+        val pendingCrash = readPendingCrash()
+        if (pendingCrash != null) {
+            showCrashReport(pendingCrash) { startApp() }
+            return
+        }
+        startApp()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun startApp() {
         state = loadState()
 
         root = FrameLayout(this)
@@ -301,6 +419,9 @@ class MainActivity : Activity() {
     // so tab state survives; only the sidebar width follows the new size.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // While the crash report screen is up, the sidebar does not
+        // exist yet; the normal startup builds it at the right size.
+        if (!::sidebar.isInitialized) return
         sidebarWidth = computeSidebarWidth()
         sidebar.layoutParams = FrameLayout.LayoutParams(sidebarWidth, -1)
         if (!sidebarOpen) sidebar.translationX = -sidebarWidth.toFloat()
@@ -508,6 +629,12 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // On the crash report screen nothing else exists yet; Back
+        // just leaves (the report stays on file for the next launch).
+        if (crashReportShown) {
+            super.onBackPressed()
+            return
+        }
         when {
             isHistoryPageShown() -> hideHistoryPage()
             isSettingsPageShown() -> hideSettingsPage()
