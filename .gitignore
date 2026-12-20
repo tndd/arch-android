@@ -20,3 +20,6 @@ app/libs-manual/
 
 # The build report lives in the author's workspace only.
 BUILD-REPORT.md
+
+# Device Run (DDP) result downloads; kept locally / as workflow artifacts.
+device-run-results/
