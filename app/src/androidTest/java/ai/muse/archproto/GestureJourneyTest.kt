@@ -309,10 +309,14 @@ class GestureJourneyTest {
             unpinnedUrls(before)
         )
 
-        // Drag the first row down onto the third row.
+        // Drag the first row down onto the third row. The drop point
+        // sits BELOW the third row's centre on purpose: ItemTouchHelper
+        // swaps when the dragged row's centre PASSES the target's
+        // centre, and the first CI run landed exactly on the centre —
+        // only the first swap fired and the row moved a single place.
         val src = rowCenter(0)
         val dst = rowCenter(2)
-        longPressDrag(src.x, src.y, dst.x, dst.y)
+        longPressDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
 
         val after = awaitState("reordered list") { s ->
             unpinnedUrls(s) == listOf(URL_MOON, URL_GOOGLE, URL_ORION, URL_ZIGZAG)
@@ -378,21 +382,18 @@ class GestureJourneyTest {
         val seed = awaitState("seed") { true }
         val zigzagIndex = unpinnedUrls(seed).indexOf(URL_ZIGZAG)
         assertTrue("zigzag row present", zigzagIndex >= 0)
-        revealAndTap(zigzagIndex, rightward = true) { b ->
-            b.left + (35 * density).toInt() // first action button, at the row's left end
-        }
+        revealAndTap(zigzagIndex, rightward = true, buttonLabel = "ピン留め")
         awaitState("zigzag pinned") { s ->
             tabsOf(s).first { it.getString("url") == URL_ZIGZAG }
                 .optBoolean("pinned", false)
         }
 
         // -- Left swipe reveals archive; tapping it archives. --
+        assertTrue("sidebar still open after pinning", onScreen(addressField()))
         val now = awaitState("post-pin state") { true }
         val googleIndex = unpinnedUrls(now).indexOf(URL_GOOGLE)
         assertTrue("google row present", googleIndex >= 0)
-        revealAndTap(googleIndex, rightward = false) { b ->
-            b.right - (42 * density).toInt() // archive button, at the row's right end
-        }
+        revealAndTap(googleIndex, rightward = false, buttonLabel = "アーカイブ")
         val after = awaitState("google archived") { s ->
             URL_GOOGLE in archiveUrls(s) && URL_GOOGLE !in tabUrls(s)
         }
@@ -407,16 +408,25 @@ class GestureJourneyTest {
      * if the face were still covering them, the tap would land on the
      * face instead and the caller's state wait would time out.
      */
-    private fun revealAndTap(rowIndex: Int, rightward: Boolean, buttonX: (Rect) -> Int) {
-        val b = tabRecycler().visibleBounds
+    /**
+     * Swipe a row open and tap the revealed action button, found by
+     * its label in the UI tree — not by a guessed coordinate. (The
+     * first CI run tapped a computed point for the archive button
+     * and hit something else entirely: a new tab appeared in the
+     * state, which is how we know the tap landed on the page side.
+     * The button object either exists on screen or the test says so.)
+     */
+    private fun revealAndTap(rowIndex: Int, rightward: Boolean, buttonLabel: String) {
         val center = rowCenter(rowIndex)
         if (rightward) {
-            device.swipe(center.x - 100, center.y, center.x + 160, center.y, 18)
+            device.swipe(center.x - 100, center.y, center.x + 200, center.y, 18)
         } else {
-            device.swipe(center.x + 100, center.y, center.x - 160, center.y, 18)
+            device.swipe(center.x + 140, center.y, center.x - 200, center.y, 18)
         }
-        SystemClock.sleep(450) // settle animation (scaled to 0 in CI, real on device)
-        device.click(buttonX(b), center.y)
+        val button = awaitObject("revealed button [$buttonLabel]") {
+            device.findObject(By.text(buttonLabel))
+        }
+        button.click()
     }
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
