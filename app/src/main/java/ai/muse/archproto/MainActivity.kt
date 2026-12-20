@@ -37,6 +37,7 @@ import androidx.recyclerview.widget.RecyclerView
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Arch Android prototype v8.
@@ -800,6 +801,20 @@ class MainActivity : Activity() {
             addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
         }
         tabTouchHelper.attachToRecyclerView(tabRecycler)
+        // Observation only, never consumes: the list drag's ghost is
+        // anchored to the finger's raw coordinates (see
+        // positionListGhost). The row faces record the stream on its
+        // way down (installTabRowTouch); once the RecyclerView has
+        // intercepted the stream for the helper, it arrives here.
+        tabRecycler.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN ||
+                e.actionMasked == MotionEvent.ACTION_MOVE
+            ) {
+                lastTouchRawX = e.rawX
+                lastTouchRawY = e.rawY
+            }
+            false
+        }
         fab = TextView(this).apply {
             text = "＋ 新しいタブ"
             textSize = 15f
@@ -995,6 +1010,7 @@ class MainActivity : Activity() {
         val curHost = Uri.parse(space.activeTab()?.url ?: "").host ?: ""
         val sel = host.isNotEmpty() && (curHost == host || curHost.endsWith(".$host"))
         val tileView = FrameLayout(this).apply {
+            tag = fav
             background = if (sel) rounded(tileSel, 15, accent, 2) else rounded(tile, 15)
             val inner = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1074,7 +1090,7 @@ class MainActivity : Activity() {
     private fun showFavoriteMenu(fav: FavoriteData) {
         AlertDialog.Builder(this)
             .setTitle(fav.name)
-            .setItems(arrayOf("お気に入りから外す")) { _, _ ->
+            .setItems(arrayOf("グリッドから外す")) { _, _ ->
                 space.favorites.remove(fav)
                 saveState()
                 rebuildFavorites()
@@ -1330,10 +1346,10 @@ class MainActivity : Activity() {
         val isFav = space.favorites.any { it.url == tab.url }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(swipeActionButton("📌", if (tab.pinned) "外す" else "ピン留め", tileSel) {
+            addView(swipeActionButton("📌", if (tab.pinned) "外す" else "ストック", tileSel) {
                 togglePin(tab)
             })
-            addView(swipeActionButton("★", if (isFav) "外す" else "お気に入り", favGold) {
+            addView(swipeActionButton("★", if (isFav) "外す" else "グリッド", favGold) {
                 toggleFavorite(tab)
             })
         }
@@ -1458,6 +1474,26 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
+                        // Vertical travel starts the drag on the
+                        // movement threshold alone (v16): the shelf
+                        // sits in no scroll container, and the
+                        // long-press is no longer a gate for picking
+                        // a stocked tab up — press and move, and it
+                        // follows. Horizontal travel stays the
+                        // swipe-reveal's (the else branch below).
+                        !decided && abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f -> {
+                            decided = true
+                            dragging = true
+                            v.cancelLongPress()
+                            if (v.translationX != 0f) {
+                                v.translationX = 0f
+                                if (openSwipeView === v) openSwipeView = null
+                            }
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            beginTabDrag(v, tab, downRawX, downRawY)
+                            dragMove(ev.rawX, ev.rawY)
+                            true
+                        }
                         else -> {
                             if (!decided) {
                                 if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
@@ -1567,16 +1603,20 @@ class MainActivity : Activity() {
     //   standard long-press handling (v11; the row-side timer that
     //   used to arm it lost its race against the list's scrolling —
     //   see installTabRowTouch). Swipe directions are disabled in
-    //   the helper: the button-reveal swipe (right = pin / favorite,
+    //   the helper: the button-reveal swipe (right = stock / grid,
     //   left = archive) does not map onto ItemTouchHelper's dismiss
     //   model, so the rows keep a slim custom horizontal handler for
     //   that, as before.
-    // - Dropping a dragged row on the favorites grid still registers
-    //   the favorite: the helper reports the drag's draw passes, the
-    //   dragged row's centre is hit-tested against the grid, the
-    //   verdict is latched at finger-release, and the drop is
-    //   carried out in clearView.
-    // The pinned rows above the list keep the previous custom
+    // - Dropping a dragged row on the grid registers a tile, and on
+    //   the shelf stocks the tab: the verdicts are hit-tested from
+    //   the finger during the helper's draw passes, latched at
+    //   finger-release, and carried out in clearView.
+    // - What the user SEES being carried is not the row but a
+    //   MorphGhost (v16): at selection the row goes invisible and
+    //   the ghost — anchored to the finger's raw coordinates, and
+    //   morphing toward the tile shape near the grid — travels in
+    //   its place. The helper's swap bookkeeping is untouched.
+    // The shelf rows above the list keep the previous custom
     // implementation (tabRow / installRowSwipe); they are few, fixed
     // in place, and were not the rough part.
 
@@ -1726,7 +1766,7 @@ class MainActivity : Activity() {
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favLabel.text =
-                if (space.favorites.any { it.url == t.url }) "外す" else "お気に入り"
+                if (space.favorites.any { it.url == t.url }) "外す" else "グリッド"
         }
     }
 
@@ -1761,10 +1801,10 @@ class MainActivity : Activity() {
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(swipeActionButton("📌", "ピン留め", tileSel) {
+            addView(swipeActionButton("📌", "ストック", tileSel) {
                 holder()?.tab?.let { togglePin(it) }
             })
-            addView(swipeActionButton("★", "お気に入り", favGold) {
+            addView(swipeActionButton("★", "グリッド", favGold) {
                 holder()?.tab?.let { toggleFavorite(it) }
             })
         }
@@ -1851,11 +1891,13 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
                     downRawX = ev.rawX; downRawY = ev.rawY
+                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     startTx = v.translationX
                     decided = false; horizontal = false
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (!decided) {
@@ -1899,6 +1941,7 @@ class MainActivity : Activity() {
 
     private var dragTabItem: TabListItem.TabItem? = null
     private var dragOverFav = false
+    private var dragOverShelf = false
 
     // Drag bookkeeping (v11). listDragActive spans an ItemTouchHelper
     // drag from selection to clearView; favDropLatched freezes the
@@ -1908,6 +1951,28 @@ class MainActivity : Activity() {
     private var listDragActive = false
     private var favDropLatched = false
     private var dragStartIndex = -1
+
+    // The list drag's carried element (v16): at selection the helper
+    // hands the drag to a MorphGhost (the same single ghost the
+    // shelf / tile drags carry) and the row itself goes invisible.
+    // The helper still owns the gesture — swap detection, make-room,
+    // auto-scroll — but the ghost is glued to the finger's raw
+    // coordinates on every draw pass, anchored by the grab fraction,
+    // so the layout recomputation at each item swap can no longer
+    // teleport what the user sees (the pre-v16 warp). shelfDropLatched
+    // is the shelf verdict, frozen at finger-release like the grid's.
+    private var listGhost: MorphGhost? = null
+    private var shelfDropLatched = false
+    private var listGrabFracX = 0.5f
+    private var listGrabFracY = 0.5f
+
+    // The latest raw touch point, recorded by observation only (the
+    // row faces on the way down, the RecyclerView itself once it has
+    // intercepted the stream for the helper). The ghost's position
+    // and the area verdicts are computed from the finger itself, not
+    // from the dragged row's centre (v16).
+    private var lastTouchRawX = 0f
+    private var lastTouchRawY = 0f
 
     /** True while either drag system holds a gesture: the
      *  ItemTouchHelper list drag or the hand-rolled ghost drag
@@ -1963,25 +2028,50 @@ class MainActivity : Activity() {
             ) {
                 listDragActive = true
                 favDropLatched = false
+                shelfDropLatched = false
                 dragOverFav = false
+                dragOverShelf = false
                 dragTabItem = viewHolder.item
                 dragStartIndex = viewHolder.bindingAdapterPosition
-                viewHolder.itemView.elevation = dpF(8)
                 // A row picked up while swiped open starts closed.
                 if (viewHolder.face.translationX != 0f) {
                     viewHolder.face.translationX = 0f
                     if (openSwipeView === viewHolder.face) openSwipeView = null
                 }
+                // Hand the carried element to the ghost (v16): the
+                // row goes invisible (its layout slot still takes
+                // part in the helper's make-room), and the ghost —
+                // created at the row's exact size and place, anchored
+                // by where the finger actually grabbed it — is what
+                // travels from here on.
+                val itemView = viewHolder.itemView
+                val rootLoc = IntArray(2)
+                root.getLocationOnScreen(rootLoc)
+                dragRootX = rootLoc[0]; dragRootY = rootLoc[1]
+                val r = screenRect(itemView)
+                listGrabFracX = if (r.width() > 0) {
+                    ((lastTouchRawX - r.left) / r.width()).coerceIn(0f, 1f)
+                } else 0.5f
+                listGrabFracY = if (r.height() > 0) {
+                    ((lastTouchRawY - r.top) / r.height()).coerceIn(0f, 1f)
+                } else 0.5f
+                val tab = viewHolder.item?.tab ?: return
+                val ghost = buildMorphGhostForTab(tab, itemView.width)
+                listGhost = ghost
+                root.addView(ghost, FrameLayout.LayoutParams(itemView.width, tabRowH))
+                positionListGhost(lastTouchRawX, lastTouchRawY)
+                itemView.alpha = 0f
             } else if (actionState == ItemTouchHelper.ACTION_STATE_IDLE &&
                 viewHolder == null && listDragActive
             ) {
                 // The finger has just been released (this fires
-                // before the settle animation runs). Latch the
-                // favorites verdict from the last actively tracked
-                // position now: during the settle the draw passes
-                // report the row travelling back to its slot, which
-                // is not where the user dropped it (v11).
+                // before the settle animation runs). Latch the area
+                // verdicts from the last actively tracked position
+                // now: during the settle the draw passes report the
+                // row travelling back to its slot, which is not where
+                // the user dropped it (v11).
                 favDropLatched = dragOverFav
+                shelfDropLatched = dragOverShelf
             }
         }
 
@@ -1994,13 +2084,23 @@ class MainActivity : Activity() {
             actionState: Int,
             isCurrentlyActive: Boolean
         ) {
-            super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
-            // Only while the finger is actually driving the row:
-            // after release, the settle animation keeps drawing the
-            // row on its way back to its slot, and that position must
-            // not overwrite the drop verdict (v11).
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && isCurrentlyActive) {
-                updateDragFavHover(viewHolder.itemView)
+            // The helper's own drawing is NOT called (v16): it would
+            // translate the dragged row, which is invisible — the
+            // ghost is the carried element now. While the finger
+            // drives, the ghost is anchored to the finger's raw
+            // coordinates. During the settle (finger up) it follows
+            // the helper's own geometry (the row's layout position
+            // plus dX/dY) back to the slot, so the hand-back at
+            // clearView is seamless.
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            val ghost = listGhost ?: return
+            if (isCurrentlyActive) {
+                positionListGhost(lastTouchRawX, lastTouchRawY)
+            } else {
+                val rvLoc = IntArray(2)
+                recyclerView.getLocationOnScreen(rvLoc)
+                ghost.x = (rvLoc[0] + viewHolder.itemView.left + dX - dragRootX)
+                ghost.y = (rvLoc[1] + viewHolder.itemView.top + dY - dragRootY)
             }
         }
 
@@ -2009,7 +2109,10 @@ class MainActivity : Activity() {
             viewHolder: RecyclerView.ViewHolder
         ) {
             super.clearView(recyclerView, viewHolder)
-            viewHolder.itemView.elevation = 0f
+            // Hand the element back: ghost out, row visible again.
+            listGhost?.let { root.removeView(it) }
+            listGhost = null
+            viewHolder.itemView.alpha = 1f
             // The drag is over: drop the guard flag first so the
             // drop handler's rebuild is not suspended by it.
             listDragActive = false
@@ -2017,23 +2120,50 @@ class MainActivity : Activity() {
         }
     })
 
-    /** While a row is dragged, highlight the favorites grid when the
-     *  row's centre is over it — the drop target the helper itself
-     *  cannot know about. */
-    private fun updateDragFavHover(itemView: View) {
+    /** Position the list drag's ghost for the current finger point:
+     *  morph by the finger's distance to the grid, anchor by the
+     *  grab fraction, and refresh the area verdicts (grid / shelf)
+     *  from the finger itself. */
+    private fun positionListGhost(rawX: Float, rawY: Float) {
+        val ghost = listGhost ?: return
+        ghost.applyMorph(morphForPoint(rawX, rawY))
+        ghost.x = rawX - dragRootX - listGrabFracX * ghost.morphW
+        ghost.y = rawY - dragRootY - listGrabFracY * ghost.morphH
+        updateDragFavHover(rawX, rawY)
+        updateDragShelfHover(rawX, rawY)
+    }
+
+    /** While a row is dragged, highlight the grid when the finger is
+     *  over it — a drop target the helper itself cannot know about.
+     *  Judged by the finger, not the row's centre (v16). */
+    private fun updateDragFavHover(rawX: Float, rawY: Float) {
         if (!::favBox.isInitialized || !favBox.isAttachedToWindow) return
-        val r = screenRect(itemView)
-        val over = screenRect(favBox).contains(r.centerX(), r.centerY())
+        val over = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
         if (over == dragOverFav) return
         dragOverFav = over
         favBox.background = if (over) rounded(tileSel, 13, accent, 2) else null
     }
 
-    /** Drop handling for a tab-list drag. Over the favorites grid —
-     *  judged by the verdict latched at finger-release, not by where
-     *  the settle animation left the row (v11) — the tab is
-     *  registered as a favorite and the drag's reordering is
-     *  discarded (the v8 rule). Anywhere else, the adapter's final
+    /** The shelf as a drop target (v16): highlight it while the
+     *  finger is over it. An empty shelf has no height of its own,
+     *  so its rect is extended by one row — the place the first
+     *  stocked row would appear, directly under the space header. */
+    private fun updateDragShelfHover(rawX: Float, rawY: Float) {
+        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return
+        val r = screenRect(pinnedBox)
+        if (r.height() == 0) r.bottom = r.top + tabRowH
+        val over = r.contains(rawX.toInt(), rawY.toInt())
+        if (over == dragOverShelf) return
+        dragOverShelf = over
+        pinnedBox.background = if (over) rounded(tileSel, 10, accent, 2) else null
+    }
+
+    /** Drop handling for a tab-list drag. Over the grid — judged by
+     *  the verdict latched at finger-release, not by where the
+     *  settle animation left the row (v11) — the tab is registered
+     *  as a tile and the drag's reordering is discarded (the v8
+     *  rule). Over the shelf (v16, likewise latched) the tab is
+     *  stocked. Anywhere else, the adapter's final
      *  visual order becomes the tab order; the dragged tab alone
      *  changes folders, taking the folder of whatever ended up
      *  directly above it — a folder header means that folder, a tab
@@ -2051,6 +2181,10 @@ class MainActivity : Activity() {
         favDropLatched = false
         dragOverFav = false
         favBox.background = null
+        val overShelf = shelfDropLatched
+        shelfDropLatched = false
+        dragOverShelf = false
+        if (::pinnedBox.isInitialized) pinnedBox.background = null
         if (dragged == null) return
         val tab = dragged.tab
         if (overFav) {
@@ -2058,6 +2192,26 @@ class MainActivity : Activity() {
                 val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
                 space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
             }
+            saveState()
+            refreshSidebarDynamic()
+            return
+        }
+        if (overShelf) {
+            // Stocked (v16): the tab leaves the list for the shelf,
+            // at the end of the stocked group. The drag's reordering
+            // is discarded, as with the grid drop.
+            tab.pinned = true
+            tab.folderId = null
+            val listed = tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
+                .map { it.tab.id }.toHashSet()
+            val newTabs = mutableListOf<TabData>()
+            newTabs += space.tabs.filter { it.pinned && it.id != tab.id }
+            newTabs += tab
+            newTabs += tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
+                .map { it.tab }.filter { it.id != tab.id }
+            newTabs += space.tabs.filter { !it.pinned && it.id !in listed && it.id != tab.id }
+            space.tabs.clear()
+            space.tabs.addAll(newTabs)
             saveState()
             refreshSidebarDynamic()
             return
@@ -2181,16 +2335,16 @@ class MainActivity : Activity() {
     private fun showTabMenu(tab: TabData) {
         val isFav = space.favorites.any { it.url == tab.url }
         val items = mutableListOf<String>()
-        items += if (tab.pinned) "ピン留めを外す" else "ピン留め"
-        items += if (isFav) "お気に入りから外す" else "お気に入りに追加"
+        items += if (tab.pinned) "ストックを外す" else "ストックする"
+        items += if (isFav) "グリッドから外す" else "グリッドに追加"
         if (!tab.pinned) items += "フォルダへ移動"
         if (!tab.pinned) items += "タブを閉じる"
         AlertDialog.Builder(this)
             .setTitle(tab.title.ifBlank { tab.url })
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
-                    "ピン留め", "ピン留めを外す" -> togglePin(tab)
-                    "お気に入りに追加", "お気に入りから外す" -> toggleFavorite(tab)
+                    "ストックする", "ストックを外す" -> togglePin(tab)
+                    "グリッドに追加", "グリッドから外す" -> toggleFavorite(tab)
                     "フォルダへ移動" -> showMoveToFolder(tab)
                     "タブを閉じる" -> closeTab(tab)
                 }
@@ -2227,23 +2381,36 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---- Drag & drop (v8, arming reworked in v11) ---------------------------
-    // Long-pressing a pinned tab row or a favorite tile picks it up:
-    // a ghost follows the finger while the original dims in place.
-    // (The RecyclerView tab list drags through ItemTouchHelper
-    // instead — see the tab list section.) Tab drops: on the
-    // favorites grid (register as favorite; the tab stays), on
-    // another row (reorder to that spot, taking that row's folder),
-    // on a folder's header or body (move into it, at its end).
-    // Favorite drops: on the tab list the favorite MOVES — it leaves
-    // the grid and opens as a new tab (v11; it used to be copied, so
-    // the tile stayed behind). The drop target under the finger is
-    // tinted while dragging. A stationary long-press release opens
-    // the old menu instead — handled by installRowSwipe /
-    // installFavDrag, so the menu survives as the discoverable path
-    // and the drag is the fast path; the folder move the menu also
-    // offers stays available there.
-    // Known limit: this ghost drag does not auto-scroll the tab list
+    // ---- Drag & drop (v8, arming reworked in v11, carried element
+    // and paths reworked in v16) ------------------------------------
+    // Every drag carries a single MorphGhost (see its doc): a tab
+    // starts in the row shape and flows into the tile shape as the
+    // finger nears the grid; a tile starts in the tile shape and
+    // flows into the row shape as it leaves the grid. The ghost is
+    // positioned from the finger's raw coordinates on every move
+    // event, anchored by the grab fraction, so resizing mid-flight
+    // cannot make it jump. (The RecyclerView flow drags through
+    // ItemTouchHelper with the same ghost handed over at selection —
+    // see the tab list section.)
+    // Start rules (v16): tiles and shelf rows start on the movement
+    // threshold alone — press and move, and the element follows; the
+    // long-press survives only as the way to their menus, on a
+    // stationary release. Shelf rows keep their horizontal
+    // swipe-reveal, so their drag start is vertical travel (or the
+    // long-press route). Flow rows keep the helper's long-press,
+    // which is what their scrolling can coexist with.
+    // Drop paths for a tab (ghost drags start from the shelf):
+    // on the grid (register a tile; the tab stays), on another row
+    // (reorder to that spot, taking that row's side and folder —
+    // crossing between the shelf and the flow moves the tab across),
+    // on a folder's header or body (un-stock, into it, at its end),
+    // on the flow area (un-stock, at the end).
+    // Drop paths for a tile: on another tile (reorder within the
+    // grid, v16), on the shelf (stocked: the tile is consumed and
+    // lives on as a stocked tab), on the flow (MOVES: the tile
+    // leaves the grid and opens as a new tab, v11).
+    // The drop target under the finger is tinted while dragging.
+    // Known limit: the ghost drag does not auto-scroll the flow
     // (the ItemTouchHelper drag does).
 
     private class DropZone(
@@ -2251,21 +2418,29 @@ class MainActivity : Activity() {
         val kind: Int,
         val folder: FolderData?,
         val rowTab: TabData?,
-        val view: View?
+        val view: View?,
+        val favItem: FavoriteData? = null
     )
 
     private val zoneFav = 1
     private val zoneRow = 2
     private val zoneFolder = 3
     private val zoneList = 4
+    private val zoneTile = 5
+    private val zoneShelf = 6
 
-    private var dragGhost: View? = null
+    private var dragGhost: MorphGhost? = null
     private var dragSource: View? = null
     private var ghostDragActive = false
     private var dragTab: TabData? = null
     private var dragFav: FavoriteData? = null
-    private var dragGrabDX = 0f
-    private var dragGrabDY = 0f
+    // The grab point as a fraction of the carried element's size
+    // (v16). Anchoring by fraction — not by an absolute offset — is
+    // what lets the ghost change size mid-flight (the morph) without
+    // jumping: the point under the finger stays the same fraction of
+    // the ghost whatever its current size is.
+    private var dragGrabFracX = 0f
+    private var dragGrabFracY = 0f
     private var dragRootX = 0
     private var dragRootY = 0
     private var dragZones: List<DropZone> = emptyList()
@@ -2278,17 +2453,18 @@ class MainActivity : Activity() {
         return Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
     }
 
-    private fun buildTabGhost(tab: TabData): View {
+    /** The row face of a carried tab: favicon + title in a line, the
+     *  shape a tab wears in the list and on the shelf. The MorphGhost
+     *  supplies the background; this is only the content. */
+    private fun tabRowFace(tab: TabData): View {
         val isActive = space.activeTab()?.id == tab.id
-        val ghost = LinearLayout(this).apply {
+        val face = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, dp(4), 0)
-            background = if (isActive) rounded(tileSel, 10) else rounded(rowFace, 10)
-            elevation = dpF(8)
         }
-        ghost.addView(faviconDot(tab.url))
-        ghost.addView(TextView(this).apply {
+        face.addView(faviconDot(tab.url))
+        face.addView(TextView(this).apply {
             text = tab.title.ifBlank { tab.url }
             textSize = 15.5f
             setTextColor(if (isActive) textMain else muted)
@@ -2297,18 +2473,16 @@ class MainActivity : Activity() {
             setPadding(dp(11), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        return ghost
+        return face
     }
 
-    private fun buildFavGhost(fav: FavoriteData): View {
-        val ghost = FrameLayout(this).apply {
-            background = rounded(tile, 15)
-            elevation = dpF(8)
-        }
+    /** The tile face of a carried item: glyph + name stacked, the
+     *  shape an item wears in the grid. The MorphGhost supplies the
+     *  background; this is only the content. */
+    private fun tileFace(fav: FavoriteData): View {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         inner.addView(favoriteGlyph(fav))
         inner.addView(TextView(this).apply {
@@ -2320,8 +2494,136 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(6), dp(3), dp(6), 0)
         })
-        ghost.addView(inner)
-        return ghost
+        return inner
+    }
+
+    /**
+     * The single carried element of every drag (v16): a ghost holding
+     * BOTH faces of the thing being carried — the row face and the
+     * tile face — whose size, corner radius, colour and face blend
+     * are driven by one morph value: 0 = the row's shape, 1 = the
+     * tile's shape. The value is a pure function of the finger's
+     * distance to the grid (see morphForPoint), so the shape flows
+     * continuously as the finger travels and settles into the tile
+     * shape over the grid, instead of snapping at an area boundary —
+     * the Arc behaviour the user asked for. The shelf's rows have the
+     * row shape, so hovering the shelf simply keeps the row face.
+     * Before v16 each drag carried a fixed-shape copy of its source,
+     * and the tab-list drag carried the layout-managed row itself,
+     * whose on-screen position is recomputed at every item swap —
+     * the teleporting ("warp") motion the user reported.
+     */
+    private inner class MorphGhost(
+        private val rowW: Int, private val rowH: Int,
+        private val tileW: Int, private val tileH: Int,
+        rowFace: View, tileFace: View,
+        private val rowColor: Int, private val tileColor: Int
+    ) : FrameLayout(this@MainActivity) {
+        private val bg = GradientDrawable()
+        private val rowFaceV = rowFace
+        private val tileFaceV = tileFace
+
+        /** The ghost's current (morphed) size; the drag controller
+         *  anchors the ghost to the finger through these, so a resize
+         *  mid-flight cannot make the ghost jump. */
+        var morphW = rowW
+            private set
+        var morphH = rowH
+            private set
+        private var morph = -1f
+
+        init {
+            bg.setColor(rowColor)
+            bg.cornerRadius = dpF(10)
+            background = bg
+            elevation = dpF(8)
+            addView(tileFace, LayoutParams(tileW, tileH).apply {
+                gravity = Gravity.CENTER
+            })
+            addView(rowFace, LayoutParams(rowW, rowH).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            })
+            applyMorph(0f)
+        }
+
+        fun applyMorph(t: Float) {
+            if (t == morph) return
+            morph = t
+            morphW = (rowW + (tileW - rowW) * t).toInt()
+            morphH = (rowH + (tileH - rowH) * t).toInt()
+            val lp = layoutParams
+            if (lp != null && (lp.width != morphW || lp.height != morphH)) {
+                lp.width = morphW
+                lp.height = morphH
+                layoutParams = lp
+            }
+            bg.cornerRadius = dpF(10) + dpF(5) * t
+            bg.setColor(blend(rowColor, tileColor, t))
+            rowFaceV.alpha = 1f - t
+            tileFaceV.alpha = t
+            rowFaceV.visibility = if (t >= 0.999f) INVISIBLE else VISIBLE
+            tileFaceV.visibility = if (t <= 0.001f) INVISIBLE else VISIBLE
+        }
+
+        private fun blend(a: Int, b: Int, t: Float): Int {
+            fun ch(shift: Int): Int {
+                val ca = (a shr shift) and 0xFF
+                val cb = (b shr shift) and 0xFF
+                return ca + ((cb - ca) * t).toInt()
+            }
+            return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+    }
+
+    /** The width one grid tile is laid out at (two per row, one gap). */
+    private fun gridTileWidth(rowW: Int): Int =
+        if (favBox.width > 0) (favBox.width - dp(11)) / 2 else (rowW - dp(11)) / 2
+
+    private fun buildMorphGhostForTab(tab: TabData, rowW: Int): MorphGhost {
+        val isActive = space.activeTab()?.id == tab.id
+        val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+        val asFav = FavoriteData(tab.title.ifBlank { host }, tab.url)
+        return MorphGhost(
+            rowW, tabRowH, gridTileWidth(rowW), dp(64),
+            tabRowFace(tab), tileFace(asFav),
+            if (isActive) tileSel else rowFace, tile
+        )
+    }
+
+    private fun buildMorphGhostForFav(fav: FavoriteData, tileW: Int, tileH: Int): MorphGhost {
+        val rowW = if (tabRecycler.width > 0) tabRecycler.width else tileW * 2 + dp(11)
+        val asTab = TabData(0L, fav.url, fav.name)
+        return MorphGhost(
+            rowW, tabRowH, tileW, tileH,
+            tabRowFace(asTab), tileFace(fav),
+            rowFace, tile
+        )
+    }
+
+    /**
+     * The morph value for a finger position: 1 while the finger is
+     * over the grid, ramping down to 0 across a band outside it. A
+     * pure function of position, recomputed on every move event, so
+     * the carried shape tracks the finger's travel continuously in
+     * both directions (tab → grid and tile → list share the one
+     * formula, mirrored by where the drag starts).
+     */
+    private fun morphForPoint(rawX: Float, rawY: Float): Float {
+        if (!::favBox.isInitialized || favBox.width == 0) return 0f
+        val r = screenRect(favBox)
+        if (r.contains(rawX.toInt(), rawY.toInt())) return 1f
+        val dx = when {
+            rawX < r.left -> r.left - rawX
+            rawX > r.right -> rawX - r.right
+            else -> 0f
+        }
+        val dy = when {
+            rawY < r.top -> r.top - rawY
+            rawY > r.bottom -> rawY - r.bottom
+            else -> 0f
+        }
+        val dist = sqrt(dx * dx + dy * dy)
+        return (1f - dist / dpF(40)).coerceIn(0f, 1f)
     }
 
     private fun beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
@@ -2334,13 +2636,12 @@ class MainActivity : Activity() {
         dragRootX = rootLoc[0]; dragRootY = rootLoc[1]
         val loc = IntArray(2)
         wrap.getLocationOnScreen(loc)
-        dragGrabDX = downRawX - loc[0]
-        dragGrabDY = downRawY - loc[1]
-        val ghost = buildTabGhost(tab)
+        dragGrabFracX = if (wrap.width > 0) (downRawX - loc[0]) / wrap.width else 0.5f
+        dragGrabFracY = if (wrap.height > 0) (downRawY - loc[1]) / wrap.height else 0.5f
+        val ghost = buildMorphGhostForTab(tab, wrap.width)
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
-        ghost.x = (loc[0] - dragRootX).toFloat()
-        ghost.y = (loc[1] - dragRootY).toFloat()
+        positionDragGhost(downRawX, downRawY)
         wrap.alpha = 0.3f
         dragSource = wrap
         dragTab = tab
@@ -2351,40 +2652,67 @@ class MainActivity : Activity() {
 
     private fun beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
         ghostDragActive = true
+        tile.parent?.requestDisallowInterceptTouchEvent(true)
         tile.scaleX = 1f; tile.scaleY = 1f
         val rootLoc = IntArray(2)
         root.getLocationOnScreen(rootLoc)
         dragRootX = rootLoc[0]; dragRootY = rootLoc[1]
         val loc = IntArray(2)
         tile.getLocationOnScreen(loc)
-        dragGrabDX = downRawX - loc[0]
-        dragGrabDY = downRawY - loc[1]
-        val ghost = buildFavGhost(fav)
+        dragGrabFracX = if (tile.width > 0) (downRawX - loc[0]) / tile.width else 0.5f
+        dragGrabFracY = if (tile.height > 0) (downRawY - loc[1]) / tile.height else 0.5f
+        val ghost = buildMorphGhostForFav(fav, tile.width, tile.height)
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(tile.width, tile.height))
-        ghost.x = (loc[0] - dragRootX).toFloat()
-        ghost.y = (loc[1] - dragRootY).toFloat()
+        positionDragGhost(downRawX, downRawY)
         tile.alpha = 0.3f
         dragSource = tile
         dragFav = fav
         dragTab = null
-        dragZones = listOf(
-            DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
-        )
+        dragZones = buildFavZones(fav)
         dragZone = null
     }
 
-    /** Long-press handling for a favorite tile: same arm-then-drag
-     *  pattern as the pinned rows (installRowSwipe), with the remove
-     *  menu on a stationary release. Arming is the framework's
-     *  long-press listener (v11); the hand-rolled timer used before
-     *  cancelled itself on any drift past ±10dp, which a natural
-     *  hold always exceeds, so the press rarely survived to arm. */
+    /** Drop zones for a tile drag (v16): the other tiles (dropping
+     *  on one reorders within the grid — this path did not exist
+     *  before v16, so a tile could be picked up but had nowhere to
+     *  land inside its own grid), the shelf (dropping there stocks
+     *  the tile), then the tab list (the move out, the v11 path).
+     *  An empty shelf gets one row of height, as in the list drag's
+     *  shelf hover: the place the first stocked row would appear. */
+    private fun buildFavZones(dragged: FavoriteData): List<DropZone> {
+        val zones = mutableListOf<DropZone>()
+        for (i in 0 until favBox.childCount) {
+            val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
+            for (j in 0 until rowBox.childCount) {
+                val v = rowBox.getChildAt(j)
+                val f = v.tag as? FavoriteData ?: continue
+                if (f === dragged) continue
+                zones += DropZone(screenRect(v), zoneTile, null, null, v, f)
+            }
+        }
+        val shelfRect = screenRect(pinnedBox)
+        if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
+        zones += DropZone(shelfRect, zoneShelf, null, null, pinnedBox)
+        zones += DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
+        return zones
+    }
+
+    /** Touch handling for a tile (v16): the drag starts on the
+     *  movement threshold alone — press and move, and the tile
+     *  follows. The long-press is no longer a gate for picking a
+     *  tile up (the user rejected the hold as a toll on an operation
+     *  used constantly); it survives only as the way to the remove
+     *  menu, on a stationary release. A plain tap still opens the
+     *  site (the tile's click listener), and a movement-started drag
+     *  that ends where it began, over nothing, cancels quietly
+     *  instead of popping the menu a sloppy tap never asked for. */
     private fun installFavDrag(tile: View, fav: FavoriteData) {
         var downRawX = 0f
         var downRawY = 0f
         var armed = false
         var dragging = false
+        var dragFromPress = false
 
         tile.setOnLongClickListener {
             armed = true
@@ -2395,7 +2723,7 @@ class MainActivity : Activity() {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
-                    armed = false; dragging = false
+                    armed = false; dragging = false; dragFromPress = false
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -2406,8 +2734,10 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
+                        abs(dx) > dpF(10) || abs(dy) > dpF(10) -> {
                             dragging = true
+                            dragFromPress = armed
+                            tile.cancelLongPress()
                             beginFavDrag(tile, fav, downRawX, downRawY)
                             dragMove(ev.rawX, ev.rawY)
                             true
@@ -2419,7 +2749,15 @@ class MainActivity : Activity() {
                     when {
                         dragging -> {
                             dragging = false; armed = false
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                            val movedFar = abs(ev.rawX - downRawX) > dpF(12) ||
+                                abs(ev.rawY - downRawY) > dpF(12)
+                            if (!dragFromPress && !movedFar &&
+                                zoneAt(ev.rawX, ev.rawY) == null
+                            ) {
+                                cancelDrag()
+                            } else {
+                                endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                            }
                             true
                         }
                         armed -> {
@@ -2447,41 +2785,72 @@ class MainActivity : Activity() {
 
     private fun buildTabZones(tab: TabData): List<DropZone> {
         val zones = mutableListOf<DropZone>()
-        // Favorites grid first: dropping a tab here registers it.
+        // Grid first: dropping a tab here registers it as a tile.
         zones += DropZone(screenRect(favBox), zoneFav, null, null, favBox)
-        // Rows before folders, so a folder's own child rows resolve to
-        // a position inside that folder rather than its end.
+        // Rows before folders, so a folder's own child rows resolve
+        // to a position inside that folder rather than its end. Both
+        // areas' rows are targets (v16): a stocked tab dropped on a
+        // list row leaves the shelf and takes that row's place, just
+        // as a stocked tab dropped on a shelf row reorders there.
         for (t in space.tabs) {
-            if (t.id == tab.id || t.pinned != tab.pinned) continue
-            val wrap = tabRowWraps[t.id] ?: continue
+            if (t.id == tab.id) continue
+            val wrap = tabRowWraps[t.id] ?: listRowView(t.id) ?: continue
             zones += DropZone(screenRect(wrap), zoneRow, null, t, wrap)
         }
-        if (!tab.pinned) {
-            for (folder in space.folders) {
-                val header = folderHeaderViews[folder.id] ?: continue
-                val r = screenRect(header)
-                if (folder.expanded) {
-                    var bottom = r.bottom
-                    for (t in space.tabs) {
-                        if (t.folderId == folder.id && !t.pinned) {
-                            tabRowWraps[t.id]?.let { w ->
-                                val wr = screenRect(w)
-                                if (wr.bottom > bottom) bottom = wr.bottom
-                            }
+        for (folder in space.folders) {
+            val header = folderHeaderViews[folder.id] ?: continue
+            val r = screenRect(header)
+            if (folder.expanded) {
+                var bottom = r.bottom
+                for (t in space.tabs) {
+                    if (t.folderId == folder.id && !t.pinned) {
+                        (tabRowWraps[t.id] ?: listRowView(t.id))?.let { w ->
+                            val wr = screenRect(w)
+                            if (wr.bottom > bottom) bottom = wr.bottom
                         }
                     }
-                    r.bottom = bottom
                 }
-                zones += DropZone(r, zoneFolder, folder, null, header)
+                r.bottom = bottom
             }
+            zones += DropZone(r, zoneFolder, folder, null, header)
         }
+        // The list area itself last (its rect contains the rows
+        // above): dropping a stocked tab here un-stocks it, at the
+        // end of the list.
+        zones += DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
         return zones
     }
 
-    private fun dragMove(rawX: Float, rawY: Float) {
+    /** The laid-out list row for a tab, if it is currently on screen
+     *  in the RecyclerView. (Shelf rows live in tabRowWraps; list
+     *  rows are the RecyclerView's children and are not registered
+     *  anywhere, so they are found by walking the children.) */
+    private fun listRowView(tabId: Long): View? {
+        if (!::tabRecycler.isInitialized) return null
+        for (i in 0 until tabRecycler.childCount) {
+            val child = tabRecycler.getChildAt(i)
+            val holder = tabRecycler.getChildViewHolder(child) as? TabRowHolder ?: continue
+            if (holder.tab?.id == tabId) return child
+        }
+        return null
+    }
+
+    /** Place the ghost for one move event: morph first (so the size
+     *  used for anchoring is this event's size), then put the grab
+     *  fraction of the ghost exactly under the finger. Position is a
+     *  pure function of the finger's raw coordinates on every event —
+     *  nothing accumulates and no layout pass feeds back into it,
+     *  which is what keeps the motion a continuous follow instead of
+     *  the pre-v16 warp. */
+    private fun positionDragGhost(rawX: Float, rawY: Float) {
         val ghost = dragGhost ?: return
-        ghost.x = rawX - dragRootX - dragGrabDX
-        ghost.y = rawY - dragRootY - dragGrabDY
+        ghost.applyMorph(morphForPoint(rawX, rawY))
+        ghost.x = rawX - dragRootX - dragGrabFracX * ghost.morphW
+        ghost.y = rawY - dragRootY - dragGrabFracY * ghost.morphH
+    }
+
+    private fun dragMove(rawX: Float, rawY: Float) {
+        positionDragGhost(rawX, rawY)
         updateDragZone(rawX, rawY)
     }
 
@@ -2520,6 +2889,16 @@ class MainActivity : Activity() {
                     rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
                 dragHighlightRestore = { tabScrollWrap.background = null }
             }
+            zoneTile -> {
+                val tileView = zone.view ?: return
+                val old = tileView.background
+                tileView.background = rounded(tileSel, 15, accent, 2)
+                dragHighlightRestore = { tileView.background = old }
+            }
+            zoneShelf -> {
+                pinnedBox.background = rounded(tileSel, 10, accent, 2)
+                dragHighlightRestore = { pinnedBox.background = null }
+            }
         }
     }
 
@@ -2547,14 +2926,26 @@ class MainActivity : Activity() {
         cleanupDragViews()
     }
 
+    private fun zoneAt(rawX: Float, rawY: Float): DropZone? =
+        dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+
     private fun endDrag(rawX: Float, rawY: Float, startRawX: Float, startRawY: Float) {
-        val zone = dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+        val zone = zoneAt(rawX, rawY)
         val tab = dragTab
         val fav = dragFav
         val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
         cleanupDragViews()
         when {
             tab != null && zone != null -> executeTabDrop(tab, zone, rawY)
+            fav != null && zone != null && zone.kind == zoneShelf -> {
+                // Dropped on the shelf: the tile is stocked (v16).
+                executeTileToShelf(fav)
+            }
+            fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
+                // Dropped on another tile: reorder within the grid
+                // (v16; this drop target did not exist before).
+                executeTileReorder(fav, zone.favItem, rawX, zone.rect)
+            }
             fav != null && zone != null -> {
                 // Dropping a tile on the list MOVES it (v11): the
                 // favorite is consumed and lives on as the new tab —
@@ -2589,6 +2980,8 @@ class MainActivity : Activity() {
                 val folder = zone.folder ?: return
                 val sp = space
                 sp.tabs.remove(tab)
+                // A stocked tab filed into a folder leaves the shelf.
+                tab.pinned = false
                 tab.folderId = folder.id
                 sp.tabs += tab
                 saveState()
@@ -2599,13 +2992,82 @@ class MainActivity : Activity() {
                 val before = rawY < zone.rect.centerY()
                 val sp = space
                 sp.tabs.remove(tab)
+                // Crossing between the shelf and the list (v16): the
+                // dragged tab takes the anchor row's side. Within the
+                // shelf it stays stocked; landing on a list row
+                // un-stocks it and it takes that row's folder.
+                if (!anchor.pinned) tab.pinned = false
                 if (!tab.pinned) tab.folderId = anchor.folderId
                 val idx = sp.tabs.indexOf(anchor)
                 if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
                 saveState()
                 refreshSidebarDynamic()
             }
+            zoneList -> {
+                // Dropped on the list area but not on a row: a
+                // stocked tab leaves the shelf, at the end (v16).
+                if (tab.pinned) {
+                    val sp = space
+                    sp.tabs.remove(tab)
+                    tab.pinned = false
+                    tab.folderId = null
+                    sp.tabs += tab
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+            }
         }
+    }
+
+    /** Reorder within the grid (v16): the dragged tile takes the
+     *  anchor tile's place, landing before or after it by which half
+     *  of the anchor the finger was over. */
+    private fun executeTileReorder(
+        fav: FavoriteData,
+        anchor: FavoriteData,
+        rawX: Float,
+        anchorRect: Rect
+    ) {
+        val sp = space
+        if (fav === anchor) return
+        if (!sp.favorites.remove(fav)) return
+        var insert = sp.favorites.indexOf(anchor)
+        if (insert < 0) {
+            sp.favorites += fav
+        } else {
+            if (rawX >= anchorRect.centerX()) insert += 1
+            sp.favorites.add(insert, fav)
+        }
+        saveState()
+        refreshSidebarDynamic()
+    }
+
+    /** Stock a tile (v16): the tile leaves the grid and lives on as
+     *  a stocked tab — the same MOVE semantics as tile → list (the
+     *  tile is consumed by the transformation), one shelf up. If a
+     *  tab with the tile's URL already exists it is stocked in
+     *  place; if it is already stocked, nothing happens and the tile
+     *  stays. A newly created stocked tab does not take over the
+     *  page — stocking is organising, not navigating. */
+    private fun executeTileToShelf(fav: FavoriteData) {
+        val sp = space
+        val existing = sp.tabs.firstOrNull { it.url == fav.url }
+        when {
+            existing != null && existing.pinned -> Unit
+            existing != null -> {
+                existing.pinned = true
+                existing.folderId = null
+                sp.favorites.remove(fav)
+            }
+            else -> {
+                val tab = TabData(state.newId(), fav.url, fav.name, pinned = true)
+                sp.tabs += tab
+                if (sp.activeTab() == null) sp.activeTabId = tab.id
+                sp.favorites.remove(fav)
+            }
+        }
+        saveState()
+        refreshSidebarDynamic()
     }
 
     // ---- History / archive page (v8, direction corrected in v9) --------------
