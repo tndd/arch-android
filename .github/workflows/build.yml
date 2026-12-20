@@ -69,21 +69,16 @@ jobs:
           api-level: 34
           arch: x86_64
           disable-animations: true
+          # NOTE: android-emulator-runner executes the script line by
+          # line, each line as its own `sh -c`. Multi-line shell
+          # constructs (if/for blocks) break, so every check below is a
+          # single line whose exit code is the verdict: pidof fails if
+          # the process is gone, and the negated grep fails if a crash
+          # record for the package appears in logcat.
           script: |
             adb install -r apk/app-debug.apk
             adb logcat -c || true
             adb shell am start -n ai.muse.archproto/.MainActivity
             sleep 10
-            PID="$(adb shell pidof ai.muse.archproto || true)"
-            if [ -z "$PID" ]; then
-              echo "::error::App process is not alive 10s after launch."
-              adb logcat -d | tail -300
-              exit 1
-            fi
-            echo "App process alive (pid $PID)."
-            if adb logcat -d | grep -q "Process: ai.muse.archproto"; then
-              echo "::error::A crash record for ai.muse.archproto was found in logcat."
-              adb logcat -d | grep -B2 -A25 "FATAL EXCEPTION" | head -100
-              exit 1
-            fi
-            echo "Smoke test passed: launched and still running, no crash record."
+            adb shell pidof ai.muse.archproto
+            ! adb logcat -d | grep -q "Process: ai.muse.archproto"
