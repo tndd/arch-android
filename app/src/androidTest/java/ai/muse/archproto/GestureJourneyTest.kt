@@ -223,6 +223,18 @@ class GestureJourneyTest {
         return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
     }
 
+    /** Debug aid: print the window hierarchy to the test output so a
+     *  failing run's log shows what was actually on screen. */
+    private fun dumpHierarchy(tag: String) {
+        try {
+            val baos = java.io.ByteArrayOutputStream()
+            device.dumpWindowHierarchy(baos)
+            println("HIERARCHY[$tag]\n" + baos.toString("UTF-8"))
+        } catch (e: Exception) {
+            println("HIERARCHY[$tag] failed: $e")
+        }
+    }
+
     // ---- The hand-injected long-press drag ---------------------------------
 
     private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
@@ -437,6 +449,7 @@ class GestureJourneyTest {
         // zero on the CI emulator); this waits for the face to come
         // to rest, not for state — the state assertions do that.
         SystemClock.sleep(700)
+        dumpHierarchy("after swipe (rightward=$rightward, row=$rowIndex)")
         if (rightward) {
             device.click(b.left + (36 * density).toInt(), center.y)
         } else {
