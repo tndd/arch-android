@@ -223,15 +223,20 @@ class GestureJourneyTest {
         return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
     }
 
-    /** Debug aid: print the window hierarchy to the test output so a
-     *  failing run's log shows what was actually on screen. */
+    /** Debug aid: send the window hierarchy through the
+     *  instrumentation status stream so it lands in the run's log
+     *  (println goes to logcat, which the CI driver never sees). */
     private fun dumpHierarchy(tag: String) {
         try {
             val baos = java.io.ByteArrayOutputStream()
             device.dumpWindowHierarchy(baos)
-            println("HIERARCHY[$tag]\n" + baos.toString("UTF-8"))
+            val b = android.os.Bundle()
+            b.putString("stream", "\nHIERARCHY[$tag]\n" + baos.toString("UTF-8") + "\n")
+            instrumentation.sendStatus(0, b)
         } catch (e: Exception) {
-            println("HIERARCHY[$tag] failed: $e")
+            val b = android.os.Bundle()
+            b.putString("stream", "\nHIERARCHY[$tag] failed: $e\n")
+            instrumentation.sendStatus(0, b)
         }
     }
 
