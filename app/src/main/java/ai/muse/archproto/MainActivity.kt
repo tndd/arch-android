@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -221,8 +220,15 @@ class MainActivity : Activity() {
                             }
                         }
                         saveState()
-                        rebuildPinned()
-                        rebuildTabList()
+                        // A title arriving mid-drag must not rebuild
+                        // the sidebar under the finger (v11): the
+                        // rebuild detaches the very views the drag is
+                        // holding. The drop path rebuilds once the
+                        // drag has ended.
+                        if (!dragInProgress) {
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
                     }
                 }
             }
@@ -880,9 +886,9 @@ class MainActivity : Activity() {
             })
             addView(inner)
             setOnClickListener { openInActiveTab(fav.url) }
-            // No framework long-press listener: installFavDrag runs
-            // its own long-press timer and turns the press into a drag
-            // (or the remove menu, on a stationary release).
+            // installFavDrag arms the drag from the framework
+            // long-press listener (v11) and turns the press into a
+            // drag (or the remove menu, on a stationary release).
         }
         installFavDrag(tileView, fav)
         return tileView
@@ -1137,9 +1143,10 @@ class MainActivity : Activity() {
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
             }
-            // No framework long-press listener: installRowSwipe runs
-            // its own long-press timer, which turns the press into a
-            // drag (or the menu, on a stationary release).
+            // installRowSwipe arms the drag from the framework
+            // long-press listener (v11): the press turns into a drag
+            // once the finger moves, or the menu on a stationary
+            // release.
         }
         row.addView(faviconDot(tab.url))
         row.addView(TextView(this).apply {
@@ -1242,15 +1249,18 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Touch handling for one tab row: the horizontal swipes (right =
-     * reveal the pin/favorite buttons, left = reveal the archive
-     * button), plus the v8 long-press drag. A timer decides the
-     * long-press: if a direction wins first (horizontal swipe /
-     * vertical scroll), the timer is cancelled and the gesture belongs
-     * to that instead. If the timer fires with the finger still down,
-     * the press is "armed": moving from there starts a drag (see the
-     * drag controller), and releasing in place opens the tab menu the
-     * long-press used to open directly.
+     * Touch handling for one pinned tab row: the horizontal swipes
+     * (right = reveal the pin/favorite buttons, left = reveal the
+     * archive button), plus the long-press drag. Arming is the
+     * framework's long-press listener (v11), whose own drift
+     * tolerance judges the press, so a natural hold — which always
+     * drifts a few millimetres — still arms. The hand-rolled timer
+     * that used to decide this cancelled itself on any drift past
+     * ±10dp, and for vertical drift there was not even a fallback:
+     * these rows sit directly in the sidebar, not in a scroll
+     * container, so the press died silently. Once armed, moving
+     * starts a drag (see the drag controller); releasing in place
+     * opens the tab menu the long-press used to open directly.
      */
     private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
         val archiveW = dp(84)
@@ -1261,12 +1271,7 @@ class MainActivity : Activity() {
         var horizontal = false
         var armed = false
         var dragging = false
-        var lpRunnable: Runnable? = null
 
-        fun cancelLp() {
-            lpRunnable?.let { content.removeCallbacks(it) }
-            lpRunnable = null
-        }
         fun disarm() {
             if (armed && !dragging) {
                 (content.parent as? View)?.let { it.scaleX = 1f; it.scaleY = 1f }
@@ -1288,6 +1293,18 @@ class MainActivity : Activity() {
             }
         }
 
+        content.setOnLongClickListener { v ->
+            if (horizontal) return@setOnLongClickListener false
+            armed = true
+            // Picking a row up closes it first if it was swiped open.
+            if (v.translationX != 0f) {
+                v.translationX = 0f
+                if (openSwipeView === v) openSwipeView = null
+            }
+            (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
+            true
+        }
+
         content.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1297,19 +1314,6 @@ class MainActivity : Activity() {
                     startTx = v.translationX
                     decided = false; horizontal = false
                     armed = false; dragging = false
-                    cancelLp()
-                    val r = Runnable {
-                        armed = true
-                        // Picking a row up closes it first if it was
-                        // swiped open.
-                        if (v.translationX != 0f) {
-                            v.translationX = 0f
-                            if (openSwipeView === v) openSwipeView = null
-                        }
-                        (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
-                    }
-                    lpRunnable = r
-                    content.postDelayed(r, ViewConfiguration.getLongPressTimeout().toLong())
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1322,6 +1326,7 @@ class MainActivity : Activity() {
                         }
                         armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
                             dragging = true
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
                             beginTabDrag(v, tab, downRawX, downRawY)
                             dragMove(ev.rawX, ev.rawY)
                             true
@@ -1330,12 +1335,16 @@ class MainActivity : Activity() {
                             if (!decided) {
                                 if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
                                     decided = true; horizontal = true
-                                    cancelLp()
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
                                 } else if (abs(dy) > dpF(10)) {
-                                    decided = true // vertical: leave it to the ScrollView
-                                    cancelLp()
+                                    // Vertical drift is not a swipe,
+                                    // and there is no scroll container
+                                    // here to hand it to. The press is
+                                    // left to the framework's own
+                                    // long-press tolerance (v11): no
+                                    // hand-rolled cancel kills it.
+                                    decided = true
                                 }
                             }
                             if (horizontal) {
@@ -1349,7 +1358,6 @@ class MainActivity : Activity() {
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    cancelLp()
                     when {
                         dragging -> {
                             dragging = false; armed = false
@@ -1369,7 +1377,6 @@ class MainActivity : Activity() {
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    cancelLp()
                     when {
                         dragging -> {
                             dragging = false; armed = false
@@ -1429,16 +1436,19 @@ class MainActivity : Activity() {
     // ItemTouchHelper, which is where the drag's make-room animation
     // and edge auto-scroll come from — the two things the custom code
     // could not do well. The division of labour:
-    // - ItemTouchHelper owns the drag itself (long-press armed by the
-    //   row's own timer, then startDrag; see installTabRowTouch).
-    //   Swipe directions are disabled in the helper: the button-reveal
-    //   swipe (right = pin / favorite, left = archive) does not map
-    //   onto ItemTouchHelper's dismiss model, so the rows keep a
-    //   slim custom horizontal handler for that, as before.
+    // - ItemTouchHelper owns the drag itself, started by its own
+    //   standard long-press handling (v11; the row-side timer that
+    //   used to arm it lost its race against the list's scrolling —
+    //   see installTabRowTouch). Swipe directions are disabled in
+    //   the helper: the button-reveal swipe (right = pin / favorite,
+    //   left = archive) does not map onto ItemTouchHelper's dismiss
+    //   model, so the rows keep a slim custom horizontal handler for
+    //   that, as before.
     // - Dropping a dragged row on the favorites grid still registers
     //   the favorite: the helper reports the drag's draw passes, the
-    //   dragged row's centre is hit-tested against the grid, and the
-    //   drop is decided in clearView.
+    //   dragged row's centre is hit-tested against the grid, the
+    //   verdict is latched at finger-release, and the drop is
+    //   carried out in clearView.
     // The pinned rows above the list keep the previous custom
     // implementation (tabRow / installRowSwipe); they are few, fixed
     // in place, and were not the rough part.
@@ -1661,19 +1671,31 @@ class MainActivity : Activity() {
             setOnClickListener { holder()?.tab?.let { closeTab(it) } }
         })
         wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
-        installTabRowTouch(face) { wrap.tag as? TabRowHolder }
+        installTabRowTouch(face)
         return wrap
     }
 
     /**
-     * Touch handling for a RecyclerView tab row: the horizontal
-     * button-reveal swipes (as in installRowSwipe) plus the
-     * long-press that either starts an ItemTouchHelper drag (once
-     * the finger moves) or opens the tab menu (released in place).
-     * Vertical movement is left to the RecyclerView's scrolling; its
-     * interception cancels this listener, which then just resets.
+     * Touch handling for a RecyclerView tab row: only the horizontal
+     * button-reveal swipes live here (right = pin / favorite, left =
+     * archive, as in installRowSwipe). Dragging is the framework's
+     * own long-press drag (v11, see the helper's
+     * isLongPressDragEnabled): its detection sits in the
+     * RecyclerView's interception, ahead of the scroll decision, so
+     * it cannot lose the race the hand-rolled timer that used to arm
+     * it here kept losing — the timer needed the finger to stay
+     * within ±10dp for the whole long-press timeout, while the
+     * RecyclerView claimed the stream for scrolling after ~8dp of
+     * vertical drift and cancelled the press before it could arm.
+     * A stationary long-press therefore no longer opens the tab menu
+     * on list rows; the menu was retired with the timer because
+     * every item it offered has another route (pin / favorite = the
+     * swipe buttons, folder move = the drag itself, close = the ✕
+     * button). Vertical movement is left to the RecyclerView's
+     * scrolling; its interception cancels this listener, which then
+     * just settles the swipe state.
      */
-    private fun installTabRowTouch(face: View, holderOf: () -> TabRowHolder?) {
+    private fun installTabRowTouch(face: View) {
         val archiveW = dp(84)
         val revealW = dp(144)
         var downRawX = 0f
@@ -1681,17 +1703,7 @@ class MainActivity : Activity() {
         var startTx = 0f
         var decided = false
         var horizontal = false
-        var armed = false
-        var dragStarted = false
-        var lpRunnable: Runnable? = null
 
-        fun cancelLp() {
-            lpRunnable?.let { face.removeCallbacks(it) }
-            lpRunnable = null
-        }
-        fun unscale() {
-            (face.parent as? View)?.let { it.scaleX = 1f; it.scaleY = 1f }
-        }
         fun swipeEnd() {
             val tx = face.translationX
             when {
@@ -1714,94 +1726,43 @@ class MainActivity : Activity() {
                     downRawX = ev.rawX; downRawY = ev.rawY
                     startTx = v.translationX
                     decided = false; horizontal = false
-                    armed = false; dragStarted = false
-                    cancelLp()
-                    val r = Runnable {
-                        armed = true
-                        if (v.translationX != 0f) {
-                            v.translationX = 0f
-                            if (openSwipeView === v) openSwipeView = null
-                        }
-                        (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
-                    }
-                    lpRunnable = r
-                    face.postDelayed(r, ViewConfiguration.getLongPressTimeout().toLong())
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    when {
-                        dragStarted -> true // ItemTouchHelper owns the stream
-                        armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
-                            armed = false
-                            dragStarted = true
-                            unscale()
-                            val h = holderOf()
-                            if (h != null) tabTouchHelper.startDrag(h)
-                            true
+                    if (!decided) {
+                        if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
+                            decided = true; horizontal = true
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        } else if (abs(dy) > dpF(10)) {
+                            decided = true // vertical: the list scrolls
                         }
-                        else -> {
-                            if (!decided) {
-                                if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
-                                    decided = true; horizontal = true
-                                    cancelLp()
-                                    v.cancelLongPress()
-                                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                                } else if (abs(dy) > dpF(10)) {
-                                    decided = true
-                                    cancelLp()
-                                }
-                            }
-                            if (horizontal) {
-                                v.translationX =
-                                    (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                                true
-                            } else {
-                                false
-                            }
-                        }
+                    }
+                    if (horizontal) {
+                        v.translationX =
+                            (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
+                        true
+                    } else {
+                        false
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    cancelLp()
-                    when {
-                        dragStarted -> {
-                            dragStarted = false
-                            true
-                        }
-                        armed -> {
-                            armed = false
-                            unscale()
-                            holderOf()?.tab?.let { showTabMenu(it) }
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
+                    if (horizontal) {
+                        swipeEnd()
+                        true
+                    } else {
+                        false
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    cancelLp()
-                    when {
-                        dragStarted -> {
-                            dragStarted = false
-                            true
-                        }
-                        else -> {
-                            if (armed) {
-                                armed = false
-                                unscale()
-                            }
-                            if (horizontal) {
-                                swipeEnd()
-                                true
-                            } else {
-                                false
-                            }
-                        }
+                    // The framework's drag (or the scroll) took the
+                    // stream over; just settle the swipe state.
+                    if (horizontal) {
+                        swipeEnd()
+                        true
+                    } else {
+                        false
                     }
                 }
                 else -> false
@@ -1811,6 +1772,22 @@ class MainActivity : Activity() {
 
     private var dragTabItem: TabListItem.TabItem? = null
     private var dragOverFav = false
+
+    // Drag bookkeeping (v11). listDragActive spans an ItemTouchHelper
+    // drag from selection to clearView; favDropLatched freezes the
+    // favorites-grid verdict at the moment the finger is released
+    // (see onSelectedChanged); dragStartIndex lets the drop handler
+    // tell a real move from a stationary long-press.
+    private var listDragActive = false
+    private var favDropLatched = false
+    private var dragStartIndex = -1
+
+    /** True while either drag system holds a gesture: the
+     *  ItemTouchHelper list drag or the hand-rolled ghost drag
+     *  (pinned rows / favorite tiles, see the drag controller below).
+     *  Sidebar rebuilds are suspended for the duration, because a
+     *  rebuild detaches the views the drag is holding. */
+    private val dragInProgress: Boolean get() = listDragActive || ghostDragActive
 
     private val tabTouchHelper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
         override fun getMovementFlags(
@@ -1825,9 +1802,12 @@ class MainActivity : Activity() {
             return makeMovementFlags(drag, 0)
         }
 
-        // The drag is started by the row's own long-press (see
-        // installTabRowTouch), and swiping is the rows' own business.
-        override fun isLongPressDragEnabled(): Boolean = false
+        // The framework's own long-press starts the drag (v11): its
+        // detection sits in the RecyclerView's touch interception,
+        // ahead of the scroll decision, so the press cannot be
+        // cancelled by early drift the way the rows' own timer was.
+        // Swiping stays the rows' own business.
+        override fun isLongPressDragEnabled(): Boolean = true
         override fun isItemViewSwipeEnabled(): Boolean = false
 
         override fun onMove(
@@ -1854,8 +1834,27 @@ class MainActivity : Activity() {
             if (actionState == ItemTouchHelper.ACTION_STATE_DRAG &&
                 viewHolder is TabRowHolder
             ) {
+                listDragActive = true
+                favDropLatched = false
+                dragOverFav = false
                 dragTabItem = viewHolder.item
+                dragStartIndex = viewHolder.bindingAdapterPosition
                 viewHolder.itemView.elevation = dpF(8)
+                // A row picked up while swiped open starts closed.
+                if (viewHolder.face.translationX != 0f) {
+                    viewHolder.face.translationX = 0f
+                    if (openSwipeView === viewHolder.face) openSwipeView = null
+                }
+            } else if (actionState == ItemTouchHelper.ACTION_STATE_IDLE &&
+                viewHolder == null && listDragActive
+            ) {
+                // The finger has just been released (this fires
+                // before the settle animation runs). Latch the
+                // favorites verdict from the last actively tracked
+                // position now: during the settle the draw passes
+                // report the row travelling back to its slot, which
+                // is not where the user dropped it (v11).
+                favDropLatched = dragOverFav
             }
         }
 
@@ -1869,7 +1868,11 @@ class MainActivity : Activity() {
             isCurrentlyActive: Boolean
         ) {
             super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+            // Only while the finger is actually driving the row:
+            // after release, the settle animation keeps drawing the
+            // row on its way back to its slot, and that position must
+            // not overwrite the drop verdict (v11).
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && isCurrentlyActive) {
                 updateDragFavHover(viewHolder.itemView)
             }
         }
@@ -1880,6 +1883,9 @@ class MainActivity : Activity() {
         ) {
             super.clearView(recyclerView, viewHolder)
             viewHolder.itemView.elevation = 0f
+            // The drag is over: drop the guard flag first so the
+            // drop handler's rebuild is not suspended by it.
+            listDragActive = false
             finishTabListDrag()
         }
     })
@@ -1896,18 +1902,26 @@ class MainActivity : Activity() {
         favBox.background = if (over) rounded(tileSel, 13, accent, 2) else null
     }
 
-    /** Drop handling for a tab-list drag. Over the favorites grid the
-     *  tab is registered as a favorite and the drag's reordering is
+    /** Drop handling for a tab-list drag. Over the favorites grid —
+     *  judged by the verdict latched at finger-release, not by where
+     *  the settle animation left the row (v11) — the tab is
+     *  registered as a favorite and the drag's reordering is
      *  discarded (the v8 rule). Anywhere else, the adapter's final
      *  visual order becomes the tab order; the dragged tab alone
      *  changes folders, taking the folder of whatever ended up
      *  directly above it — a folder header means that folder, a tab
      *  means that tab's folder, the very top means unfiled (the v8
-     *  drop-on-a-row rule, generalised). */
+     *  drop-on-a-row rule, generalised). The folder inheritance only
+     *  applies when the row actually moved: with the framework's
+     *  long-press drag (v11) a stationary press also runs this
+     *  handler, and the flattened list places the unfiled tabs below
+     *  every folder, so reading the neighbour above an unmoved first
+     *  unfiled tab would file it into a folder it never entered. */
     private fun finishTabListDrag() {
         val dragged = dragTabItem
         dragTabItem = null
-        val overFav = dragOverFav
+        val overFav = favDropLatched
+        favDropLatched = false
         dragOverFav = false
         favBox.background = null
         if (dragged == null) return
@@ -1923,13 +1937,14 @@ class MainActivity : Activity() {
         }
         val items = tabAdapter.items
         val idx = items.indexOf(dragged)
-        if (idx >= 0) {
+        if (idx >= 0 && idx != dragStartIndex) {
             tab.folderId = when (val above = items.getOrNull(idx - 1)) {
                 is TabListItem.FolderItem -> above.folder.id
                 is TabListItem.TabItem -> above.tab.folderId
                 else -> null
             }
         }
+        dragStartIndex = -1
         val inList = items.filterIsInstance<TabListItem.TabItem>()
             .map { it.tab.id }.toHashSet()
         val newTabs = mutableListOf<TabData>()
@@ -1990,6 +2005,12 @@ class MainActivity : Activity() {
 
     private fun refreshSidebarDynamic() {
         if (!uiReady) return
+        // During a drag the sidebar is the drag's stage: rebuilding
+        // it would detach the dragged row / tile and recycle the list
+        // under the finger, killing the gesture (v11). Every drop
+        // path clears its drag flag before calling this, so the
+        // settled state is still rendered in full.
+        if (dragInProgress) return
         openSwipeView = null // rows are rebuilt below; any open swipe row is gone
         // A space with zero tabs must still rebuild the sidebar (empty
         // lists, current space header); returning early here left the
@@ -2079,20 +2100,24 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---- Drag & drop (v8) ---------------------------------------------------
-    // Long-pressing a tab row or a favorite tile picks it up: a ghost
-    // follows the finger while the original dims in place. Tab drops:
-    // on the favorites grid (register as favorite; the tab stays), on
+    // ---- Drag & drop (v8, arming reworked in v11) ---------------------------
+    // Long-pressing a pinned tab row or a favorite tile picks it up:
+    // a ghost follows the finger while the original dims in place.
+    // (The RecyclerView tab list drags through ItemTouchHelper
+    // instead — see the tab list section.) Tab drops: on the
+    // favorites grid (register as favorite; the tab stays), on
     // another row (reorder to that spot, taking that row's folder),
     // on a folder's header or body (move into it, at its end).
-    // Favorite drops: on the tab list (open as a new tab; the favorite
-    // stays). The drop target under the finger is tinted while
-    // dragging. A stationary long-press release opens the old menu
-    // instead — handled by installRowSwipe / installFavDrag through
-    // endDrag's not-moved fallback, so the menu survives as the
-    // discoverable path and the drag is the fast path; the folder move
-    // the menu also offers stays available there.
-    // Known limit: the tab list does not auto-scroll during a drag.
+    // Favorite drops: on the tab list the favorite MOVES — it leaves
+    // the grid and opens as a new tab (v11; it used to be copied, so
+    // the tile stayed behind). The drop target under the finger is
+    // tinted while dragging. A stationary long-press release opens
+    // the old menu instead — handled by installRowSwipe /
+    // installFavDrag, so the menu survives as the discoverable path
+    // and the drag is the fast path; the folder move the menu also
+    // offers stays available there.
+    // Known limit: this ghost drag does not auto-scroll the tab list
+    // (the ItemTouchHelper drag does).
 
     private class DropZone(
         val rect: Rect,
@@ -2109,6 +2134,7 @@ class MainActivity : Activity() {
 
     private var dragGhost: View? = null
     private var dragSource: View? = null
+    private var ghostDragActive = false
     private var dragTab: TabData? = null
     private var dragFav: FavoriteData? = null
     private var dragGrabDX = 0f
@@ -2173,6 +2199,7 @@ class MainActivity : Activity() {
 
     private fun beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
         val wrap = face.parent as? View ?: return
+        ghostDragActive = true
         face.parent?.requestDisallowInterceptTouchEvent(true)
         wrap.scaleX = 1f; wrap.scaleY = 1f
         val rootLoc = IntArray(2)
@@ -2196,6 +2223,7 @@ class MainActivity : Activity() {
     }
 
     private fun beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
+        ghostDragActive = true
         tile.scaleX = 1f; tile.scaleY = 1f
         val rootLoc = IntArray(2)
         root.getLocationOnScreen(rootLoc)
@@ -2220,30 +2248,27 @@ class MainActivity : Activity() {
     }
 
     /** Long-press handling for a favorite tile: same arm-then-drag
-     *  pattern as the tab rows (installRowSwipe), with the remove
-     *  menu on a stationary release. */
+     *  pattern as the pinned rows (installRowSwipe), with the remove
+     *  menu on a stationary release. Arming is the framework's
+     *  long-press listener (v11); the hand-rolled timer used before
+     *  cancelled itself on any drift past ±10dp, which a natural
+     *  hold always exceeds, so the press rarely survived to arm. */
     private fun installFavDrag(tile: View, fav: FavoriteData) {
         var downRawX = 0f
         var downRawY = 0f
         var armed = false
         var dragging = false
-        var lpRunnable: Runnable? = null
-        fun cancelLp() {
-            lpRunnable?.let { tile.removeCallbacks(it) }
-            lpRunnable = null
+
+        tile.setOnLongClickListener {
+            armed = true
+            tile.scaleX = 1.03f; tile.scaleY = 1.03f
+            true
         }
         tile.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
                     armed = false; dragging = false
-                    cancelLp()
-                    val r = Runnable {
-                        armed = true
-                        tile.scaleX = 1.03f; tile.scaleY = 1.03f
-                    }
-                    lpRunnable = r
-                    tile.postDelayed(r, ViewConfiguration.getLongPressTimeout().toLong())
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -2260,14 +2285,10 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        else -> {
-                            if (abs(dx) > dpF(10) || abs(dy) > dpF(10)) cancelLp()
-                            false
-                        }
+                        else -> false
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    cancelLp()
                     when {
                         dragging -> {
                             dragging = false; armed = false
@@ -2284,7 +2305,6 @@ class MainActivity : Activity() {
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    cancelLp()
                     tile.scaleX = 1f; tile.scaleY = 1f
                     if (dragging) {
                         dragging = false
@@ -2382,6 +2402,9 @@ class MainActivity : Activity() {
     }
 
     private fun cleanupDragViews() {
+        // The flag drops here, before endDrag runs the drop itself,
+        // so the drop's own rebuild is not suspended by the guard.
+        ghostDragActive = false
         clearDragHighlight()
         dragGhost?.let { root.removeView(it) }
         dragGhost = null
@@ -2405,7 +2428,19 @@ class MainActivity : Activity() {
         cleanupDragViews()
         when {
             tab != null && zone != null -> executeTabDrop(tab, zone, rawY)
-            fav != null && zone != null -> addTabWithUrl(fav.url, fav.name)
+            fav != null && zone != null -> {
+                // Dropping a tile on the list MOVES it (v11): the
+                // favorite is consumed and lives on as the new tab —
+                // "put it back", the same shape as reopening an
+                // archive entry. (It used to be copied, so the tile
+                // stayed behind.) The reverse drop (tab → grid, in
+                // executeTabDrop) stays a copy: there the tab is
+                // being put away, not moved, so the asymmetry is
+                // intended.
+                space.favorites.remove(fav)
+                saveState()
+                addTabWithUrl(fav.url, fav.name)
+            }
             // Released (nearly) in place after a long-press: the menu
             // the long-press used to open directly.
             tab != null && !moved -> showTabMenu(tab)
