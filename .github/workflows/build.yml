@@ -35,8 +35,20 @@ jobs:
             echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set; the APK will be signed with the runner's default debug key and will NOT be overwrite-installable over manual builds."
           fi
 
+      # Maven Central has repeatedly answered 429 (Too Many Requests)
+      # for plugin-classpath artifacts from CI egress IPs — two runs
+      # in a row failed before any project code was compiled. The
+      # build itself is deterministic, so retry the resolution a few
+      # times before calling it a failure.
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            if ./gradlew assembleDebug --stacktrace; then ok=1; break; fi
+            echo "attempt $i failed; retrying after a pause"
+            sleep 30
+          done
+          [ "$ok" = 1 ]
 
       - uses: actions/upload-artifact@v4
         with:
@@ -147,7 +159,7 @@ jobs:
           # the script line by line), so each check is a single line;
           # the final line is the verdict gate over all six logs.
           script: |
-            ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+            for i in 1 2 3; do ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace && break; sleep 30; done
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             mkdir -p /tmp/gt

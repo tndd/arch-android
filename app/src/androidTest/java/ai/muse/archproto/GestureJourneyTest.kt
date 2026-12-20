@@ -409,12 +409,16 @@ class GestureJourneyTest {
      * face instead and the caller's state wait would time out.
      */
     /**
-     * Swipe a row open and tap the revealed action button, found by
-     * its label in the UI tree — not by a guessed coordinate. (The
-     * first CI run tapped a computed point for the archive button
-     * and hit something else entirely: a new tab appeared in the
-     * state, which is how we know the tap landed on the page side.
-     * The button object either exists on screen or the test says so.)
+     * Swipe a row open and tap the revealed action button. The
+     * button is found by its label in the UI tree — but among ALL
+     * rows' buttons, not just the revealed one: every row carries a
+     * hidden button layer, and a naive first-match search returns
+     * another row's buried button, whose click lands on that row's
+     * face and selects its tab (observed in CI: the active tab
+     * changed instead of the pin applying). The match must sit in
+     * the swiped row's own vertical band with real on-screen size.
+     * (Guessing the tap coordinate instead was the previous failure:
+     * the tap missed the button and created a new tab on the page.)
      */
     private fun revealAndTap(rowIndex: Int, rightward: Boolean, buttonLabel: String) {
         val center = rowCenter(rowIndex)
@@ -423,8 +427,12 @@ class GestureJourneyTest {
         } else {
             device.swipe(center.x + 140, center.y, center.x - 200, center.y, 18)
         }
-        val button = awaitObject("revealed button [$buttonLabel]") {
-            device.findObject(By.text(buttonLabel))
+        val button = awaitObject("revealed button [$buttonLabel] on row $rowIndex") {
+            device.findObjects(By.text(buttonLabel)).firstOrNull { o ->
+                val vb = o.visibleBounds
+                vb.height() > 0 && vb.width() > 0 &&
+                    kotlin.math.abs(vb.centerY() - center.y) < rowHPx
+            }
         }
         button.click()
     }
