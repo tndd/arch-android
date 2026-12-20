@@ -443,6 +443,11 @@ class GestureJourneyTest {
         // hierarchy dump of that failure is what showed the sidebar
         // open, the row unrevealed, and the swipe's start point
         // outside the row.
+        // The leftward swipe also starts clear of the row's right
+        // end: the row's ✕ (close) button sits there, and a stream
+        // that starts on the ✕ is consumed by the button — the face
+        // never sees it and no reveal happens (also from CI state:
+        // the tap after such a swipe simply re-selected the row).
         if (rightward) {
             device.swipe(
                 maxOf(center.x - 100, b.left + 8), center.y,
@@ -450,7 +455,7 @@ class GestureJourneyTest {
             )
         } else {
             device.swipe(
-                minOf(center.x + 140, b.right - 8), center.y,
+                center.x + 40, center.y,
                 maxOf(center.x - 200, b.left + 8), center.y, 18
             )
         }
