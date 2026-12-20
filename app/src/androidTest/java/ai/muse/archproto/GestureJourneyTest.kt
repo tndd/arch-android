@@ -309,10 +309,14 @@ class GestureJourneyTest {
             unpinnedUrls(before)
         )
 
-        // Drag the first row down onto the third row.
+        // Drag the first row down onto the third row. The drop point
+        // sits BELOW the third row's centre on purpose: ItemTouchHelper
+        // swaps when the dragged row's centre PASSES the target's
+        // centre, and the first CI run landed exactly on the centre —
+        // only the first swap fired and the row moved a single place.
         val src = rowCenter(0)
         val dst = rowCenter(2)
-        longPressDrag(src.x, src.y, dst.x, dst.y)
+        longPressDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
 
         val after = awaitState("reordered list") { s ->
             unpinnedUrls(s) == listOf(URL_MOON, URL_GOOGLE, URL_ORION, URL_ZIGZAG)
@@ -378,25 +382,29 @@ class GestureJourneyTest {
         val seed = awaitState("seed") { true }
         val zigzagIndex = unpinnedUrls(seed).indexOf(URL_ZIGZAG)
         assertTrue("zigzag row present", zigzagIndex >= 0)
-        revealAndTap(zigzagIndex, rightward = true) { b ->
-            b.left + (35 * density).toInt() // first action button, at the row's left end
-        }
+        revealAndTap(zigzagIndex, rightward = true) // pin button
         awaitState("zigzag pinned") { s ->
             tabsOf(s).first { it.getString("url") == URL_ZIGZAG }
                 .optBoolean("pinned", false)
         }
 
         // -- Left swipe reveals archive; tapping it archives. --
+        // The tab archived here is Moon (index 1), not the last row:
+        // the sidebar's floating New Tab button overlaps the bottom
+        // row's right end (measured on screen at [116,569][250,618]
+        // against the last row's [16,570][252,620]), so a tap aimed
+        // at the last row's archive button lands on New Tab instead —
+        // which is exactly what the state showed (a fresh
+        // example.com tab) in three consecutive CI runs.
+        assertTrue("sidebar still open after pinning", onScreen(addressField()))
         val now = awaitState("post-pin state") { true }
-        val googleIndex = unpinnedUrls(now).indexOf(URL_GOOGLE)
-        assertTrue("google row present", googleIndex >= 0)
-        revealAndTap(googleIndex, rightward = false) { b ->
-            b.right - (42 * density).toInt() // archive button, at the row's right end
+        val moonIndex = unpinnedUrls(now).indexOf(URL_MOON)
+        assertTrue("moon row present", moonIndex >= 0)
+        revealAndTap(moonIndex, rightward = false) // archive button
+        val after = awaitState("moon archived") { s ->
+            URL_MOON in archiveUrls(s) && URL_MOON !in tabUrls(s)
         }
-        val after = awaitState("google archived") { s ->
-            URL_GOOGLE in archiveUrls(s) && URL_GOOGLE !in tabUrls(s)
-        }
-        assertEquals(listOf(URL_GOOGLE), archiveUrls(after))
+        assertEquals(listOf(URL_MOON), archiveUrls(after))
     }
 
     /**
@@ -407,16 +415,59 @@ class GestureJourneyTest {
      * if the face were still covering them, the tap would land on the
      * face instead and the caller's state wait would time out.
      */
-    private fun revealAndTap(rowIndex: Int, rightward: Boolean, buttonX: (Rect) -> Int) {
+    /**
+     * Swipe a row open and tap the revealed action button.
+     *
+     * The tap is a coordinate computed from the app's own layout
+     * constants (read from MainActivity): a rightward reveal snaps
+     * the face to +144dp, exposing two 72dp buttons — pin first, its
+     * centre at rowLeft + 36dp; a leftward reveal snaps to −84dp,
+     * one archive button centred at rowRight − 42dp.
+     *
+     * Finding the button by its label in the UI tree was tried and
+     * abandoned: every row carries a hidden button layer whose
+     * visibleBounds UiAutomator reports at full size even while the
+     * face covers it (bounds account for clipping, not occlusion),
+     * so the search kept returning other rows' buried buttons and
+     * the click selected their tabs instead. The state assertion
+     * after the tap is the verdict on whether it landed.
+     */
+    private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
         val b = tabRecycler().visibleBounds
         val center = rowCenter(rowIndex)
+        // The travel is clamped INSIDE the row's bounds. On the CI
+        // emulator's small 320px-wide screen, the unclamped start of
+        // the leftward swipe landed past the row's right edge, on the
+        // scrim — and the page underneath read the whole motion as
+        // its own left-swipe new-tab gesture and created a tab. The
+        // hierarchy dump of that failure is what showed the sidebar
+        // open, the row unrevealed, and the swipe's start point
+        // outside the row.
+        // The leftward swipe also starts clear of the row's right
+        // end: the row's ✕ (close) button sits there, and a stream
+        // that starts on the ✕ is consumed by the button — the face
+        // never sees it and no reveal happens (also from CI state:
+        // the tap after such a swipe simply re-selected the row).
         if (rightward) {
-            device.swipe(center.x - 100, center.y, center.x + 160, center.y, 18)
+            device.swipe(
+                maxOf(center.x - 100, b.left + 8), center.y,
+                minOf(center.x + 200, b.right - 8), center.y, 18
+            )
         } else {
-            device.swipe(center.x + 100, center.y, center.x - 160, center.y, 18)
+            device.swipe(
+                center.x + 40, center.y,
+                maxOf(center.x - 200, b.left + 8), center.y, 18
+            )
         }
-        SystemClock.sleep(450) // settle animation (scaled to 0 in CI, real on device)
-        device.click(buttonX(b), center.y)
+        // The settle animation is 160 ms in the app (and scaled to
+        // zero on the CI emulator); this waits for the face to come
+        // to rest, not for state — the state assertions do that.
+        SystemClock.sleep(700)
+        if (rightward) {
+            device.click(b.left + (36 * density).toInt(), center.y)
+        } else {
+            device.click(b.right - (42 * density).toInt(), center.y)
+        }
     }
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
