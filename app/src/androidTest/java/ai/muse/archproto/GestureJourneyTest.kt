@@ -39,8 +39,13 @@ import org.junit.Test
  *   first, then travels in small steps — the shape of a real hold.
  *
  * Waiting is always "poll until the state/screen says so", never a
- * fixed sleep long enough to hope. Every test resets to the seed
- * state (pm clear) and relaunches, so tests are independent.
+ * fixed sleep long enough to hope. Every test starts from the seed
+ * state: the AndroidX Test Orchestrator clears the app's data and
+ * restarts the process between tests (see testOptions in
+ * app/build.gradle.kts), so tests are independent. The clear has to
+ * come from the orchestrator — issuing `pm clear` on our own package
+ * from inside a test force-stops the process the instrumentation
+ * itself runs in, and the run dies with it.
  *
  * What this layer proves: each gesture is accepted, moves what it
  * should, and lands the state where the spec says. What it cannot
@@ -150,7 +155,9 @@ class GestureJourneyTest {
     // ---- Launch / sidebar plumbing -----------------------------------------
 
     private fun resetAndLaunch() {
-        shell("pm clear $PKG")
+        // No data clearing here: the orchestrator has already cleared
+        // the app's data and restarted its process for this test, so
+        // the launch below is a genuine first launch onto the seed.
         val ctx = instrumentation.targetContext
         val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
