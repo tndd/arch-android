@@ -132,16 +132,43 @@ jobs:
           api-level: 34
           arch: x86_64
           disable-animations: true
-          # One line only: the runner executes the script line by
-          # line (see the smoke job's note).
-          script: ./gradlew connectedDebugAndroidTest --stacktrace
+          # The tests are driven method by method from here, NOT via
+          # connectedDebugAndroidTest, for one reason: isolation.
+          # Each test must start from the seed state, which needs a
+          # `pm clear` of the app package — and the instrumentation
+          # runs in the app's own process, so a clear issued from
+          # inside a test force-stops the test itself. Issued from
+          # this driver between separate `am instrument` runs, it is
+          # safe. (The AndroidX Test Orchestrator, the other standard
+          # answer, never got as far as listing tests under this
+          # AGP/UTP combination — its services APK was not installed
+          # and its shell executor aborted.)
+          # Every line below is its own `sh -c` (the runner executes
+          # the script line by line), so each check is a single line;
+          # the final line is the verdict gate over all six logs.
+          script: |
+            ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            mkdir -p /tmp/gt
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#pageSwipes_summonSidebar_and_newTabOnce ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t1.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_reordersList ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t2.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoFavoritesGrid_registersFavorite_tabStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t3.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#favoriteDrag_ontoList_movesToTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t4.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#rowSwipes_revealButtons_pinAndArchive ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t5.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#pillSwipe_opensHistoryPage ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t6.log
+            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
 
-      - name: Upload test reports
+      - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gesture-test-reports
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
+          path: /tmp/gt/
           if-no-files-found: ignore
