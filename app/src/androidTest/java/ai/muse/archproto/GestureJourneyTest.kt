@@ -382,7 +382,7 @@ class GestureJourneyTest {
         val seed = awaitState("seed") { true }
         val zigzagIndex = unpinnedUrls(seed).indexOf(URL_ZIGZAG)
         assertTrue("zigzag row present", zigzagIndex >= 0)
-        revealAndTap(zigzagIndex, rightward = true, buttonLabel = "ピン留め")
+        revealAndTap(zigzagIndex, rightward = true) // pin button
         awaitState("zigzag pinned") { s ->
             tabsOf(s).first { it.getString("url") == URL_ZIGZAG }
                 .optBoolean("pinned", false)
@@ -393,7 +393,7 @@ class GestureJourneyTest {
         val now = awaitState("post-pin state") { true }
         val googleIndex = unpinnedUrls(now).indexOf(URL_GOOGLE)
         assertTrue("google row present", googleIndex >= 0)
-        revealAndTap(googleIndex, rightward = false, buttonLabel = "アーカイブ")
+        revealAndTap(googleIndex, rightward = false) // archive button
         val after = awaitState("google archived") { s ->
             URL_GOOGLE in archiveUrls(s) && URL_GOOGLE !in tabUrls(s)
         }
@@ -409,32 +409,39 @@ class GestureJourneyTest {
      * face instead and the caller's state wait would time out.
      */
     /**
-     * Swipe a row open and tap the revealed action button. The
-     * button is found by its label in the UI tree — but among ALL
-     * rows' buttons, not just the revealed one: every row carries a
-     * hidden button layer, and a naive first-match search returns
-     * another row's buried button, whose click lands on that row's
-     * face and selects its tab (observed in CI: the active tab
-     * changed instead of the pin applying). The match must sit in
-     * the swiped row's own vertical band with real on-screen size.
-     * (Guessing the tap coordinate instead was the previous failure:
-     * the tap missed the button and created a new tab on the page.)
+     * Swipe a row open and tap the revealed action button.
+     *
+     * The tap is a coordinate computed from the app's own layout
+     * constants (read from MainActivity): a rightward reveal snaps
+     * the face to +144dp, exposing two 72dp buttons — pin first, its
+     * centre at rowLeft + 36dp; a leftward reveal snaps to −84dp,
+     * one archive button centred at rowRight − 42dp.
+     *
+     * Finding the button by its label in the UI tree was tried and
+     * abandoned: every row carries a hidden button layer whose
+     * visibleBounds UiAutomator reports at full size even while the
+     * face covers it (bounds account for clipping, not occlusion),
+     * so the search kept returning other rows' buried buttons and
+     * the click selected their tabs instead. The state assertion
+     * after the tap is the verdict on whether it landed.
      */
-    private fun revealAndTap(rowIndex: Int, rightward: Boolean, buttonLabel: String) {
+    private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
+        val b = tabRecycler().visibleBounds
         val center = rowCenter(rowIndex)
         if (rightward) {
             device.swipe(center.x - 100, center.y, center.x + 200, center.y, 18)
         } else {
             device.swipe(center.x + 140, center.y, center.x - 200, center.y, 18)
         }
-        val button = awaitObject("revealed button [$buttonLabel] on row $rowIndex") {
-            device.findObjects(By.text(buttonLabel)).firstOrNull { o ->
-                val vb = o.visibleBounds
-                vb.height() > 0 && vb.width() > 0 &&
-                    kotlin.math.abs(vb.centerY() - center.y) < rowHPx
-            }
+        // The settle animation is 160 ms in the app (and scaled to
+        // zero on the CI emulator); this waits for the face to come
+        // to rest, not for state — the state assertions do that.
+        SystemClock.sleep(700)
+        if (rightward) {
+            device.click(b.left + (36 * density).toInt(), center.y)
+        } else {
+            device.click(b.right - (42 * density).toInt(), center.y)
         }
-        button.click()
     }
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
