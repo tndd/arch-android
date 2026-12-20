@@ -389,15 +389,22 @@ class GestureJourneyTest {
         }
 
         // -- Left swipe reveals archive; tapping it archives. --
+        // The tab archived here is Moon (index 1), not the last row:
+        // the sidebar's floating New Tab button overlaps the bottom
+        // row's right end (measured on screen at [116,569][250,618]
+        // against the last row's [16,570][252,620]), so a tap aimed
+        // at the last row's archive button lands on New Tab instead —
+        // which is exactly what the state showed (a fresh
+        // example.com tab) in three consecutive CI runs.
         assertTrue("sidebar still open after pinning", onScreen(addressField()))
         val now = awaitState("post-pin state") { true }
-        val googleIndex = unpinnedUrls(now).indexOf(URL_GOOGLE)
-        assertTrue("google row present", googleIndex >= 0)
-        revealAndTap(googleIndex, rightward = false) // archive button
-        val after = awaitState("google archived") { s ->
-            URL_GOOGLE in archiveUrls(s) && URL_GOOGLE !in tabUrls(s)
+        val moonIndex = unpinnedUrls(now).indexOf(URL_MOON)
+        assertTrue("moon row present", moonIndex >= 0)
+        revealAndTap(moonIndex, rightward = false) // archive button
+        val after = awaitState("moon archived") { s ->
+            URL_MOON in archiveUrls(s) && URL_MOON !in tabUrls(s)
         }
-        assertEquals(listOf(URL_GOOGLE), archiveUrls(after))
+        assertEquals(listOf(URL_MOON), archiveUrls(after))
     }
 
     /**
