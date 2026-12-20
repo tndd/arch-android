@@ -100,9 +100,10 @@ jobs:
   # Gesture journey tests: the instrumentation suite in
   # app/src/androidTest drives the app on an emulator the way a
   # finger would — page swipes, long-press drags (reorder, onto the
-  # favorites grid, a favorite tile onto the list), row swipe reveals,
-  # the address-pill swipe — and reads every verdict back from the
-  # app's persisted state. Launching alive (the smoke job) was not
+  # favorites grid, onto the shelf), press-and-move drags (a
+  # favorite tile onto the list or the shelf, a stocked row onto
+  # the grid), row swipe reveals, the address-pill swipe — and
+  # reads every verdict back from the app's persisted state. Launching alive (the smoke job) was not
   # enough: the paths that kept breaking on the real device were the
   # drags. This job is what stands in for them in CI. It proves the
   # gestures land and the state ends up right; it does not prove how
@@ -157,7 +158,7 @@ jobs:
           # and its shell executor aborted.)
           # Every line below is its own `sh -c` (the runner executes
           # the script line by line), so each check is a single line;
-          # the final line is the verdict gate over all six logs.
+          # the final line is the verdict gate over all nine logs.
           script: |
             for i in 1 2 3; do ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace && break; sleep 30; done
             adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -175,7 +176,13 @@ jobs:
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#rowSwipes_revealButtons_pinAndArchive ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t5.log
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#pillSwipe_opensHistoryPage ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t6.log
-            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoShelf_stocksTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t7.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoShelf_stocksTile_tileConsumed ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t8.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoGrid_registersTile_stockStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t9.log
+            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log /tmp/gt/t7.log /tmp/gt/t8.log /tmp/gt/t9.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
 
       - name: Upload test logs
         if: always()

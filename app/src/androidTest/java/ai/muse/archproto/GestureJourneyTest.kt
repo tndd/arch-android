@@ -20,7 +20,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Gesture journey tests: the six gesture paths that kept breaking on
+ * Gesture journey tests: the gesture paths that kept breaking on
  * the real device, driven black-box through UiAutomator — real input
  * events through the same pipeline a finger uses — with every verdict
  * read back from the app's own persisted state file (via run-as; the
@@ -30,13 +30,16 @@ import org.junit.Test
  * Two gesture instruments:
  * - UiDevice.swipe for the plain swipes (sidebar summon, row reveals,
  *   the address pill): a fast down-move-up is all those handlers read.
- * - A hand-injected MotionEvent stream for the long-press drags:
- *   UiDevice's stock drag starts moving immediately, but both drag
- *   systems in this app arm on the framework long-press (the tab
- *   list's ItemTouchHelper, the tiles' OnLongClickListener), and a
- *   finger that moves before the long-press timeout turns the press
- *   into a scroll instead. So the stream holds still past the timeout
- *   first, then travels in small steps — the shape of a real hold.
+ * - A hand-injected MotionEvent stream for the drags, in two shapes.
+ *   The long-press shape holds still past the framework timeout
+ *   first, then travels in small steps: the tab list's
+ *   ItemTouchHelper arms on the long-press, and a finger that moves
+ *   before the timeout turns the press into a scroll instead. The
+ *   press-and-move shape starts travelling at once: since v16 the
+ *   tiles and the shelf rows arm on the movement threshold alone
+ *   (10dp), the long-press having been retired as a gate on the
+ *   app's most frequent round trip, so a hold would test a start
+ *   the spec no longer has.
  *
  * Waiting is always "poll until the state/screen says so", never a
  * fixed sleep long enough to hope. Every test starts from the seed
@@ -223,6 +226,15 @@ class GestureJourneyTest {
         return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
     }
 
+    /** Centre of the stocked (shelf) row, found by its title text. */
+    private fun stockRowCenter(): Point {
+        val obj = awaitObject("stocked row") {
+            device.findObject(By.textContains("tndd/arch"))
+        }
+        val b = obj.visibleBounds
+        return Point(b.centerX(), b.centerY())
+    }
+
     // ---- The hand-injected long-press drag ---------------------------------
 
     private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
@@ -251,6 +263,31 @@ class GestureJourneyTest {
                 downTime
             )
             SystemClock.sleep(25)
+        }
+        inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
+    }
+
+    /**
+     * Press and move at once — no hold. This is how the tiles and
+     * the shelf rows start their drags since v16: the movement
+     * threshold (10dp) is the only gate. The stream still travels
+     * in small steps so the handlers see a finger-like path.
+     * Callers dragging a shelf row keep the path dominantly
+     * vertical: that is the direction those rows read as a pickup,
+     * horizontal travel being the swipe-reveal's.
+     */
+    private fun pressMoveDrag(x1: Int, y1: Int, x2: Int, y2: Int) {
+        val downTime = SystemClock.uptimeMillis()
+        inject(MotionEvent.ACTION_DOWN, x1.toFloat(), y1.toFloat(), downTime)
+        val steps = 28
+        for (i in 1..steps) {
+            inject(
+                MotionEvent.ACTION_MOVE,
+                x1 + (x2 - x1) * i / steps.toFloat(),
+                y1 + (y2 - y1) * i / steps.toFloat(),
+                downTime
+            )
+            SystemClock.sleep(20)
         }
         inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
     }
@@ -351,6 +388,8 @@ class GestureJourneyTest {
     }
 
     // ---- 4. Favorite tile dragged onto the list moves (not a copy) ----------
+    // The tile's drag starts on movement alone since v16 (no
+    // long-press gate), so this uses the press-and-move stream.
 
     @Test
     fun favoriteDrag_ontoList_movesToTab() {
@@ -360,7 +399,7 @@ class GestureJourneyTest {
         val claude = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
         val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
         val rv = tabRecycler().visibleBounds
-        longPressDrag(src.x, src.y, rv.centerX(), rv.centerY())
+        pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
         val after = awaitState("favorite moved to a tab") { s ->
             URL_CLAUDE !in favoriteUrls(s) && URL_CLAUDE in tabUrls(s)
@@ -509,6 +548,84 @@ class GestureJourneyTest {
         }
     }
 
+    // ---- 7. Tab dragged onto the shelf stocks it (v16) ----------------------
+    // The shelf became a drop target in v16: a list drag released
+    // over it stocks the tab (the drag's reordering is discarded),
+    // judged by the finger's position latched at release, like the
+    // grid drop in test 3.
+
+    @Test
+    fun tabDrag_ontoShelf_stocksTab() {
+        resetAndLaunch()
+        openSidebar()
+
+        val target = stockRowCenter()
+        // Drag the Moon row (list index 1) up onto the shelf.
+        val src = rowCenter(1)
+        longPressDrag(src.x, src.y, target.x, target.y)
+
+        val after = awaitState("moon stocked") { s ->
+            tabsOf(s).first { it.getString("url") == URL_MOON }
+                .optBoolean("pinned", false)
+        }
+        assertEquals(
+            listOf(URL_ORION, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+        assertEquals("the tab stays, on the shelf", 5, tabUrls(after).size)
+    }
+
+    // ---- 8. Tile dragged onto the shelf stocks it; the tile is consumed -----
+    // Tile → shelf is a MOVE (v16), the same semantics as tile →
+    // list: the tile leaves the grid and lives on as a stocked tab.
+    // The drag starts on movement alone, so press-and-move.
+
+    @Test
+    fun tileDrag_ontoShelf_stocksTile_tileConsumed() {
+        resetAndLaunch()
+        openSidebar()
+
+        val gemini = awaitObject("Gemini tile") { device.findObject(By.text("Gemini")) }
+        val src = Point(gemini.visibleBounds.centerX(), gemini.visibleBounds.centerY())
+        val target = stockRowCenter()
+        pressMoveDrag(src.x, src.y, target.x, target.y)
+
+        val after = awaitState("gemini stocked, tile consumed") { s ->
+            URL_GEMINI !in favoriteUrls(s) &&
+                tabsOf(s).any {
+                    it.getString("url") == URL_GEMINI && it.optBoolean("pinned", false)
+                }
+        }
+        assertEquals(3, favoriteUrls(after).size)
+        assertEquals(6, tabUrls(after).size)
+    }
+
+    // ---- 9. Stocked row dragged onto the grid registers a tile (copy) -------
+    // The reverse trip: shelf → grid is a registration, so the
+    // stocked tab stays where it is and a tile appears. The shelf
+    // row starts its drag on vertical travel alone (horizontal is
+    // the swipe-reveal's), so the finger travels straight up the
+    // row's own x and releases over the grid.
+
+    @Test
+    fun stockDrag_ontoGrid_registersTile_stockStays() {
+        resetAndLaunch()
+        openSidebar()
+
+        val src = stockRowCenter()
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.text("Gmail")) }
+        val target = Point(src.x, gmail.visibleBounds.centerY())
+        pressMoveDrag(src.x, src.y, target.x, target.y)
+
+        val after = awaitState("stock registered as a tile, tab stays stocked") { s ->
+            URL_ARCH in favoriteUrls(s) &&
+                tabsOf(s).first { it.getString("url") == URL_ARCH }
+                    .optBoolean("pinned", false)
+        }
+        assertEquals(5, favoriteUrls(after).size)
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
     private companion object {
         const val PKG = "ai.muse.archproto"
         const val URL_ORION = "https://www.google.com/search?q=github+orion"
@@ -516,5 +633,7 @@ class GestureJourneyTest {
         const val URL_GOOGLE = "https://www.google.com/"
         const val URL_ZIGZAG = "https://github.com/ZigaoWang/zigzag"
         const val URL_CLAUDE = "https://claude.ai/"
+        const val URL_GEMINI = "https://gemini.google.com/"
+        const val URL_ARCH = "https://github.com/tndd/arch"
     }
 }
