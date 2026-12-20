@@ -223,23 +223,6 @@ class GestureJourneyTest {
         return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
     }
 
-    /** Debug aid: send the window hierarchy through the
-     *  instrumentation status stream so it lands in the run's log
-     *  (println goes to logcat, which the CI driver never sees). */
-    private fun dumpHierarchy(tag: String) {
-        try {
-            val baos = java.io.ByteArrayOutputStream()
-            device.dumpWindowHierarchy(baos)
-            val b = android.os.Bundle()
-            b.putString("stream", "\nHIERARCHY[$tag]\n" + baos.toString("UTF-8") + "\n")
-            instrumentation.sendStatus(0, b)
-        } catch (e: Exception) {
-            val b = android.os.Bundle()
-            b.putString("stream", "\nHIERARCHY[$tag] failed: $e\n")
-            instrumentation.sendStatus(0, b)
-        }
-    }
-
     // ---- The hand-injected long-press drag ---------------------------------
 
     private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
@@ -445,16 +428,29 @@ class GestureJourneyTest {
     private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
         val b = tabRecycler().visibleBounds
         val center = rowCenter(rowIndex)
+        // The travel is clamped INSIDE the row's bounds. On the CI
+        // emulator's small 320px-wide screen, the unclamped start of
+        // the leftward swipe landed past the row's right edge, on the
+        // scrim — and the page underneath read the whole motion as
+        // its own left-swipe new-tab gesture and created a tab. The
+        // hierarchy dump of that failure is what showed the sidebar
+        // open, the row unrevealed, and the swipe's start point
+        // outside the row.
         if (rightward) {
-            device.swipe(center.x - 100, center.y, center.x + 200, center.y, 18)
+            device.swipe(
+                maxOf(center.x - 100, b.left + 8), center.y,
+                minOf(center.x + 200, b.right - 8), center.y, 18
+            )
         } else {
-            device.swipe(center.x + 140, center.y, center.x - 200, center.y, 18)
+            device.swipe(
+                minOf(center.x + 140, b.right - 8), center.y,
+                maxOf(center.x - 200, b.left + 8), center.y, 18
+            )
         }
         // The settle animation is 160 ms in the app (and scaled to
         // zero on the CI emulator); this waits for the face to come
         // to rest, not for state — the state assertions do that.
         SystemClock.sleep(700)
-        dumpHierarchy("after swipe (rightward=$rightward, row=$rowIndex)")
         if (rightward) {
             device.click(b.left + (36 * density).toInt(), center.y)
         } else {
