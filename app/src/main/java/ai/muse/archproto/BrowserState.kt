@@ -1,0 +1,252 @@
+package ai.muse.archproto
+
+import android.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Browser state model + JSON persistence (single file in the app's private
+ * storage). Spaces own their tabs / folders / favorites, so switching a
+ * space swaps the whole set. Written with org.json (framework built-in),
+ * so the app still has zero external dependencies.
+ */
+
+class TabData(
+    val id: Long,
+    var url: String,
+    var title: String,
+    var pinned: Boolean = false,
+    var folderId: Long? = null
+)
+
+class FolderData(
+    val id: Long,
+    var name: String,
+    var expanded: Boolean = true
+)
+
+class FavoriteData(
+    var name: String,
+    var url: String
+)
+
+/** One visited page (title / url / epoch millis), newest first. */
+class HistoryEntry(
+    var title: String,
+    var url: String,
+    var time: Long
+)
+
+/** One archived tab: closed, but kept so it can be reopened as a tab. */
+class ArchiveEntry(
+    var title: String,
+    var url: String,
+    var time: Long
+)
+
+class SpaceData(
+    val id: Long,
+    var name: String,
+    var color: Int,
+    val tabs: MutableList<TabData> = mutableListOf(),
+    val folders: MutableList<FolderData> = mutableListOf(),
+    val favorites: MutableList<FavoriteData> = mutableListOf(),
+    var activeTabId: Long = -1L
+) {
+    fun activeTab(): TabData? =
+        tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+}
+
+class BrowserState(
+    val spaces: MutableList<SpaceData>,
+    var currentSpaceId: Long,
+    var adBlock: Boolean = true,
+    var darkMode: Boolean = false,
+    val history: MutableList<HistoryEntry> = mutableListOf(),
+    val archive: MutableList<ArchiveEntry> = mutableListOf(),
+    private var idSeq: Long = 1000L
+) {
+    fun newId(): Long = idSeq++
+
+    /** Newest first; a reload of the newest entry just refreshes it. */
+    fun addHistory(title: String, url: String, time: Long) {
+        val last = history.firstOrNull()
+        if (last != null && last.url == url) {
+            last.title = title
+            last.time = time
+        } else {
+            history.add(0, HistoryEntry(title, url, time))
+        }
+        while (history.size > 200) history.removeAt(history.lastIndex)
+    }
+
+    /** Newest first, capped; the oldest fall off. */
+    fun addArchive(title: String, url: String, time: Long) {
+        archive.add(0, ArchiveEntry(title, url, time))
+        while (archive.size > 100) archive.removeAt(archive.lastIndex)
+    }
+
+    fun currentSpace(): SpaceData =
+        spaces.firstOrNull { it.id == currentSpaceId } ?: spaces.first()
+
+    fun toJson(): JSONObject {
+        val root = JSONObject()
+        root.put("currentSpaceId", currentSpaceId)
+        root.put("adBlock", adBlock)
+        root.put("darkMode", darkMode)
+        root.put("idSeq", idSeq)
+        val histArr = JSONArray()
+        for (h in history) {
+            val ho = JSONObject()
+            ho.put("title", h.title)
+            ho.put("url", h.url)
+            ho.put("time", h.time)
+            histArr.put(ho)
+        }
+        root.put("history", histArr)
+        val archArr = JSONArray()
+        for (a in archive) {
+            val ao = JSONObject()
+            ao.put("title", a.title)
+            ao.put("url", a.url)
+            ao.put("time", a.time)
+            archArr.put(ao)
+        }
+        root.put("archive", archArr)
+        val spacesArr = JSONArray()
+        for (s in spaces) {
+            val so = JSONObject()
+            so.put("id", s.id)
+            so.put("name", s.name)
+            so.put("color", s.color)
+            so.put("activeTabId", s.activeTabId)
+            val tabsArr = JSONArray()
+            for (t in s.tabs) {
+                val to = JSONObject()
+                to.put("id", t.id)
+                to.put("url", t.url)
+                to.put("title", t.title)
+                to.put("pinned", t.pinned)
+                if (t.folderId != null) to.put("folderId", t.folderId!!)
+                else to.put("folderId", JSONObject.NULL)
+                tabsArr.put(to)
+            }
+            so.put("tabs", tabsArr)
+            val foldersArr = JSONArray()
+            for (f in s.folders) {
+                val fo = JSONObject()
+                fo.put("id", f.id)
+                fo.put("name", f.name)
+                fo.put("expanded", f.expanded)
+                foldersArr.put(fo)
+            }
+            so.put("folders", foldersArr)
+            val favsArr = JSONArray()
+            for (f in s.favorites) {
+                val fo = JSONObject()
+                fo.put("name", f.name)
+                fo.put("url", f.url)
+                favsArr.put(fo)
+            }
+            so.put("favorites", favsArr)
+            spacesArr.put(so)
+        }
+        root.put("spaces", spacesArr)
+        return root
+    }
+
+    companion object {
+        /** First-run seed: the mock v1 layout (pinned GitHub, Moon of Alabama active). */
+        fun defaults(): BrowserState {
+            val main = SpaceData(1L, "Main", Color.rgb(0x5B, 0x8C, 0xFF))
+            main.tabs += TabData(2L, "https://github.com/tndd/arch", "/ tndd/arch: A…", pinned = true)
+            main.tabs += TabData(3L, "https://www.google.com/search?q=github+orion", "github orion -…")
+            main.tabs += TabData(4L, "https://www.moonofalabama.org/", "Moon of Alaba…")
+            main.tabs += TabData(5L, "https://www.google.com/", "google - Googl…")
+            main.tabs += TabData(6L, "https://github.com/ZigaoWang/zigzag", "ZigaoWang/zig…")
+            main.activeTabId = 4L
+            main.favorites += FavoriteData("YouTube", "https://www.youtube.com/")
+            main.favorites += FavoriteData("Gmail", "https://mail.google.com/")
+            main.favorites += FavoriteData("Gemini", "https://gemini.google.com/")
+            main.favorites += FavoriteData("Muse", "https://claude.ai/")
+            return BrowserState(mutableListOf(main), 1L, adBlock = true, darkMode = false, idSeq = 100L)
+        }
+
+        fun fromJson(root: JSONObject): BrowserState? {
+            return try {
+                val spaces = mutableListOf<SpaceData>()
+                val arr = root.getJSONArray("spaces")
+                for (i in 0 until arr.length()) {
+                    val so = arr.getJSONObject(i)
+                    val space = SpaceData(
+                        id = so.getLong("id"),
+                        name = so.optString("name", "Space"),
+                        color = so.optInt("color", Color.rgb(0x5B, 0x8C, 0xFF)),
+                        activeTabId = so.optLong("activeTabId", -1L)
+                    )
+                    val tabsArr = so.optJSONArray("tabs") ?: JSONArray()
+                    for (j in 0 until tabsArr.length()) {
+                        val to = tabsArr.getJSONObject(j)
+                        space.tabs += TabData(
+                            id = to.getLong("id"),
+                            url = to.optString("url", "about:blank"),
+                            title = to.optString("title", ""),
+                            pinned = to.optBoolean("pinned", false),
+                            folderId = if (to.isNull("folderId")) null else to.optLong("folderId")
+                        )
+                    }
+                    val foldersArr = so.optJSONArray("folders") ?: JSONArray()
+                    for (j in 0 until foldersArr.length()) {
+                        val fo = foldersArr.getJSONObject(j)
+                        space.folders += FolderData(
+                            id = fo.getLong("id"),
+                            name = fo.optString("name", "Folder"),
+                            expanded = fo.optBoolean("expanded", true)
+                        )
+                    }
+                    val favsArr = so.optJSONArray("favorites") ?: JSONArray()
+                    for (j in 0 until favsArr.length()) {
+                        val fo = favsArr.getJSONObject(j)
+                        space.favorites += FavoriteData(
+                            fo.optString("name", ""),
+                            fo.optString("url", "")
+                        )
+                    }
+                    spaces += space
+                }
+                if (spaces.isEmpty()) return null
+                val history = mutableListOf<HistoryEntry>()
+                val histArr = root.optJSONArray("history") ?: JSONArray()
+                for (i in 0 until histArr.length()) {
+                    val ho = histArr.getJSONObject(i)
+                    history += HistoryEntry(
+                        ho.optString("title", ""),
+                        ho.optString("url", ""),
+                        ho.optLong("time", 0L)
+                    )
+                }
+                val archive = mutableListOf<ArchiveEntry>()
+                val archArr = root.optJSONArray("archive") ?: JSONArray()
+                for (i in 0 until archArr.length()) {
+                    val ao = archArr.getJSONObject(i)
+                    archive += ArchiveEntry(
+                        ao.optString("title", ""),
+                        ao.optString("url", ""),
+                        ao.optLong("time", 0L)
+                    )
+                }
+                BrowserState(
+                    spaces = spaces,
+                    currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
+                    adBlock = root.optBoolean("adBlock", true),
+                    darkMode = root.optBoolean("darkMode", false),
+                    history = history,
+                    archive = archive,
+                    idSeq = root.optLong("idSeq", 1000L)
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+}

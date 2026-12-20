@@ -1,0 +1,17 @@
+# Build outputs
+*.apk
+*.idsig
+build/
+.gradle/
+app/build/
+
+# Local environment
+local.properties
+.buildtmp/
+
+# Vendored AndroidX build inputs for the manual pipeline. Reproducible
+# from Google Maven; Gradle resolves the declared dependency instead.
+app/libs-manual/
+
+# The build report lives in the author's workspace only.
+BUILD-REPORT.md
