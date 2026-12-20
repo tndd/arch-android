@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// CI restores the project's shared debug keystore from a GitHub Secret
+// and points KEYSTORE_FILE at it, so CI-built APKs are signed with the
+// same key as the manually built ones (~/.android/debug.keystore) and
+// stay overwrite-installable over them. When the variable is unset
+// (ordinary local builds), Gradle's default debug key is used instead.
+val keystoreFile = System.getenv("KEYSTORE_FILE")
+
 android {
     namespace = "ai.muse.archproto"
     compileSdk = 34
@@ -11,13 +18,27 @@ android {
         applicationId = "ai.muse.archproto"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1-prototype.3"
+        versionCode = 15
+        versionName = "0.1-prototype.15"
+    }
+
+    signingConfigs {
+        if (keystoreFile != null) {
+            create("shared") {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: "android"
+            }
+        }
     }
 
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
+            if (keystoreFile != null) {
+                signingConfig = signingConfigs.getByName("shared")
+            }
         }
     }
     compileOptions {
@@ -30,9 +51,11 @@ android {
 }
 
 dependencies {
-    // The tab list's RecyclerView (v10). Its transitive AndroidX
-    // closure (core, customview, ...) resolves from Google Maven
-    // under Gradle; the manual pipeline vendors the same set under
-    // app/libs-manual/ instead (see manual-build.sh).
+    // The tab list's RecyclerView. Gradle resolves its transitive
+    // AndroidX closure (collection, core, customview, ...) from Google
+    // Maven; the manual pipeline has to vendor the same set by hand
+    // under app/libs-manual/ (see manual-build.sh), which is exactly
+    // where the v11 startup crash came from (androidx.collection was
+    // missing from the dex). Declaring the dependency here is the fix.
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 }
