@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -18,6 +21,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebChromeClient
@@ -812,6 +816,18 @@ class MainActivity : Activity() {
             ) {
                 lastTouchRawX = e.rawX
                 lastTouchRawY = e.rawY
+                // Touch-coupled ghost update (v19): the ghost follows
+                // the finger on the touch event itself, not only on
+                // the helper's draw passes (onChildDraw), whose
+                // cadence depends on the list invalidating — with the
+                // finger carried outside the list (over the grid or
+                // the shelf) those passes are not a reliable clock
+                // for the carried element.
+                if (e.actionMasked == MotionEvent.ACTION_MOVE &&
+                    listDragActive && !listLanding
+                ) {
+                    positionListGhost(e.rawX, e.rawY)
+                }
             }
             false
         }
@@ -1755,7 +1771,10 @@ class MainActivity : Activity() {
             tab = t
             item = it
             // A recycled row starts closed and unswiped, whatever the
-            // previous occupant was doing.
+            // previous occupant was doing. Alpha likewise: a row whose
+            // drag handed it to the ghost (alpha 0) must never come
+            // back invisible under a new tab.
+            wrap.alpha = 1f
             if (openSwipeView === face) openSwipeView = null
             face.translationX = 0f
             val isActive = space.activeTab()?.id == t.id
@@ -1898,6 +1917,9 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
+                    if (listDragActive && !listLanding) {
+                        positionListGhost(ev.rawX, ev.rawY)
+                    }
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (!decided) {
@@ -1974,12 +1996,24 @@ class MainActivity : Activity() {
     private var lastTouchRawX = 0f
     private var lastTouchRawY = 0f
 
+    // Cross-area landing for the list drag (v19): at finger-release
+    // over the grid or the shelf, the ghost is taken over by the
+    // landing animation (see landGhost) instead of riding the
+    // helper's settle back to the list slot and vanishing there.
+    // The drop itself runs only when BOTH the landing and the
+    // helper's clearView have finished, in whichever order.
+    private var listLanding = false
+    private var listLandingDone = false
+    private var listClearViewDone = false
+    private var listDragView: View? = null
+
     /** True while either drag system holds a gesture: the
      *  ItemTouchHelper list drag or the hand-rolled ghost drag
      *  (pinned rows / favorite tiles, see the drag controller below).
      *  Sidebar rebuilds are suspended for the duration, because a
      *  rebuild detaches the views the drag is holding. */
-    private val dragInProgress: Boolean get() = listDragActive || ghostDragActive
+    private val dragInProgress: Boolean get() =
+        listDragActive || ghostDragActive || landingActive
 
     private val tabTouchHelper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
         override fun getMovementFlags(
@@ -2027,6 +2061,10 @@ class MainActivity : Activity() {
                 viewHolder is TabRowHolder
             ) {
                 listDragActive = true
+                listLanding = false
+                listLandingDone = false
+                listClearViewDone = false
+                listDragView = null
                 favDropLatched = false
                 shelfDropLatched = false
                 dragOverFav = false
@@ -2072,6 +2110,51 @@ class MainActivity : Activity() {
                 // the user dropped it (v11).
                 favDropLatched = dragOverFav
                 shelfDropLatched = dragOverShelf
+                // Cross-area drop (v19): take the ghost over NOW, at
+                // release, and fly it from where the finger let go
+                // into the exact slot it will occupy — the new
+                // tile's grid cell, or the stocked row's place at
+                // the end of the shelf. Before v19 the ghost rode
+                // the helper's settle back down to its list slot,
+                // vanished at clearView, and the tile / stocked row
+                // popped into existence where it belonged: the
+                // teleport the user reported, whatever morphing had
+                // happened on the way up.
+                val ghost = listGhost
+                val tab = dragTabItem?.tab
+                if (ghost != null && tab != null && (dragOverFav || dragOverShelf)) {
+                    listLanding = true
+                    listLandingDone = false
+                    listClearViewDone = false
+                    val slot: Rect?
+                    val targetMorph: Float
+                    if (dragOverFav) {
+                        val existing = space.favorites.indexOfFirst { it.url == tab.url }
+                        slot = gridSlotRect(
+                            if (existing >= 0) existing else space.favorites.size
+                        )
+                        targetMorph = 1f
+                    } else {
+                        slot = shelfSlotRect(space.tabs.count { it.pinned })
+                        targetMorph = 0f
+                    }
+                    if (slot != null) {
+                        landGhost(ghost, slot, targetMorph) {
+                            listLandingDone = true
+                            maybeFinishListDrag()
+                        }
+                    } else {
+                        listLandingDone = true
+                    }
+                    // Safety net: the state change must not be lost
+                    // even if an animation callback never arrives.
+                    root.postDelayed({
+                        if (listLanding && !listLandingDone) {
+                            listLandingDone = true
+                            maybeFinishListDrag()
+                        }
+                    }, 1500)
+                }
             }
         }
 
@@ -2093,6 +2176,9 @@ class MainActivity : Activity() {
             // plus dX/dY) back to the slot, so the hand-back at
             // clearView is seamless.
             if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            // A cross-area landing owns the ghost from release on;
+            // the settle geometry must not drag it back to the slot.
+            if (listLanding) return
             val ghost = listGhost ?: return
             if (isCurrentlyActive) {
                 positionListGhost(lastTouchRawX, lastTouchRawY)
@@ -2101,6 +2187,18 @@ class MainActivity : Activity() {
                 recyclerView.getLocationOnScreen(rvLoc)
                 ghost.x = (rvLoc[0] + viewHolder.itemView.left + dX - dragRootX)
                 ghost.y = (rvLoc[1] + viewHolder.itemView.top + dY - dragRootY)
+                // Settling back into the list: the shape follows the
+                // ghost's own travel away from the grid, so a row
+                // that had begun to tile-shape on the way up flows
+                // back into the row shape as it lands (v19; before,
+                // the morph value froze at release and the tile
+                // shape rode all the way down into the row slot).
+                ghost.applyMorph(
+                    morphForPoint(
+                        dragRootX + ghost.x + ghost.morphW / 2f,
+                        dragRootY + ghost.y + ghost.morphH / 2f
+                    )
+                )
             }
         }
 
@@ -2109,6 +2207,14 @@ class MainActivity : Activity() {
             viewHolder: RecyclerView.ViewHolder
         ) {
             super.clearView(recyclerView, viewHolder)
+            if (listLanding) {
+                // The helper is done, but the ghost is still flying
+                // to its slot; the hand-back waits for the landing.
+                listClearViewDone = true
+                listDragView = viewHolder.itemView
+                maybeFinishListDrag()
+                return
+            }
             // Hand the element back: ghost out, row visible again.
             listGhost?.let { root.removeView(it) }
             listGhost = null
@@ -2119,6 +2225,22 @@ class MainActivity : Activity() {
             finishTabListDrag()
         }
     })
+
+    /** Run a cross-area list drop once both the landing animation
+     *  and the helper's clearView have finished (v19). The ghost is
+     *  removed and the state change + rebuild happen in the same
+     *  frame, with the real tile / stocked row appearing exactly
+     *  where the ghost came to rest. */
+    private fun maybeFinishListDrag() {
+        if (!listLanding || !listLandingDone || !listClearViewDone) return
+        listLanding = false
+        listGhost?.let { root.removeView(it) }
+        listGhost = null
+        listDragView?.alpha = 1f
+        listDragView = null
+        listDragActive = false
+        finishTabListDrag()
+    }
 
     /** Position the list drag's ghost for the current finger point:
      *  morph by the finger's distance to the grid, anchor by the
@@ -2133,29 +2255,27 @@ class MainActivity : Activity() {
         updateDragShelfHover(rawX, rawY)
     }
 
-    /** While a row is dragged, highlight the grid when the finger is
-     *  over it — a drop target the helper itself cannot know about.
-     *  Judged by the finger, not the row's centre (v16). */
+    /** Track whether the finger is over the grid while a row is
+     *  dragged — a drop target the helper itself cannot know about.
+     *  Judged by the finger, not the row's centre (v16). No frame or
+     *  fill is drawn on the target (v19): the carried element's own
+     *  morph is the landing expression, and a box drawn around the
+     *  destination read as unnatural on the device. */
     private fun updateDragFavHover(rawX: Float, rawY: Float) {
         if (!::favBox.isInitialized || !favBox.isAttachedToWindow) return
-        val over = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
-        if (over == dragOverFav) return
-        dragOverFav = over
-        favBox.background = if (over) rounded(tileSel, 13, accent, 2) else null
+        dragOverFav = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
     }
 
-    /** The shelf as a drop target (v16): highlight it while the
-     *  finger is over it. An empty shelf has no height of its own,
-     *  so its rect is extended by one row — the place the first
-     *  stocked row would appear, directly under the space header. */
+    /** The shelf as a drop target (v16): track the finger over it,
+     *  drawing nothing on it (v19, see updateDragFavHover). An empty
+     *  shelf has no height of its own, so its rect is extended by
+     *  one row — the place the first stocked row would appear,
+     *  directly under the space header. */
     private fun updateDragShelfHover(rawX: Float, rawY: Float) {
         if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return
         val r = screenRect(pinnedBox)
         if (r.height() == 0) r.bottom = r.top + tabRowH
-        val over = r.contains(rawX.toInt(), rawY.toInt())
-        if (over == dragOverShelf) return
-        dragOverShelf = over
-        pinnedBox.background = if (over) rounded(tileSel, 10, accent, 2) else null
+        dragOverShelf = r.contains(rawX.toInt(), rawY.toInt())
     }
 
     /** Drop handling for a tab-list drag. Over the grid — judged by
@@ -2180,11 +2300,9 @@ class MainActivity : Activity() {
         val overFav = favDropLatched
         favDropLatched = false
         dragOverFav = false
-        favBox.background = null
         val overShelf = shelfDropLatched
         shelfDropLatched = false
         dragOverShelf = false
-        if (::pinnedBox.isInitialized) pinnedBox.background = null
         if (dragged == null) return
         val tab = dragged.tab
         if (overFav) {
@@ -2409,7 +2527,9 @@ class MainActivity : Activity() {
     // grid, v16), on the shelf (stocked: the tile is consumed and
     // lives on as a stocked tab), on the flow (MOVES: the tile
     // leaves the grid and opens as a new tab, v11).
-    // The drop target under the finger is tinted while dragging.
+    // Nothing is drawn on the drop target (v19): the carried
+    // element's morph and its landing flight into the exact slot
+    // are the whole expression.
     // Known limit: the ghost drag does not auto-scroll the flow
     // (the ItemTouchHelper drag does).
 
@@ -2445,12 +2565,170 @@ class MainActivity : Activity() {
     private var dragRootY = 0
     private var dragZones: List<DropZone> = emptyList()
     private var dragZone: DropZone? = null
-    private var dragHighlightRestore: (() -> Unit)? = null
 
     private fun screenRect(v: View): Rect {
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
         return Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+    }
+
+    // ---- Landing (v19) -----------------------------------------------------
+    // A cross-area drop does not end at finger-release: the carried
+    // ghost flies from the release point and shape into the exact
+    // slot it will occupy (position and shape), and only then does
+    // the state change + rebuild hand over to the real element,
+    // which appears where the ghost came to rest. The thing being
+    // carried is itself the landing expression — no frame is drawn
+    // around the destination. While a landing runs, dragInProgress
+    // stays true (rebuilds suspended, the ghost cannot be detached
+    // by one) and a transparent blocker over the root eats touches,
+    // so no second drag or double drop can start mid-flight.
+
+    private var landingActive = false
+    private var landingBlocker: View? = null
+
+    private fun landGhost(
+        ghost: MorphGhost,
+        slot: Rect,
+        targetMorph: Float,
+        onLanded: () -> Unit
+    ) {
+        val startX = ghost.x
+        val startY = ghost.y
+        val startMorph = ghost.morphValue
+        val targetX = (slot.left - dragRootX).toFloat()
+        val targetY = (slot.top - dragRootY).toFloat()
+        val dx = targetX - startX
+        val dy = targetY - startY
+        val distDp = sqrt(dx * dx + dy * dy) / resources.displayMetrics.density
+        // Already there (adjacent reorder, sloppy release): hand
+        // over at once rather than animating a few pixels.
+        if (distDp < 24f && abs(targetMorph - startMorph) < 0.05f) {
+            ghost.applyMorph(targetMorph)
+            ghost.x = targetX
+            ghost.y = targetY
+            onLanded()
+            return
+        }
+        landingActive = true
+        val blocker = View(this).apply {
+            setOnTouchListener { _, _ -> true }
+            elevation = dpF(25)
+        }
+        landingBlocker = blocker
+        root.addView(blocker, FrameLayout.LayoutParams(-1, -1))
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            ghost.applyMorph(targetMorph)
+            ghost.x = targetX
+            ghost.y = targetY
+            landingActive = false
+            landingBlocker?.let { root.removeView(it) }
+            landingBlocker = null
+            onLanded()
+        }
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = (170f + distDp * 0.35f).toLong().coerceIn(170L, 340L)
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { va ->
+                val t = va.animatedValue as Float
+                ghost.applyMorph(startMorph + (targetMorph - startMorph) * t)
+                ghost.x = startX + dx * t
+                ghost.y = startY + dy * t
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = finish()
+                override fun onAnimationCancel(animation: Animator) = finish()
+            })
+        }
+        animator.start()
+        // Safety net: a stalled animator must not swallow the drop.
+        root.postDelayed({ if (!done) animator.cancel() }, 1200)
+    }
+
+    /** The grid cell a tile at [index] occupies, in screen coords.
+     *  Computed from the grid's own geometry (two per row, 11dp
+     *  gaps, 64dp tiles), so it also names cells past the current
+     *  last row — where a newly registered tile lands before the
+     *  rebuild grows the grid to hold it. */
+    private fun gridSlotRect(index: Int): Rect? {
+        if (!::favBox.isInitialized || favBox.width == 0) return null
+        val r = screenRect(favBox)
+        val tileW = (favBox.width - dp(11)) / 2
+        val col = index % 2
+        val row = index / 2
+        val left = r.left + col * (tileW + dp(11))
+        val top = r.top + row * (dp(64) + dp(11))
+        return Rect(left, top, left + tileW, top + dp(64))
+    }
+
+    /** The shelf slot at [index] among the stocked rows. Works for
+     *  an empty shelf too: its width is laid out even at height 0,
+     *  and the first stocked row appears at its top. */
+    private fun shelfSlotRect(index: Int): Rect? {
+        if (!::pinnedBox.isInitialized || pinnedBox.width == 0) return null
+        val r = screenRect(pinnedBox)
+        val top = r.top + index * tabRowH
+        return Rect(r.left, top, r.left + pinnedBox.width, top + tabRowH)
+    }
+
+    /** Where a tab appended to the end of the flow will sit: the
+     *  last list position before the create-folder footer, clamped
+     *  into the visible list area (a long list's true end is below
+     *  the fold; the ghost lands at the bottom edge instead of
+     *  flying off-screen). Folder headers are shorter than rows,
+     *  so with folders present this is an approximation — the
+     *  clamp keeps it on the list either way. */
+    private fun listEndSlotRect(): Rect? {
+        if (!::tabScrollWrap.isInitialized || tabScrollWrap.width == 0) return null
+        val wrap = screenRect(tabScrollWrap)
+        val lm = tabRecycler.layoutManager as? LinearLayoutManager
+        val first = lm?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+        val firstView = if (first >= 0) lm?.findViewByPosition(first) else null
+        val newPos = (tabAdapter.items.size - 1).coerceAtLeast(0)
+        val top = if (firstView != null) {
+            screenRect(firstView).top + (newPos - first) * tabRowH
+        } else {
+            wrap.bottom - tabRowH
+        }
+        val clamped = top.coerceIn(wrap.top, wrap.bottom - tabRowH)
+        return Rect(wrap.left, clamped, wrap.left + wrap.width(), clamped + tabRowH)
+    }
+
+    /** The slot beside an anchor row: the anchor's own rect when
+     *  landing before it (the anchor shifts down at rebuild), one
+     *  row below it when landing after. Clamped into the list area
+     *  when the anchor is a list row, so an after-the-last-row
+     *  landing stays on screen. */
+    private fun rowSlotRect(anchor: Rect, before: Boolean): Rect {
+        val top = if (before) anchor.top else anchor.top + tabRowH
+        val wrap = if (::tabScrollWrap.isInitialized) screenRect(tabScrollWrap) else null
+        val clamped = if (wrap != null && anchor.centerY() in wrap.top..wrap.bottom) {
+            top.coerceIn(wrap.top, wrap.bottom - tabRowH)
+        } else {
+            top
+        }
+        return Rect(anchor.left, clamped, anchor.right, clamped + tabRowH)
+    }
+
+    /** Where a tab filed into a folder lands: the end of the
+     *  folder's visible children, or the header itself when the
+     *  folder is collapsed (the row disappears into it). */
+    private fun folderSlotRect(folder: FolderData, header: Rect): Rect {
+        if (!folder.expanded) {
+            return Rect(header.left, header.top, header.right, header.top + tabRowH)
+        }
+        val children = space.tabs.count { it.folderId == folder.id && !it.pinned }
+        val top = header.bottom + children * tabRowH
+        val wrap = if (::tabScrollWrap.isInitialized) screenRect(tabScrollWrap) else null
+        val clamped = if (wrap != null) {
+            top.coerceIn(wrap.top, wrap.bottom - tabRowH)
+        } else {
+            top
+        }
+        return Rect(header.left, clamped, header.right, clamped + tabRowH)
     }
 
     /** The row face of a carried tab: favicon + title in a line, the
@@ -2539,6 +2817,9 @@ class MainActivity : Activity() {
         var morphH = rowH
             private set
         private var morph = -1f
+
+        /** Current morph value, for the landing animation's start. */
+        val morphValue: Float get() = morph.coerceIn(0f, 1f)
 
         init {
             bg.setColor(rowColor)
@@ -2638,6 +2919,7 @@ class MainActivity : Activity() {
     }
 
     private fun beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
+        if (landingActive) return
         val wrap = face.parent as? View ?: return
         ghostDragActive = true
         face.parent?.requestDisallowInterceptTouchEvent(true)
@@ -2662,6 +2944,7 @@ class MainActivity : Activity() {
     }
 
     private fun beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
+        if (landingActive) return
         ghostDragActive = true
         tile.parent?.requestDisallowInterceptTouchEvent(true)
         tile.scaleX = 1f; tile.scaleY = 1f
@@ -2861,68 +3144,26 @@ class MainActivity : Activity() {
     }
 
     private fun dragMove(rawX: Float, rawY: Float) {
+        if (landingActive) return
         positionDragGhost(rawX, rawY)
         updateDragZone(rawX, rawY)
     }
 
+    /** Track the drop zone under the finger. Nothing is drawn on
+     *  the target (v19): no accent frame, no fill. The carried
+     *  element's shape says which area it is entering, and the
+     *  landing flight into the exact slot is the confirmation. */
     private fun updateDragZone(rawX: Float, rawY: Float) {
-        val zone = dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
-        if (zone === dragZone) return
-        clearDragHighlight()
-        dragZone = zone
-        if (zone == null) return
-        when (zone.kind) {
-            zoneFav -> {
-                favBox.background = rounded(tileSel, 13, accent, 2)
-                dragHighlightRestore = { favBox.background = null }
-            }
-            zoneRow -> {
-                val wrap = zone.view as? FrameLayout ?: return
-                val face = wrap.getChildAt(wrap.childCount - 1)
-                val rowTab = zone.rowTab
-                face.background = rounded(tileSel, 10, accent, 2)
-                dragHighlightRestore = {
-                    face.background =
-                        if (rowTab != null && space.activeTab()?.id == rowTab.id) {
-                            rounded(tileSel, 10)
-                        } else {
-                            rounded(rowFace, 10)
-                        }
-                }
-            }
-            zoneFolder -> {
-                val header = zone.view ?: return
-                header.background = rounded(tileSel, 10)
-                dragHighlightRestore = { header.background = null }
-            }
-            zoneList -> {
-                tabScrollWrap.background =
-                    rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
-                dragHighlightRestore = { tabScrollWrap.background = null }
-            }
-            zoneTile -> {
-                val tileView = zone.view ?: return
-                val old = tileView.background
-                tileView.background = rounded(tileSel, 15, accent, 2)
-                dragHighlightRestore = { tileView.background = old }
-            }
-            zoneShelf -> {
-                pinnedBox.background = rounded(tileSel, 10, accent, 2)
-                dragHighlightRestore = { pinnedBox.background = null }
-            }
-        }
-    }
-
-    private fun clearDragHighlight() {
-        dragHighlightRestore?.invoke()
-        dragHighlightRestore = null
+        dragZone = dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
     }
 
     private fun cleanupDragViews() {
-        // The flag drops here, before endDrag runs the drop itself,
-        // so the drop's own rebuild is not suspended by the guard.
+        // The flag drops here, before the drop itself runs, so the
+        // drop's own rebuild is not suspended by the guard. On a
+        // landing path this runs inside the landed callback, after
+        // landingActive has already dropped, so the guard is never
+        // down while the ghost is still in flight.
         ghostDragActive = false
-        clearDragHighlight()
         dragGhost?.let { root.removeView(it) }
         dragGhost = null
         dragSource?.alpha = 1f
@@ -2933,29 +3174,118 @@ class MainActivity : Activity() {
         dragZone = null
     }
 
+    /** A cancelled drag flies home: the ghost returns to its
+     *  source slot and shape, then the source view (held at reduced
+     *  alpha) takes over again. No state changes. */
     private fun cancelDrag() {
-        cleanupDragViews()
+        if (landingActive) return
+        val ghost = dragGhost
+        val source = dragSource
+        if (ghost != null && source != null && source.isAttachedToWindow) {
+            val homeMorph = if (dragFav != null) 1f else 0f
+            landGhost(ghost, screenRect(source), homeMorph) { cleanupDragViews() }
+        } else {
+            cleanupDragViews()
+        }
     }
 
     private fun zoneAt(rawX: Float, rawY: Float): DropZone? =
         dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
 
+    /** The slot a tab drop lands in, with the shape it lands as:
+     *  the new (or already-existing) tile's grid cell as a tile,
+     *  everywhere else as a row — beside the anchor row, at the
+     *  folder's end, or at the end of the flow. */
+    private fun tabDropSlot(tab: TabData, zone: DropZone, rawY: Float): Pair<Rect, Float>? =
+        when (zone.kind) {
+            zoneFav -> {
+                val existing = space.favorites.indexOfFirst { it.url == tab.url }
+                gridSlotRect(if (existing >= 0) existing else space.favorites.size)
+                    ?.let { it to 1f }
+            }
+            zoneRow -> rowSlotRect(zone.rect, rawY < zone.rect.centerY()) to 0f
+            zoneFolder -> zone.folder?.let { folderSlotRect(it, zone.rect) to 0f }
+            zoneList -> listEndSlotRect()?.let { it to 0f }
+            else -> null
+        }
+
+    /** The slot a tile drop lands in, with its landing shape: its
+     *  new grid cell as a tile on a reorder, its stocked row's
+     *  place on the shelf (an existing tab's place when stocking
+     *  stocks that tab, the end of the shelf for a new one), or
+     *  the end of the flow as a row. */
+    private fun favDropSlot(
+        fav: FavoriteData,
+        zone: DropZone,
+        rawX: Float
+    ): Pair<Rect, Float>? = when (zone.kind) {
+        zoneTile -> {
+            val anchor = zone.favItem
+            if (anchor == null) {
+                null
+            } else {
+                // Simulate the reorder to name the final cell.
+                val order = space.favorites.toMutableList()
+                order.remove(fav)
+                var insert = order.indexOf(anchor)
+                if (insert < 0) insert = order.size
+                else if (rawX >= zone.rect.centerX()) insert += 1
+                gridSlotRect(insert)?.let { it to 1f }
+            }
+        }
+        zoneShelf -> {
+            val existing = space.tabs.firstOrNull { it.url == fav.url }
+            val index = when {
+                existing == null -> space.tabs.count { it.pinned }
+                existing.pinned ->
+                    space.tabs.filter { it.pinned }.indexOf(existing)
+                else -> space.tabs.filter { it.pinned || it === existing }
+                    .indexOf(existing)
+            }
+            shelfSlotRect(index.coerceAtLeast(0))?.let { it to 0f }
+        }
+        zoneList -> listEndSlotRect()?.let { it to 0f }
+        else -> null
+    }
+
     private fun endDrag(rawX: Float, rawY: Float, startRawX: Float, startRawY: Float) {
+        if (landingActive) return
         val zone = zoneAt(rawX, rawY)
         val tab = dragTab
         val fav = dragFav
         val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
-        cleanupDragViews()
+        // A drop on a zone lands first (v19): the ghost flies into
+        // the exact slot, then cleanup + the state change hand over
+        // to the real element in the same frame. The semantics of
+        // each path are unchanged; only the arrival is animated.
+        fun landThen(slot: Pair<Rect, Float>?, execute: () -> Unit) {
+            val ghost = dragGhost
+            if (ghost != null && slot != null) {
+                landGhost(ghost, slot.first, slot.second) {
+                    cleanupDragViews()
+                    execute()
+                }
+            } else {
+                cleanupDragViews()
+                execute()
+            }
+        }
         when {
-            tab != null && zone != null -> executeTabDrop(tab, zone, rawY)
+            tab != null && zone != null ->
+                landThen(tabDropSlot(tab, zone, rawY)) {
+                    executeTabDrop(tab, zone, rawY)
+                }
             fav != null && zone != null && zone.kind == zoneShelf -> {
                 // Dropped on the shelf: the tile is stocked (v16).
-                executeTileToShelf(fav)
+                landThen(favDropSlot(fav, zone, rawX)) { executeTileToShelf(fav) }
             }
             fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
                 // Dropped on another tile: reorder within the grid
                 // (v16; this drop target did not exist before).
-                executeTileReorder(fav, zone.favItem, rawX, zone.rect)
+                val anchor = zone.favItem
+                landThen(favDropSlot(fav, zone, rawX)) {
+                    executeTileReorder(fav, anchor, rawX, zone.rect)
+                }
             }
             fav != null && zone != null -> {
                 // Dropping a tile on the list MOVES it (v11): the
@@ -2965,15 +3295,28 @@ class MainActivity : Activity() {
                 // stayed behind.) The reverse drop (tab → grid, in
                 // executeTabDrop) stays a copy: there the tab is
                 // being put away, not moved, so the asymmetry is
-                // intended.
-                space.favorites.remove(fav)
-                saveState()
-                addTabWithUrl(fav.url, fav.name)
+                // intended. The ghost lands as a row at the end of
+                // the flow first; then the tab opens and the sidebar
+                // closes over it, as before.
+                landThen(favDropSlot(fav, zone, rawX)) {
+                    space.favorites.remove(fav)
+                    saveState()
+                    addTabWithUrl(fav.url, fav.name)
+                }
             }
             // Released (nearly) in place after a long-press: the menu
             // the long-press used to open directly.
-            tab != null && !moved -> showTabMenu(tab)
-            fav != null && !moved -> showFavoriteMenu(fav)
+            tab != null && !moved -> {
+                cleanupDragViews()
+                showTabMenu(tab)
+            }
+            fav != null && !moved -> {
+                cleanupDragViews()
+                showFavoriteMenu(fav)
+            }
+            // Released over nothing after travelling: fly home.
+            moved -> cancelDrag()
+            else -> cleanupDragViews()
         }
     }
 
