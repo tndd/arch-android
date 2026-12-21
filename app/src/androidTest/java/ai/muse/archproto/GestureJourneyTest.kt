@@ -797,6 +797,133 @@ class GestureJourneyTest {
         assertEquals("no tab is created or lost", 5, tabUrls(after).size)
     }
 
+    // ---- 15. A row drag released at the list's top does not open history (v21)
+    // The list's history-swipe observer only ever sees a row's
+    // stream after the RecyclerView intercepts it for the drag —
+    // its DOWN went to the row. Judging the intercepted UP
+    // against the observer's stale DOWN point (0,0 on a fresh
+    // sidebar) read this release — far right, near the top — as a
+    // rightward swipe and opened the history page over the drop.
+    // The observer now judges only streams whose DOWN it saw.
+
+    @Test
+    fun rowDrag_releaseUpperRight_doesNotOpenHistory() {
+        resetAndLaunch()
+        openSidebar()
+
+        val rv = tabRecycler().visibleBounds
+        val src = rowCenter(0)
+        // Long-press drag the first row to the list's upper right
+        // and release there: against a (0,0) origin this is a long,
+        // horizontally dominant travel.
+        longPressDrag(src.x, src.y, rv.right - 16, rv.top + (rowHPx * 0.2f).toInt())
+
+        // Give a misfired history page time to appear, then check
+        // it did not: its 履歴 header exists only there (the rows'
+        // own アーカイブ buttons would match an archive search
+        // even with the page closed, so they cannot be the marker).
+        SystemClock.sleep(1_500)
+        assertFalse(
+            "history page must not open over a row drag",
+            onScreen(device.findObject(By.text("履歴")))
+        )
+        assertTrue("sidebar still open after the drag", onScreen(addressField()))
+    }
+
+    // ---- 16. Tile onto the flow head with an EMPTY shelf lands in the flow (v21)
+    // An empty shelf's drop zone used to extend one row down,
+    // past the divider into the first flow row's upper half, and
+    // the shelf is judged before the rows — so this exact drop
+    // (tile onto the upper half of the first row, the head of the
+    // flow) was read as stocking. The zone now stops at the list.
+
+    @Test
+    fun tileDrag_ontoFlowHead_emptyShelf_landsInFlowNotStock() {
+        resetAndLaunch()
+        openSidebar()
+
+        // Empty the shelf first: the stocked Arch tab joins the
+        // flow at its head (test 10's drag).
+        val stock = stockRowCenter()
+        val head = rowCenter(0)
+        pressMoveDrag(stock.x, stock.y, head.x, head.y - (rowHPx * 0.3f).toInt())
+        awaitState("shelf emptied, arch at the flow head") { s ->
+            unpinnedUrls(s).firstOrNull() == URL_ARCH &&
+                tabsOf(s).none { it.optBoolean("pinned", false) }
+        }
+
+        // Now the tile onto the UPPER half of the first flow row.
+        val claude = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
+        val dst = rowCenter(0)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y - (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("tile landed at the flow head, not stocked") { s ->
+            URL_CLAUDE !in favoriteUrls(s) &&
+                unpinnedUrls(s).firstOrNull() == URL_CLAUDE &&
+                tabsOf(s).none { it.optBoolean("pinned", false) }
+        }
+        assertEquals(
+            listOf(URL_CLAUDE, URL_ARCH, URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+        assertEquals(3, favoriteUrls(after).size)
+        awaitCondition("sidebar closed after the move") { !onScreen(addressField()) }
+    }
+
+    // ---- 17. Stocked tab dropped on a folder header is filed there (v21)
+    // Folder zones are built from the live header view matched by
+    // holder, not from a bind-time registry that recycling rots
+    // (an off-screen folder's entry could point at another
+    // folder's header and win the hit-test). The recycling rot
+    // itself needs a long folder list scrolled past the viewport
+    // to reproduce black-box; this pins the path it feeds —
+    // create a folder from the header icon, drop the stocked tab
+    // on its header, and the tab is filed into that folder.
+
+    @Test
+    fun stockDrag_ontoFolderHeader_filesTab() {
+        resetAndLaunch()
+        openSidebar()
+
+        // Create the folder from the space header's icon button.
+        val folderButton = awaitObject("folder button") {
+            device.findObject(By.desc("フォルダを作成"))
+        }
+        folderButton.click()
+        awaitObject("folder dialog") { device.findObject(By.text("作成")) }
+        // The dialog's input is the lower of the two EditTexts on
+        // screen (the address pill is the upper one).
+        val inputs = device.findObjects(By.clazz("android.widget.EditText"))
+            .filter { onScreen(it) }
+        assertTrue("dialog input present", inputs.isNotEmpty())
+        inputs.maxByOrNull { it.visibleBounds.top }!!.setText("テスト")
+        device.findObject(By.text("作成")).click()
+        val created = awaitState("folder created") { s ->
+            space(s).optJSONArray("folders")?.length() == 1
+        }
+        val folderId = space(created).getJSONArray("folders")
+            .getJSONObject(0).getLong("id")
+
+        // Drop the stocked Arch tab onto the folder header (the
+        // first item in the list, above the unfiled rows).
+        val header = awaitObject("folder header") { device.findObject(By.text("テスト")) }
+        val hb = header.visibleBounds
+        val src = stockRowCenter()
+        pressMoveDrag(src.x, src.y, hb.centerX(), hb.centerY())
+
+        val after = awaitState("arch filed into the folder") { s ->
+            tabsOf(s).first { it.getString("url") == URL_ARCH }
+                .optLong("folderId", -1L) == folderId
+        }
+        assertFalse(
+            "filed tab leaves the shelf",
+            tabsOf(after).first { it.getString("url") == URL_ARCH }
+                .optBoolean("pinned", false)
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
     private companion object {
         const val PKG = "ai.muse.archproto"
         const val URL_ORION = "https://www.google.com/search?q=github+orion"

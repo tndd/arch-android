@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -249,10 +250,15 @@ class MainActivity : Activity() {
     private lateinit var tabScrollWrap: FrameLayout
     private var openSwipeView: View? = null
 
-    // Row / folder-header view registries for drag & drop hit-testing,
-    // refreshed as the sidebar lists are rebuilt.
+    // Shelf-row view registry for drag & drop hit-testing, cleared
+    // and rebuilt with the shelf (see rebuildPinned). List rows and
+    // folder headers are NOT registered: they are RecyclerView
+    // children, found live by walking the children and matching the
+    // holder's bound item (listRowView / folderHeaderView). A
+    // registry for recycled views rots — an entry left by a view
+    // that has since been rebound to another item points the drop
+    // zone at the wrong row (v21).
     private val tabRowWraps = mutableMapOf<Long, View>()
-    private val folderHeaderViews = mutableMapOf<Long, View>()
     private var sidebarWidth = 0
     private var sidebarOpen = false
     private var uiReady = false
@@ -818,6 +824,15 @@ class MainActivity : Activity() {
         // intercepted the stream for the helper, it arrives here.
         var histSwipeX = 0f
         var histSwipeY = 0f
+        // Armed only by a DOWN this listener itself saw (v21). A
+        // stream a row took for itself delivers no DOWN here, but
+        // once the RecyclerView intercepts it (the drag, a scroll)
+        // its MOVE/UP arrive here all the same — judging those
+        // against a stale DOWN point (0,0 before the first real
+        // one) read a row drag released at the top of the list as
+        // a rightward swipe and opened the history page over the
+        // drop.
+        var histSwipeArmed = false
         tabRecycler.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_DOWN ||
                 e.actionMasked == MotionEvent.ACTION_MOVE
@@ -826,6 +841,7 @@ class MainActivity : Activity() {
                 lastTouchRawY = e.rawY
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) {
                     histSwipeX = e.x; histSwipeY = e.y
+                    histSwipeArmed = true
                 }
                 // Touch-coupled ghost update (v19): the ghost follows
                 // the finger on the touch event itself, not only on
@@ -841,17 +857,26 @@ class MainActivity : Activity() {
                 }
             }
             // The sidebar's rightward swipe to history (v20), judged
-            // here too so the list's own surface carries it: streams
-            // the rows took for themselves (their rightward swipe is
-            // the button reveal) never arrive, and a vertical scroll
-            // is not horizontally dominant, so what reaches this UP
-            // is the list's empty surface or an intercepted stream
-            // that was a sideways swipe all along. Observation only,
-            // like everything in this listener: never consumed.
+            // here too so the list's own surface carries it. Only a
+            // stream whose DOWN landed on the list's own surface
+            // (histSwipeArmed) is judged: a row's stream — its
+            // rightward swipe is the button reveal, its long-press
+            // drag is the helper's — reaches this listener only
+            // after interception, DOWN-less, and must never be
+            // re-read as a history swipe (v21). A vertical scroll
+            // is not horizontally dominant, so it cannot fire
+            // either. Observation only, like everything in this
+            // listener: never consumed.
             if (e.actionMasked == MotionEvent.ACTION_UP) {
-                val dx = e.x - histSwipeX
-                val dy = e.y - histSwipeY
-                if (dx > dpF(60) && abs(dx) > abs(dy) * 1.5f) swipeToHistory()
+                if (histSwipeArmed) {
+                    val dx = e.x - histSwipeX
+                    val dy = e.y - histSwipeY
+                    if (dx > dpF(60) && abs(dx) > abs(dy) * 1.5f) swipeToHistory()
+                }
+                histSwipeArmed = false
+            }
+            if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                histSwipeArmed = false
             }
             false
         }
@@ -1165,13 +1190,29 @@ class MainActivity : Activity() {
         // is gone, and folder creation lives here as a picture, not
         // a sentence. Its own click listener keeps the tap from
         // falling through to the header's space chooser.
-        spaceHeaderBox.addView(TextView(this).apply {
+        val folderButton = TextView(this).apply {
             text = "📁"
             textSize = 15f
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(2), dp(2), dp(8))
+            contentDescription = "フォルダを作成"
             setOnClickListener { promptNewFolder() }
-        })
+        }
+        spaceHeaderBox.addView(folderButton)
+        // The glyph's own box is a small target; widen the hit
+        // area without moving anything on screen (v21). The
+        // delegate rect is in the header's coordinates, so it is
+        // (re)installed once the button has been laid out. It
+        // reaches further up/down/left than right, where the
+        // chevron's share of the header tap (the space chooser)
+        // begins.
+        folderButton.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val hit = Rect(
+                v.left - dp(10), v.top - dp(14),
+                v.right + dp(4), v.bottom + dp(14)
+            )
+            spaceHeaderBox.touchDelegate = TouchDelegate(hit, v)
+        }
         spaceHeaderBox.addView(TextView(this).apply {
             text = "⌄"
             textSize = 16f
@@ -1745,7 +1786,11 @@ class MainActivity : Activity() {
             nameText.text = f.name
             countText.text =
                 space.tabs.count { !it.pinned && it.folderId == f.id }.toString()
-            folderHeaderViews[f.id] = row
+            // No header registry (v21): this row will be recycled
+            // onto other folders, so a stored reference would rot
+            // into pointing at a different folder's header. Zone
+            // building finds the live header by holder match
+            // instead (folderHeaderView).
         }
     }
 
@@ -2301,16 +2346,33 @@ class MainActivity : Activity() {
         dragOverFav = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
     }
 
+    /** The shelf's drop rect. An empty shelf has no height of its
+     *  own, so its rect is extended downward — but only as far as
+     *  the divider under it, never into the list (v21). The old
+     *  one-row extension reached past the divider into the first
+     *  flow row's upper half, and because the shelf is judged
+     *  before the rows, a drop aimed at the head of the flow was
+     *  read as stocking. The divider strip stays a shelf target,
+     *  so an empty shelf keeps a real place to drop onto. */
+    private fun shelfDropRect(): Rect {
+        val r = screenRect(pinnedBox)
+        if (r.height() == 0) {
+            val listTop = if (::tabScrollWrap.isInitialized) {
+                screenRect(tabScrollWrap).top
+            } else {
+                r.top + tabRowH
+            }
+            r.bottom = minOf(r.top + tabRowH, listTop)
+            if (r.bottom <= r.top) r.bottom = r.top + tabRowH
+        }
+        return r
+    }
+
     /** The shelf as a drop target (v16): track the finger over it,
-     *  drawing nothing on it (v19, see updateDragFavHover). An empty
-     *  shelf has no height of its own, so its rect is extended by
-     *  one row — the place the first stocked row would appear,
-     *  directly under the space header. */
+     *  drawing nothing on it (v19, see updateDragFavHover). */
     private fun updateDragShelfHover(rawX: Float, rawY: Float) {
         if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return
-        val r = screenRect(pinnedBox)
-        if (r.height() == 0) r.bottom = r.top + tabRowH
-        dragOverShelf = r.contains(rawX.toInt(), rawY.toInt())
+        dragOverShelf = shelfDropRect().contains(rawX.toInt(), rawY.toInt())
     }
 
     /** Drop handling for a tab-list drag. Over the grid — judged by
@@ -2574,7 +2636,14 @@ class MainActivity : Activity() {
         val folder: FolderData?,
         val rowTab: TabData?,
         val view: View?,
-        val favItem: FavoriteData? = null
+        val favItem: FavoriteData? = null,
+        // Folder zones only: the header's own rect, before [rect]
+        // was stretched over the expanded folder's child rows for
+        // hit-testing. The landing slot is computed from the
+        // header, not from the stretched rect — feeding the
+        // stretched rect to folderSlotRect counted the children
+        // twice and landed the ghost below the folder (v21).
+        val headerRect: Rect? = null
     )
 
     private val zoneFav = 1
@@ -2723,10 +2792,14 @@ class MainActivity : Activity() {
         val first = lm?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
         val firstView = if (first >= 0) lm?.findViewByPosition(first) else null
         val newPos = tabAdapter.items.size
-        val top = if (firstView != null) {
-            screenRect(firstView).top + (newPos - first) * tabRowH
-        } else {
-            wrap.bottom - tabRowH
+        val top = when {
+            // An empty flow's first row appears at the top of the
+            // list area (v21); the bottom-edge fallback below
+            // landed the ghost at the far end from the real row.
+            newPos == 0 -> wrap.top
+            firstView != null ->
+                screenRect(firstView).top + (newPos - first) * tabRowH
+            else -> wrap.bottom - tabRowH
         }
         val clamped = top.coerceIn(wrap.top, wrap.bottom - tabRowH)
         return Rect(wrap.left, clamped, wrap.left + wrap.width(), clamped + tabRowH)
@@ -3010,9 +3083,9 @@ class MainActivity : Activity() {
      *  in their own right (v20 — a tile dropped into the flow takes
      *  the position it is dropped at, like every other drag; only
      *  the bare list area means the end), and the list area itself
-     *  last. An empty shelf gets one row of height, as in the list
-     *  drag's shelf hover: the place the first stocked row would
-     *  appear. The shelf zone precedes the row zones so a drop on
+     *  last. An empty shelf's zone is the divider strip above the
+     *  list (shelfDropRect), never reaching into the first flow
+     *  row. The shelf zone precedes the row zones so a drop on
      *  a stocked row reads as a shelf drop (stocking), never as a
      *  flow insertion. */
     private fun buildFavZones(dragged: FavoriteData): List<DropZone> {
@@ -3026,9 +3099,7 @@ class MainActivity : Activity() {
                 zones += DropZone(screenRect(v), zoneTile, null, null, v, f)
             }
         }
-        val shelfRect = screenRect(pinnedBox)
-        if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
-        zones += DropZone(shelfRect, zoneShelf, null, null, pinnedBox)
+        zones += DropZone(shelfDropRect(), zoneShelf, null, null, pinnedBox)
         // Flow rows before folders, as in buildTabZones, so a
         // folder's own child rows resolve to a position inside
         // that folder rather than its end.
@@ -3038,21 +3109,7 @@ class MainActivity : Activity() {
             zones += DropZone(screenRect(wrap), zoneRow, null, t, wrap)
         }
         for (folder in space.folders) {
-            val header = folderHeaderViews[folder.id] ?: continue
-            val r = screenRect(header)
-            if (folder.expanded) {
-                var bottom = r.bottom
-                for (t in space.tabs) {
-                    if (t.folderId == folder.id && !t.pinned) {
-                        rowViewFor(t)?.let { w ->
-                            val wr = screenRect(w)
-                            if (wr.bottom > bottom) bottom = wr.bottom
-                        }
-                    }
-                }
-                r.bottom = bottom
-            }
-            zones += DropZone(r, zoneFolder, folder, null, header)
+            folderZone(folder)?.let { zones += it }
         }
         zones += DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
         return zones
@@ -3158,21 +3215,7 @@ class MainActivity : Activity() {
             zones += DropZone(screenRect(wrap), zoneRow, null, t, wrap)
         }
         for (folder in space.folders) {
-            val header = folderHeaderViews[folder.id] ?: continue
-            val r = screenRect(header)
-            if (folder.expanded) {
-                var bottom = r.bottom
-                for (t in space.tabs) {
-                    if (t.folderId == folder.id && !t.pinned) {
-                        rowViewFor(t)?.let { w ->
-                            val wr = screenRect(w)
-                            if (wr.bottom > bottom) bottom = wr.bottom
-                        }
-                    }
-                }
-                r.bottom = bottom
-            }
-            zones += DropZone(r, zoneFolder, folder, null, header)
+            folderZone(folder)?.let { zones += it }
         }
         // The list area itself last (its rect contains the rows
         // above): dropping a stocked tab here un-stocks it, at the
@@ -3201,6 +3244,53 @@ class MainActivity : Activity() {
             if (holder.tab?.id == tabId) return child
         }
         return null
+    }
+
+    /** The laid-out folder header for a folder, if it is currently
+     *  on screen — found the same way as listRowView, by matching
+     *  the holder's bound folder among the RecyclerView's live
+     *  children (v21). The previous registry (folderHeaderViews,
+     *  written at bind, never cleared) rotted under recycling: an
+     *  off-screen folder's entry could point at a row since
+     *  rebound to another folder, and its zone — built earlier in
+     *  folder order — won the hit-test over the folder actually
+     *  under the finger. Verifying at zone-build time against
+     *  the live children cannot go stale, and an off-screen
+     *  folder simply has no zone, as with off-screen rows. */
+    private fun folderHeaderView(folderId: Long): View? {
+        if (!::tabRecycler.isInitialized) return null
+        for (i in 0 until tabRecycler.childCount) {
+            val child = tabRecycler.getChildAt(i)
+            val holder =
+                tabRecycler.getChildViewHolder(child) as? FolderRowHolder ?: continue
+            if (holder.folder?.id == folderId) return child
+        }
+        return null
+    }
+
+    /** A folder's drop zone: hit-tested over the header plus, when
+     *  expanded, its visible child rows (dropping anywhere on the
+     *  folder files at its end; the child rows' own zones precede
+     *  this one, so a drop on a child still resolves beside that
+     *  child). The header's own rect rides along separately for
+     *  the landing slot — see DropZone.headerRect. */
+    private fun folderZone(folder: FolderData): DropZone? {
+        val header = folderHeaderView(folder.id) ?: return null
+        val headerRect = screenRect(header)
+        val r = Rect(headerRect)
+        if (folder.expanded) {
+            var bottom = r.bottom
+            for (t in space.tabs) {
+                if (t.folderId == folder.id && !t.pinned) {
+                    rowViewFor(t)?.let { w ->
+                        val wr = screenRect(w)
+                        if (wr.bottom > bottom) bottom = wr.bottom
+                    }
+                }
+            }
+            r.bottom = bottom
+        }
+        return DropZone(r, zoneFolder, folder, null, header, headerRect = headerRect)
     }
 
     /** Place the ghost for one move event: morph first (so the size
@@ -3278,7 +3368,9 @@ class MainActivity : Activity() {
                     ?.let { it to 1f }
             }
             zoneRow -> rowSlotRect(zone.rect, rawY < zone.rect.centerY()) to 0f
-            zoneFolder -> zone.folder?.let { folderSlotRect(it, zone.rect) to 0f }
+            zoneFolder -> zone.folder?.let {
+                folderSlotRect(it, zone.headerRect ?: zone.rect) to 0f
+            }
             zoneList -> listEndSlotRect()?.let { it to 0f }
             else -> null
         }
@@ -3322,7 +3414,9 @@ class MainActivity : Activity() {
             shelfSlotRect(index.coerceAtLeast(0))?.let { it to 0f }
         }
         zoneRow -> rowSlotRect(zone.rect, rawY < zone.rect.centerY()) to 0f
-        zoneFolder -> zone.folder?.let { folderSlotRect(it, zone.rect) to 0f }
+        zoneFolder -> zone.folder?.let {
+            folderSlotRect(it, zone.headerRect ?: zone.rect) to 0f
+        }
         zoneList -> listEndSlotRect()?.let { it to 0f }
         else -> null
     }
