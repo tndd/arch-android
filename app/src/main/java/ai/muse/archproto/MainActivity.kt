@@ -565,7 +565,7 @@ class MainActivity : Activity() {
                 // for real only now, point the WebView at it, reset the
                 // transforms, then drop the preview.
                 val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
-                space.tabs += tab
+                insertNewTab(tab)
                 space.activeTabId = tab.id
                 swipeGuardId = tab.id
                 swipeGuardUrl = tab.url
@@ -668,13 +668,16 @@ class MainActivity : Activity() {
             )
             setPadding(dp(16), dp(16), dp(16), dp(12))
             elevation = dpF(10)
-            // Leftward swipe on the sidebar itself closes it. The listener
-            // must consume the touch (return true): it only runs when no
-            // child took the DOWN (background, padding, gaps between
-            // tiles), and returning false there both lets the tap fall
-            // through to the scrim underneath — tapping the sidebar's own
-            // background closed it — and means the UP of a swipe-close
-            // gesture is never delivered here at all.
+            // Swipes on the sidebar itself: leftward closes it,
+            // rightward opens the history page over it (v20 — the
+            // same direction that summoned the sidebar from the
+            // page, one layer deeper). The listener must consume
+            // the touch (return true): it only runs when no child
+            // took the DOWN (background, padding, gaps between
+            // tiles), and returning false there both lets the tap
+            // fall through to the scrim underneath — tapping the
+            // sidebar's own background closed it — and means the UP
+            // of a swipe gesture is never delivered here at all.
             var dX = 0f; var dY = 0f
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
@@ -682,6 +685,9 @@ class MainActivity : Activity() {
                     MotionEvent.ACTION_UP -> {
                         val dx = ev.x - dX; val dy = ev.y - dY
                         if (dx < -dpF(60) && abs(dx) > abs(dy) * 1.5f) closeSidebar()
+                        else if (dx > dpF(60) && abs(dx) > abs(dy) * 1.5f) {
+                            swipeToHistory()
+                        }
                     }
                 }
                 true
@@ -810,12 +816,17 @@ class MainActivity : Activity() {
         // positionListGhost). The row faces record the stream on its
         // way down (installTabRowTouch); once the RecyclerView has
         // intercepted the stream for the helper, it arrives here.
+        var histSwipeX = 0f
+        var histSwipeY = 0f
         tabRecycler.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_DOWN ||
                 e.actionMasked == MotionEvent.ACTION_MOVE
             ) {
                 lastTouchRawX = e.rawX
                 lastTouchRawY = e.rawY
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                    histSwipeX = e.x; histSwipeY = e.y
+                }
                 // Touch-coupled ghost update (v19): the ghost follows
                 // the finger on the touch event itself, not only on
                 // the helper's draw passes (onChildDraw), whose
@@ -828,6 +839,19 @@ class MainActivity : Activity() {
                 ) {
                     positionListGhost(e.rawX, e.rawY)
                 }
+            }
+            // The sidebar's rightward swipe to history (v20), judged
+            // here too so the list's own surface carries it: streams
+            // the rows took for themselves (their rightward swipe is
+            // the button reveal) never arrive, and a vertical scroll
+            // is not horizontally dominant, so what reaches this UP
+            // is the list's empty surface or an intercepted stream
+            // that was a sideways swipe all along. Observation only,
+            // like everything in this listener: never consumed.
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                val dx = e.x - histSwipeX
+                val dy = e.y - histSwipeY
+                if (dx > dpF(60) && abs(dx) > abs(dy) * 1.5f) swipeToHistory()
             }
             false
         }
@@ -1133,6 +1157,20 @@ class MainActivity : Activity() {
             setTextColor(textMain)
             setPadding(dp(9), dp(2), dp(2), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        // New-folder entry (v20): an icon button directly left of
+        // the chevron, in the header row where the eye starts. It
+        // replaces the text row that used to sit at the very bottom
+        // of the tab list ("＋ フォルダを作成") — the list's footer
+        // is gone, and folder creation lives here as a picture, not
+        // a sentence. Its own click listener keeps the tap from
+        // falling through to the header's space chooser.
+        spaceHeaderBox.addView(TextView(this).apply {
+            text = "📁"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(2), dp(2), dp(8))
+            setOnClickListener { promptNewFolder() }
         })
         spaceHeaderBox.addView(TextView(this).apply {
             text = "⌄"
@@ -1581,12 +1619,25 @@ class MainActivity : Activity() {
     private fun rebuildPinned() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
+        // The wrap registry must name exactly the live shelf rows.
+        // An entry left behind by a tab that has since left the
+        // shelf points at a detached view, and a drop zone built
+        // from it sits nowhere near the tab's real row: drops onto
+        // that row fell through to the bare-list zone and landed
+        // at the end of the flow, wherever the finger let go (the
+        // stock → flow bug — on a device where tabs round-trip
+        // between the shelf and the flow, most flow rows were
+        // poisoned this way; a fresh seed has no stale entries,
+        // which is why the path read as working in tests).
+        tabRowWraps.clear()
         space.tabs.filter { it.pinned }.forEach { pinnedBox.addView(tabRow(it)) }
     }
 
     /** The tab list's data is the adapter's flattened item list
      *  (v10): folder headers with their visible children, then the
-     *  unfiled tabs, then the create-folder footer. Rebuilding means
+     *  unfiled tabs. (Until v20 a create-folder text row sat at the
+     *  very end; folder creation moved to the icon button in the
+     *  space header, and the footer is gone.) Rebuilding means
      *  re-deriving that list from state and handing it over. */
     private fun rebuildTabList() {
         if (!uiReady) return
@@ -1605,7 +1656,6 @@ class MainActivity : Activity() {
         }
         sp.tabs.filter { !it.pinned && it.folderId == null }
             .forEach { items += TabListItem.TabItem(it, indent = 0) }
-        items += TabListItem.CreateFolderItem
         return items
     }
 
@@ -1639,7 +1689,6 @@ class MainActivity : Activity() {
     private sealed class TabListItem {
         class FolderItem(val folder: FolderData) : TabListItem()
         class TabItem(val tab: TabData, val indent: Int) : TabListItem()
-        object CreateFolderItem : TabListItem()
     }
 
     private inner class TabListAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -1661,7 +1710,6 @@ class MainActivity : Activity() {
         override fun getItemViewType(position: Int): Int = when (items[position]) {
             is TabListItem.FolderItem -> 0
             is TabListItem.TabItem -> 1
-            TabListItem.CreateFolderItem -> 2
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
@@ -1670,7 +1718,6 @@ class MainActivity : Activity() {
                     val row = createFolderRowView()
                     FolderRowHolder(row).also { row.tag = it }
                 }
-                2 -> CreateFolderHolder(createCreateFolderRowView())
                 else -> {
                     val wrap = createTabRowView()
                     TabRowHolder(wrap).also { wrap.tag = it }
@@ -1681,7 +1728,6 @@ class MainActivity : Activity() {
             when (val item = items[position]) {
                 is TabListItem.FolderItem -> (holder as FolderRowHolder).bind(item.folder)
                 is TabListItem.TabItem -> (holder as TabRowHolder).bind(item)
-                TabListItem.CreateFolderItem -> Unit
             }
         }
     }
@@ -1742,17 +1788,6 @@ class MainActivity : Activity() {
             true
         }
         return row
-    }
-
-    private inner class CreateFolderHolder(view: View) : RecyclerView.ViewHolder(view)
-
-    private fun createCreateFolderRowView(): TextView = TextView(this).apply {
-        text = "＋  フォルダを作成"
-        textSize = 14.5f
-        setTextColor(muted)
-        setPadding(dp(4), dp(10), dp(4), dp(10))
-        layoutParams = RecyclerView.LayoutParams(-1, -2)
-        setOnClickListener { promptNewFolder() }
     }
 
     private inner class TabRowHolder(val wrap: FrameLayout) :
@@ -2674,20 +2709,20 @@ class MainActivity : Activity() {
         return Rect(r.left, top, r.left + pinnedBox.width, top + tabRowH)
     }
 
-    /** Where a tab appended to the end of the flow will sit: the
-     *  last list position before the create-folder footer, clamped
-     *  into the visible list area (a long list's true end is below
-     *  the fold; the ghost lands at the bottom edge instead of
-     *  flying off-screen). Folder headers are shorter than rows,
-     *  so with folders present this is an approximation — the
-     *  clamp keeps it on the list either way. */
+    /** Where a tab appended to the end of the flow will sit: one
+     *  past the current last list position, clamped into the
+     *  visible list area (a long list's true end is below the
+     *  fold; the ghost lands at the bottom edge instead of flying
+     *  off-screen). Folder headers are shorter than rows, so with
+     *  folders present this is an approximation — the clamp keeps
+     *  it on the list either way. */
     private fun listEndSlotRect(): Rect? {
         if (!::tabScrollWrap.isInitialized || tabScrollWrap.width == 0) return null
         val wrap = screenRect(tabScrollWrap)
         val lm = tabRecycler.layoutManager as? LinearLayoutManager
         val first = lm?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
         val firstView = if (first >= 0) lm?.findViewByPosition(first) else null
-        val newPos = (tabAdapter.items.size - 1).coerceAtLeast(0)
+        val newPos = tabAdapter.items.size
         val top = if (firstView != null) {
             screenRect(firstView).top + (newPos - first) * tabRowH
         } else {
@@ -2971,9 +3006,15 @@ class MainActivity : Activity() {
      *  on one reorders within the grid — this path did not exist
      *  before v16, so a tile could be picked up but had nowhere to
      *  land inside its own grid), the shelf (dropping there stocks
-     *  the tile), then the tab list (the move out, the v11 path).
-     *  An empty shelf gets one row of height, as in the list drag's
-     *  shelf hover: the place the first stocked row would appear. */
+     *  the tile), then the flow: its rows and folders are targets
+     *  in their own right (v20 — a tile dropped into the flow takes
+     *  the position it is dropped at, like every other drag; only
+     *  the bare list area means the end), and the list area itself
+     *  last. An empty shelf gets one row of height, as in the list
+     *  drag's shelf hover: the place the first stocked row would
+     *  appear. The shelf zone precedes the row zones so a drop on
+     *  a stocked row reads as a shelf drop (stocking), never as a
+     *  flow insertion. */
     private fun buildFavZones(dragged: FavoriteData): List<DropZone> {
         val zones = mutableListOf<DropZone>()
         for (i in 0 until favBox.childCount) {
@@ -2988,6 +3029,31 @@ class MainActivity : Activity() {
         val shelfRect = screenRect(pinnedBox)
         if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
         zones += DropZone(shelfRect, zoneShelf, null, null, pinnedBox)
+        // Flow rows before folders, as in buildTabZones, so a
+        // folder's own child rows resolve to a position inside
+        // that folder rather than its end.
+        for (t in space.tabs) {
+            if (t.pinned) continue
+            val wrap = rowViewFor(t) ?: continue
+            zones += DropZone(screenRect(wrap), zoneRow, null, t, wrap)
+        }
+        for (folder in space.folders) {
+            val header = folderHeaderViews[folder.id] ?: continue
+            val r = screenRect(header)
+            if (folder.expanded) {
+                var bottom = r.bottom
+                for (t in space.tabs) {
+                    if (t.folderId == folder.id && !t.pinned) {
+                        rowViewFor(t)?.let { w ->
+                            val wr = screenRect(w)
+                            if (wr.bottom > bottom) bottom = wr.bottom
+                        }
+                    }
+                }
+                r.bottom = bottom
+            }
+            zones += DropZone(r, zoneFolder, folder, null, header)
+        }
         zones += DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
         return zones
     }
@@ -3088,7 +3154,7 @@ class MainActivity : Activity() {
         // as a stocked tab dropped on a shelf row reorders there.
         for (t in space.tabs) {
             if (t.id == tab.id) continue
-            val wrap = tabRowWraps[t.id] ?: listRowView(t.id) ?: continue
+            val wrap = rowViewFor(t) ?: continue
             zones += DropZone(screenRect(wrap), zoneRow, null, t, wrap)
         }
         for (folder in space.folders) {
@@ -3098,7 +3164,7 @@ class MainActivity : Activity() {
                 var bottom = r.bottom
                 for (t in space.tabs) {
                     if (t.folderId == folder.id && !t.pinned) {
-                        (tabRowWraps[t.id] ?: listRowView(t.id))?.let { w ->
+                        rowViewFor(t)?.let { w ->
                             val wr = screenRect(w)
                             if (wr.bottom > bottom) bottom = wr.bottom
                         }
@@ -3114,6 +3180,14 @@ class MainActivity : Activity() {
         zones += DropZone(screenRect(tabScrollWrap), zoneList, null, null, tabScrollWrap)
         return zones
     }
+
+    /** The live row view for a tab, in whichever area currently
+     *  shows it: the shelf wrap for a stocked tab, the
+     *  RecyclerView's child for a flow tab. The tab's current area
+     *  decides the source — never the registry alone, so a stale
+     *  entry cannot stand in for the live row. */
+    private fun rowViewFor(t: TabData): View? =
+        if (t.pinned) tabRowWraps[t.id] else listRowView(t.id)
 
     /** The laid-out list row for a tab, if it is currently on screen
      *  in the RecyclerView. (Shelf rows live in tabRowWraps; list
@@ -3213,11 +3287,14 @@ class MainActivity : Activity() {
      *  new grid cell as a tile on a reorder, its stocked row's
      *  place on the shelf (an existing tab's place when stocking
      *  stocks that tab, the end of the shelf for a new one), or
-     *  the end of the flow as a row. */
+     *  the place it was dropped at in the flow as a row — beside
+     *  the anchor row, at a folder's end, or at the flow's end
+     *  for the bare list area (v20). */
     private fun favDropSlot(
         fav: FavoriteData,
         zone: DropZone,
-        rawX: Float
+        rawX: Float,
+        rawY: Float
     ): Pair<Rect, Float>? = when (zone.kind) {
         zoneTile -> {
             val anchor = zone.favItem
@@ -3244,6 +3321,8 @@ class MainActivity : Activity() {
             }
             shelfSlotRect(index.coerceAtLeast(0))?.let { it to 0f }
         }
+        zoneRow -> rowSlotRect(zone.rect, rawY < zone.rect.centerY()) to 0f
+        zoneFolder -> zone.folder?.let { folderSlotRect(it, zone.rect) to 0f }
         zoneList -> listEndSlotRect()?.let { it to 0f }
         else -> null
     }
@@ -3277,31 +3356,32 @@ class MainActivity : Activity() {
                 }
             fav != null && zone != null && zone.kind == zoneShelf -> {
                 // Dropped on the shelf: the tile is stocked (v16).
-                landThen(favDropSlot(fav, zone, rawX)) { executeTileToShelf(fav) }
+                landThen(favDropSlot(fav, zone, rawX, rawY)) { executeTileToShelf(fav) }
             }
             fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
                 // Dropped on another tile: reorder within the grid
                 // (v16; this drop target did not exist before).
                 val anchor = zone.favItem
-                landThen(favDropSlot(fav, zone, rawX)) {
+                landThen(favDropSlot(fav, zone, rawX, rawY)) {
                     executeTileReorder(fav, anchor, rawX, zone.rect)
                 }
             }
             fav != null && zone != null -> {
-                // Dropping a tile on the list MOVES it (v11): the
-                // favorite is consumed and lives on as the new tab —
+                // Dropping a tile on the flow MOVES it (v11): the
+                // favorite is consumed and lives on as a tab —
                 // "put it back", the same shape as reopening an
                 // archive entry. (It used to be copied, so the tile
                 // stayed behind.) The reverse drop (tab → grid, in
                 // executeTabDrop) stays a copy: there the tab is
                 // being put away, not moved, so the asymmetry is
-                // intended. The ghost lands as a row at the end of
-                // the flow first; then the tab opens and the sidebar
-                // closes over it, as before.
-                landThen(favDropSlot(fav, zone, rawX)) {
-                    space.favorites.remove(fav)
-                    saveState()
-                    addTabWithUrl(fav.url, fav.name)
+                // intended. The tab takes the position the tile was
+                // dropped at (v20): on a row, beside that row; on a
+                // folder, at its end; on the bare list area, at the
+                // flow's end. The ghost lands in that exact slot
+                // first; then the tab opens and the sidebar closes
+                // over it, as before.
+                landThen(favDropSlot(fav, zone, rawX, rawY)) {
+                    executeTileToFlow(fav, zone, rawY)
                 }
             }
             // Released (nearly) in place after a long-press: the menu
@@ -3394,6 +3474,51 @@ class MainActivity : Activity() {
         }
         saveState()
         refreshSidebarDynamic()
+    }
+
+    /** Move a tile into the flow (v11; drop position, v20): the
+     *  tile is consumed and a tab with its URL is created at the
+     *  position the tile was dropped at — beside the anchor row
+     *  (taking that row's folder), at a folder's end, or at the
+     *  flow's end for the bare list area — and opened, as a tile
+     *  dropped into the flow has always opened. A drop that
+     *  resolves to a stocked row is a shelf drop, not this (the
+     *  shelf zone precedes the row zones, so this is only a
+     *  guard). Tap paths that create a tab name no position and
+     *  take the head of the flow instead (insertNewTab); a drag
+     *  always names its position. */
+    private fun executeTileToFlow(fav: FavoriteData, zone: DropZone, rawY: Float) {
+        if (zone.kind == zoneRow && zone.rowTab?.pinned == true) {
+            executeTileToShelf(fav)
+            return
+        }
+        val sp = space
+        sp.favorites.remove(fav)
+        val tab = TabData(state.newId(), fav.url, fav.name)
+        when (zone.kind) {
+            zoneRow -> {
+                val anchor = zone.rowTab
+                if (anchor == null) {
+                    sp.tabs += tab
+                } else {
+                    tab.folderId = anchor.folderId
+                    val idx = sp.tabs.indexOf(anchor)
+                    if (idx < 0) sp.tabs += tab
+                    else sp.tabs.add(if (rawY < zone.rect.centerY()) idx else idx + 1, tab)
+                }
+            }
+            zoneFolder -> {
+                tab.folderId = zone.folder?.id
+                sp.tabs += tab
+            }
+            else -> sp.tabs += tab
+        }
+        sp.activeTabId = tab.id
+        saveState()
+        webView.loadUrl(tab.url)
+        refreshSidebarDynamic()
+        closeSidebar()
+        animatePageFade()
     }
 
     /** Stock a tile (v16): the tile leaves the grid and lives on as
@@ -3521,11 +3646,32 @@ class MainActivity : Activity() {
     private fun finishHistoryDrag(dx: Float) {
         val threshold = minOf(historyPageWidth() * 0.35f, dpF(260))
         if (dx >= threshold) {
-            historyOpen = true
-            historyPage.animate().translationX(0f).setDuration(160).start()
+            openHistoryPage()
         } else {
             slideHistoryOut()
         }
+    }
+
+    /** The committed entrance, shared by the pill drag and the
+     *  sidebar's own rightward swipe (v20): the page slides in
+     *  from the left to rest. The direction language is one
+     *  system — rightward on the page summons the sidebar,
+     *  rightward on the sidebar brings the history page over it,
+     *  each step going one layer deeper in the same direction. */
+    private fun openHistoryPage() {
+        historyOpen = true
+        historyPage.animate().translationX(0f).setDuration(160).start()
+    }
+
+    /** The sidebar's rightward swipe, judged with the same shape
+     *  as its leftward close: past 60dp and horizontally dominant.
+     *  Prepares the page off-screen (as a pill drag's start does)
+     *  and commits it in one motion — the swipe itself was the
+     *  travel, so there is no finger left to track. */
+    private fun swipeToHistory() {
+        if (historyOpen) return
+        beginHistoryDrag()
+        openHistoryPage()
     }
 
     /** The one exit path, shared by a cancelled drag and every
@@ -3792,9 +3938,27 @@ class MainActivity : Activity() {
         animatePageFade()
     }
 
+    /** Insert a newly created tab at the head of the flow (v20):
+     *  a new tab appears at the TOP of the flow, where the eye
+     *  starts — it is not appended at the bottom. The flow's
+     *  display order is the folder groups first, then the unfiled
+     *  tabs in state order, so the head of the flow is the slot of
+     *  the first unpinned tab of the same filing (unfiled, or the
+     *  same folder); with no such tab the new one is simply
+     *  appended, being the only one of its kind. Every creation
+     *  path goes through here — the New Tab button, the page
+     *  swipe, a tile or a history / archive entry opened as a tab.
+     *  Drag moves and reorders do NOT: they keep their
+     *  drop-position semantics. */
+    private fun insertNewTab(tab: TabData) {
+        val tabs = space.tabs
+        val idx = tabs.indexOfFirst { !it.pinned && it.folderId == tab.folderId }
+        if (idx < 0) tabs += tab else tabs.add(idx, tab)
+    }
+
     private fun addTab(folderId: Long? = null) {
         val tab = TabData(state.newId(), "https://example.com/", "Example Domain", folderId = folderId)
-        space.tabs += tab
+        insertNewTab(tab)
         space.activeTabId = tab.id
         webView.loadUrl(tab.url)
         saveState()
@@ -3806,7 +3970,7 @@ class MainActivity : Activity() {
     /** A favorite or a history / archive entry opened as a tab (v8). */
     private fun addTabWithUrl(url: String, title: String) {
         val tab = TabData(state.newId(), url, title)
-        space.tabs += tab
+        insertNewTab(tab)
         space.activeTabId = tab.id
         webView.loadUrl(url)
         saveState()

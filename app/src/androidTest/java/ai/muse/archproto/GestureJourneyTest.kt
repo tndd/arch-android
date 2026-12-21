@@ -227,9 +227,12 @@ class GestureJourneyTest {
     }
 
     /** Centre of the stocked (shelf) row, found by its title text. */
-    private fun stockRowCenter(): Point {
-        val obj = awaitObject("stocked row") {
-            device.findObject(By.textContains("tndd/arch"))
+    private fun stockRowCenter(): Point = shelfRowCenterByText("tndd/arch")
+
+    /** Centre of a stocked (shelf) row whose title carries [part]. */
+    private fun shelfRowCenterByText(part: String): Point {
+        val obj = awaitObject("stocked row [$part]") {
+            device.findObject(By.textContains(part))
         }
         val b = obj.visibleBounds
         return Point(b.centerX(), b.centerY())
@@ -318,6 +321,12 @@ class GestureJourneyTest {
             tabUrls(s).size == 6 && activeTabUrl(s) == "https://example.com/"
         }
         assertEquals(6, tabUrls(afterFirst).size)
+        // A creation names no position, so the new tab takes the
+        // head of the flow (v20) — not the end.
+        assertEquals(
+            "swipe-created tab appears at the head of the flow",
+            "https://example.com/", unpinnedUrls(afterFirst).first()
+        )
 
         // The guard: the swipe-created tab refuses to spawn another
         // until it has been navigated somewhere. A second left swipe
@@ -623,6 +632,168 @@ class GestureJourneyTest {
                     .optBoolean("pinned", false)
         }
         assertEquals(5, favoriteUrls(after).size)
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    // ---- 10-12. Stocked row dragged into the flow lands where it drops (v20) -
+    // The reverse of test 7, and the round trip's missing half: a
+    // stocked tab dragged down into the flow must take the position
+    // of the row it is dropped on — the same drop-point-to-index
+    // rule the flow's own reorder uses (test 2). Before v20 this
+    // path had no test at all, and on the real device the tab
+    // arrived at the same place (the end) wherever it was dropped:
+    // the drop point never reached the insertion index. The three
+    // drops below pin the top, the middle and the bottom of the
+    // flow. The shelf row starts on vertical travel alone, so
+    // press-and-move, like test 9.
+
+    @Test
+    fun stockDrag_ontoFlowTop_landsAtTop() {
+        resetAndLaunch()
+        openSidebar()
+
+        val src = stockRowCenter()
+        // Release over the UPPER half of the first flow row: the
+        // stocked tab takes that row's place, ahead of it.
+        val dst = rowCenter(0)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y - (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("stock landed at the top of the flow") { s ->
+            unpinnedUrls(s).firstOrNull() == URL_ARCH &&
+                !tabsOf(s).first { it.getString("url") == URL_ARCH }
+                    .optBoolean("pinned", false)
+        }
+        assertEquals(
+            listOf(URL_ARCH, URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    @Test
+    fun stockDrag_ontoFlowMiddle_landsInMiddle() {
+        resetAndLaunch()
+        openSidebar()
+
+        val src = stockRowCenter()
+        // Release over the LOWER half of the second flow row: the
+        // stocked tab lands directly after it.
+        val dst = rowCenter(1)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("stock landed in the middle of the flow") { s ->
+            unpinnedUrls(s).indexOf(URL_ARCH) == 2 &&
+                !tabsOf(s).first { it.getString("url") == URL_ARCH }
+                    .optBoolean("pinned", false)
+        }
+        assertEquals(
+            listOf(URL_ORION, URL_MOON, URL_ARCH, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    @Test
+    fun stockDrag_ontoFlowBottom_landsAtBottom() {
+        resetAndLaunch()
+        openSidebar()
+
+        val src = stockRowCenter()
+        // Release over the LOWER half of the last flow row: the
+        // stocked tab lands after it, at the end of the flow.
+        val dst = rowCenter(3)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("stock landed at the bottom of the flow") { s ->
+            unpinnedUrls(s).lastOrNull() == URL_ARCH &&
+                !tabsOf(s).first { it.getString("url") == URL_ARCH }
+                    .optBoolean("pinned", false)
+        }
+        assertEquals(
+            listOf(URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG, URL_ARCH),
+            unpinnedUrls(after)
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    // ---- 13. Tile dragged into the flow takes the drop position (v20) ------
+    // A drag always names its position: a tile dropped on a flow
+    // row becomes a tab AT that row (here, ahead of the first
+    // row), not at a fixed end. Only the position-less creations
+    // (button, page swipe, tile tap) default to the head of the
+    // flow. The tile is consumed (a move, v11) and the new tab
+    // opens, closing the sidebar behind it.
+
+    @Test
+    fun tileDrag_ontoFlowRow_landsAtDropPosition() {
+        resetAndLaunch()
+        openSidebar()
+
+        val claude = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
+        val dst = rowCenter(0)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y - (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("tile landed at the drop position") { s ->
+            URL_CLAUDE !in favoriteUrls(s) &&
+                unpinnedUrls(s).firstOrNull() == URL_CLAUDE
+        }
+        assertEquals(
+            listOf(URL_CLAUDE, URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
+        assertEquals(3, favoriteUrls(after).size)
+        assertEquals(6, tabUrls(after).size)
+        awaitCondition("sidebar closed after the move") { !onScreen(addressField()) }
+    }
+
+    // ---- 14. Stock → flow after a round trip lands at the drop point (v20) --
+    // The device bug behind tests 10-12's late arrival: a tab that
+    // had been stocked and un-stocked left a detached row view in
+    // the shelf registry, and drop zones were built from that stale
+    // view in preference to the live list row — so on a device
+    // where tabs round-trip, drops onto such rows fell through to
+    // the bare-list zone and landed at the end wherever they were
+    // released. A fresh seed has no stale entries, which is why
+    // the plain stock → flow tests cannot see it. This test makes
+    // the round trip first (Moon: flow → shelf → flow), then drops
+    // the stocked Arch tab onto Moon's row: it must land beside
+    // Moon, at the drop point.
+
+    @Test
+    fun stockDrag_afterRoundTrip_landsAtDropPoint() {
+        resetAndLaunch()
+        openSidebar()
+
+        // Moon makes the round trip: stock it (test 7's drag)...
+        val moonRow = rowCenter(1)
+        longPressDrag(moonRow.x, moonRow.y, stockRowCenter().x, stockRowCenter().y)
+        awaitState("moon stocked") { s ->
+            tabsOf(s).first { it.getString("url") == URL_MOON }
+                .optBoolean("pinned", false)
+        }
+        // ...and bring it back onto the top of the flow.
+        val moonShelf = shelfRowCenterByText("Moon")
+        val top = rowCenter(0)
+        pressMoveDrag(moonShelf.x, moonShelf.y, top.x, top.y - (rowHPx * 0.3f).toInt())
+        awaitState("moon back at the top of the flow") { s ->
+            unpinnedUrls(s).firstOrNull() == URL_MOON
+        }
+
+        // Now drop the stocked Arch tab onto the LOWER half of
+        // Moon's row: it must land directly after Moon — the drop
+        // point, not the end of the flow.
+        val src = stockRowCenter()
+        val dst = rowCenter(0)
+        pressMoveDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
+
+        val after = awaitState("arch landed beside moon after the round trip") { s ->
+            unpinnedUrls(s) == listOf(URL_MOON, URL_ARCH, URL_ORION, URL_GOOGLE, URL_ZIGZAG)
+        }
+        assertEquals(
+            listOf(URL_MOON, URL_ARCH, URL_ORION, URL_GOOGLE, URL_ZIGZAG),
+            unpinnedUrls(after)
+        )
         assertEquals("no tab is created or lost", 5, tabUrls(after).size)
     }
 
