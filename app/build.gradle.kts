@@ -60,6 +60,9 @@ dependencies {
     // missing from the dex). Declaring the dependency here is the fix.
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
+    // Enable WebAuthn / passkeys inside WebView via Android Credential Manager.
+    implementation("androidx.webkit:webkit:1.12.1")
+
     // Gesture journey tests (androidTest): black-box, driven through
     // UiAutomator exactly like a finger, with verdicts read back from
     // the app's own state file. No Espresso: the UI is built entirely
