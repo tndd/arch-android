@@ -3801,11 +3801,13 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Name-input dialog for a new folder; returns the created folder via callback. */
+    /** Name-input popup for a new folder; returns the created folder via callback. */
     private fun promptNewFolder(onCreated: ((FolderData) -> Unit)? = null) {
-        val input = darkDialogInput("フォルダ名")
-        showDarkDialog("フォルダを作成", input, positiveLabel = "作成") {
-            val name = input.text.toString().trim()
+        showDarkCenterInputDialog(
+            title = "フォルダを作成",
+            hintText = "フォルダ名",
+            positiveLabel = "作成"
+        ) { name ->
             if (name.isNotEmpty()) {
                 val folder = FolderData(state.newId(), name)
                 space.folders += folder
