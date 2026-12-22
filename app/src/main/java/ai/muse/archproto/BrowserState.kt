@@ -17,8 +17,12 @@ class TabData(
     var title: String,
     var pinned: Boolean = false,
     var folderId: Long? = null,
-    var lastActiveTime: Long = 0L
-)
+    var lastActiveTime: Long = 0L,
+    var customTitle: String? = null
+) {
+    val displayTitle: String
+        get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
+}
 
 class FolderData(
     val id: Long,
@@ -147,6 +151,7 @@ class BrowserState(
                 if (t.folderId != null) to.put("folderId", t.folderId!!)
                 else to.put("folderId", JSONObject.NULL)
                 if (t.lastActiveTime > 0L) to.put("lastActiveTime", t.lastActiveTime)
+                if (!t.customTitle.isNullOrBlank()) to.put("customTitle", t.customTitle!!)
                 tabsArr.put(to)
             }
             so.put("tabs", tabsArr)
@@ -210,7 +215,8 @@ class BrowserState(
                             title = to.optString("title", ""),
                             pinned = to.optBoolean("pinned", false),
                             folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
-                            lastActiveTime = to.optLong("lastActiveTime", 0L)
+                            lastActiveTime = to.optLong("lastActiveTime", 0L),
+                            customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() }
                         )
                     }
                     val foldersArr = so.optJSONArray("folders") ?: JSONArray()

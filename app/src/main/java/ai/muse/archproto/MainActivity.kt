@@ -2789,10 +2789,16 @@ class MainActivity : Activity() {
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
             }
+            setOnLongClickListener { v ->
+                if (v.translationX != 0f) return@setOnLongClickListener false
+                hapticTick(v)
+                promptRenameTab(tab)
+                true
+            }
         }
         row.addView(faviconDot(tab.url))
         row.addView(TextView(this).apply {
-            text = tab.title.ifBlank { tab.url }
+            text = tab.displayTitle
             textSize = 15.5f
             setTextColor(if (isActive) textMain else muted)
             maxLines = 1
@@ -3262,7 +3268,7 @@ class MainActivity : Activity() {
             face.background = if (isActive) rounded(tileSel, 10) else null
             setRowSwipeLayersVisible(face, false)
             face.setPadding(dp(4 + indent * 14), 0, dp(4), 0)
-            titleText.text = t.title.ifBlank { t.url }
+            titleText.text = t.displayTitle
             titleText.setTextColor(if (isActive) textMain else muted)
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
@@ -3322,6 +3328,13 @@ class MainActivity : Activity() {
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v)
                 else holder()?.tab?.let { selectTab(it) }
+            }
+            setOnLongClickListener { v ->
+                if (v.translationX != 0f) return@setOnLongClickListener false
+                val t = holder()?.tab ?: return@setOnLongClickListener false
+                hapticTick(v)
+                promptRenameTab(t)
+                true
             }
         }
         face.addView(View(this), LinearLayout.LayoutParams(dp(24), dp(24))) // favicon slot
@@ -3867,6 +3880,20 @@ class MainActivity : Activity() {
         refreshSidebarDynamic()
     }
 
+    private fun promptRenameTab(tab: TabData) {
+        showDarkCenterInputDialog(
+            title = "タブ名を変更",
+            hintText = "タブ名（空欄で元のタイトルに戻す）",
+            initial = tab.displayTitle,
+            positiveLabel = "保存",
+            selectAllOnFocus = true
+        ) { name ->
+            tab.customTitle = name.takeIf { it.isNotEmpty() }
+            saveState()
+            refreshSidebarDynamic()
+        }
+    }
+
     // ---- Tab long-press menu ---------------------------------------------------
     private fun showTabMenu(tab: TabData) {
         val isFav = state.favorites.any { it.url == tab.url }
@@ -3875,7 +3902,7 @@ class MainActivity : Activity() {
         items += if (isFav) "グリッドから外す" else "グリッドに追加"
         if (!tab.pinned) items += "フォルダへ移動"
         if (!tab.pinned) items += "タブを閉じる"
-        showDarkMenuDialog(tab.title.ifBlank { tab.url }, items) { which ->
+        showDarkMenuDialog(tab.displayTitle, items) { which ->
             when (items[which]) {
                 "ストックする", "ストックを外す" -> togglePin(tab)
                 "グリッドに追加", "グリッドから外す" -> toggleFavorite(tab)
@@ -4244,7 +4271,7 @@ class MainActivity : Activity() {
         }
         face.addView(faviconDot(tab.url))
         face.addView(TextView(this).apply {
-            text = tab.title.ifBlank { tab.url }
+            text = tab.displayTitle
             textSize = 15.5f
             setTextColor(if (isActive) textMain else muted)
             maxLines = 1
