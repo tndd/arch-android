@@ -1045,30 +1045,16 @@ class MainActivity : Activity() {
         // falling through to the scrim behind it.
         installSidebarHorizontalSwipe(bar, consumeDown = true)
 
-        // Nav row: back / forward / reload / sidebar-close
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(12))
-        }
-        nav.addView(navButton("‹") { goBackAnimated() })
-        nav.addView(navButton("›") { goForwardAnimated() })
-        nav.addView(navButton("⟳") { webView.reload() })
-        nav.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        nav.addView(navButton("✕") { closeSidebar() })
-        bar.addView(nav)
-
-        // Address pill. The Site Control Center button (a slider icon —
-        // three lines with knobs, the mark the Mac version uses) is
-        // built into the pill's right end: part of the pill itself, not
-        // a separate button floating beside it (v6). The pill's rounded
-        // background lives on this container; the EditText inside is
-        // transparent. The button opens the settings page.
+        // Address pill at the very top of the sidebar (no redundant nav row).
+        // The Site Control Center slider icon sits inside the pill's right end.
         val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(tile, 13)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(14)
+            }
         }
         addressEdit = EditText(this).apply {
             textSize = 15f
