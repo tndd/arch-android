@@ -245,6 +245,7 @@ class MainActivity : Activity() {
     private val fileChooserReqCode = 1001
     private var activeSheetOverlay: FrameLayout? = null
     private var activeSheetCard: View? = null
+    private var activeSheetIsCentered = false
     private var lastTopInset = 0
     private var lastBottomInset = 0
     private var lastImeInset = 0
@@ -527,7 +528,12 @@ class MainActivity : Activity() {
             if (::settingsSheetCard.isInitialized) {
                 settingsSheetCard.setPadding(dp(18), dp(10), dp(18), dp(18) + bottomInset)
             }
-            activeSheetCard?.setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(bottomInset, imeInset))
+            if (activeSheetIsCentered) {
+                activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
+            } else {
+                activeSheetOverlay?.setPadding(0, 0, 0, 0)
+                activeSheetCard?.setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(bottomInset, imeInset))
+            }
             insets
         }
     }
@@ -1015,8 +1021,17 @@ class MainActivity : Activity() {
 
     private fun hideKeyboard() {
         val imm = getSystemService(InputMethodManager::class.java)
-        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+        val token = currentFocus?.windowToken ?: webView.windowToken
+        imm?.hideSoftInputFromWindow(token, 0)
         if (::addressEdit.isInitialized) addressEdit.clearFocus()
+    }
+
+    private fun showKeyboard(target: View) {
+        target.requestFocus()
+        target.post {
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm?.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -2222,12 +2237,18 @@ class MainActivity : Activity() {
         spaceHeaderBox.addView(chevron)
     }
 
-    // ---- Unified custom bottom sheets (zero OS AlertDialogs) ---------------
+    // ---- Unified custom bottom sheets & centered popups (zero OS AlertDialogs)
     private fun sheetCardBackground(): GradientDrawable = GradientDrawable().apply {
         setColor(sbBg)
         val r = dpF(22)
         cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         setStroke(dp(1), Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+    }
+
+    private fun centerPopupCardBackground(): GradientDrawable = GradientDrawable().apply {
+        setColor(sbBg)
+        cornerRadius = dpF(22)
+        setStroke(dp(1), Color.argb(0x4A, 0xA3, 0xA8, 0xC2))
     }
 
     private fun sheetHandleView(): View = View(this).apply {
@@ -2273,22 +2294,137 @@ class MainActivity : Activity() {
     private fun dismissActiveSheet() {
         val overlay = activeSheetOverlay ?: return
         val card = activeSheetCard
+        val centered = activeSheetIsCentered
         activeSheetOverlay = null
         activeSheetCard = null
+        activeSheetIsCentered = false
         hideKeyboard()
-        overlay.animate().alpha(0f).setDuration(170).start()
+        overlay.animate().alpha(0f).setDuration(150).start()
         if (card != null) {
-            val h = card.height.toFloat().coerceAtLeast(dpF(260))
-            card.animate().translationY(h).setDuration(180)
-                .withEndAction { root.removeView(overlay) }
-                .start()
+            if (centered) {
+                card.animate().scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(150)
+                    .withEndAction { root.removeView(overlay) }
+                    .start()
+            } else {
+                val h = card.height.toFloat().coerceAtLeast(dpF(260))
+                card.animate().translationY(h).setDuration(180)
+                    .withEndAction { root.removeView(overlay) }
+                    .start()
+            }
         } else {
             root.removeView(overlay)
         }
     }
 
+    private fun showCenterPopup(content: View) {
+        dismissActiveSheet()
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(0xA6, 8, 9, 22))
+            elevation = dpF(28)
+            alpha = 0f
+            setPadding(0, lastTopInset, 0, maxOf(lastBottomInset, lastImeInset))
+            setOnClickListener { dismissActiveSheet() }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = centerPopupCardBackground()
+            elevation = dpF(18)
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+            setOnTouchListener { _, _ -> true }
+            alpha = 0f
+            scaleX = 0.92f
+            scaleY = 0.92f
+        }
+        card.addView(content)
+
+        overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.CENTER
+            leftMargin = dp(28)
+            rightMargin = dp(28)
+        })
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        activeSheetOverlay = overlay
+        activeSheetCard = card
+        activeSheetIsCentered = true
+
+        overlay.animate().alpha(1f).setDuration(170).start()
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
+    }
+
+    private fun showDarkCenterInputDialog(
+        title: String,
+        hintText: String,
+        initial: String = "",
+        positiveLabel: String = "保存",
+        negativeLabel: String = "キャンセル",
+        selectAllOnFocus: Boolean = false,
+        onPositive: (String) -> Unit
+    ) {
+        val input = darkDialogInput(hintText, initial).apply {
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            if (selectAllOnFocus && initial.isNotEmpty()) {
+                selectAll()
+            }
+        }
+        val submit = {
+            val value = input.text.toString().trim()
+            dismissActiveSheet()
+            onPositive(value)
+        }
+        input.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_DONE ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                submit()
+                true
+            } else {
+                false
+            }
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(14))
+        })
+        box.addView(input)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(18), 0, 0)
+        }
+        btnRow.addView(TextView(this).apply {
+            text = negativeLabel
+            textSize = 14.5f
+            setTextColor(muted)
+            background = rounded(Color.argb(0x38, 0x36, 0x3C, 0x5F), 11)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener { dismissActiveSheet() }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = positiveLabel
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(accent, 11)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
+            setOnClickListener { submit() }
+        })
+        box.addView(btnRow)
+        showCenterPopup(box)
+        showKeyboard(input)
+    }
+
     private fun showBottomSheet(content: View) {
         dismissActiveSheet()
+        activeSheetIsCentered = false
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(0x99, 8, 9, 22))
             elevation = dpF(28)
