@@ -712,7 +712,9 @@ class MainActivity : Activity() {
         }
         addressRow.addView(addressEdit)
         addressRow.addView(SliderIconView().apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                rightMargin = dp(8)
+            }
             setOnClickListener { showSettingsPage() }
         })
         bar.addView(addressRow)
@@ -846,9 +848,9 @@ class MainActivity : Activity() {
      */
     private inner class SliderIconView : View(this) {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
+            color = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
+            strokeWidth = 1.25f * resources.displayMetrics.density
             strokeCap = Paint.Cap.ROUND
         }
         private val knobFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -860,13 +862,12 @@ class MainActivity : Activity() {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            // Glyph at roughly two-thirds of the v6 size (v8: inside
-            // the pill it read as too large against the URL text).
-            val x0 = w * 0.24f
-            val x1 = w * 0.76f
-            val ys = floatArrayOf(h * 0.33f, h * 0.50f, h * 0.67f)
-            val knobXs = floatArrayOf(w * 0.60f, w * 0.40f, w * 0.53f)
-            val r = 2.9f * resources.displayMetrics.density
+            // Subtle Arc-style slider glyph tucked inside the pill.
+            val x0 = w * 0.25f
+            val x1 = w * 0.75f
+            val ys = floatArrayOf(h * 0.35f, h * 0.50f, h * 0.65f)
+            val knobXs = floatArrayOf(w * 0.58f, w * 0.42f, w * 0.52f)
+            val r = 2.0f * resources.displayMetrics.density
             for (i in ys.indices) {
                 canvas.drawLine(x0, ys[i], x1, ys[i], linePaint)
                 canvas.drawCircle(knobXs[i], ys[i], r, knobFill)
