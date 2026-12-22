@@ -2059,6 +2059,8 @@ class MainActivity : Activity() {
                 val ghost = buildMorphGhostForTab(tab, itemView.width)
                 listGhost = ghost
                 root.addView(ghost, FrameLayout.LayoutParams(itemView.width, tabRowH))
+                captureFavSlots(null)
+                captureShelfSlots(null)
                 positionListGhost(lastTouchRawX, lastTouchRawY)
                 itemView.alpha = 0f
             } else if (actionState == ItemTouchHelper.ACTION_STATE_IDLE &&
@@ -2131,6 +2133,7 @@ class MainActivity : Activity() {
         ghost.y = rawY - dragRootY - listGrabFracY * ghost.morphH
         updateDragFavHover(rawX, rawY)
         updateDragShelfHover(rawX, rawY)
+        updateCrossAreaDisplacement(rawX, rawY)
     }
 
     /** While a row is dragged, highlight the grid when the finger is
@@ -2141,7 +2144,6 @@ class MainActivity : Activity() {
         val over = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
         if (over == dragOverFav) return
         dragOverFav = over
-        favBox.background = if (over) rounded(tileSel, 13, accent, 2) else null
     }
 
     /** The shelf as a drop target (v16): highlight it while the
@@ -2155,7 +2157,7 @@ class MainActivity : Activity() {
         val over = r.contains(rawX.toInt(), rawY.toInt())
         if (over == dragOverShelf) return
         dragOverShelf = over
-        pinnedBox.background = if (over) rounded(tileSel, 10, accent, 2) else null
+        pinnedBox.background = if (over && shelfSlotViews.isEmpty()) rounded(tileSel, 10, accent, 2) else null
     }
 
     /** Drop handling for a tab-list drag. Over the grid — judged by
@@ -2188,9 +2190,13 @@ class MainActivity : Activity() {
         if (dragged == null) return
         val tab = dragged.tab
         if (overFav) {
+            val insertAt = favInsertIdx
+            resetAllDisplacements()
             if (space.favorites.none { it.url == tab.url }) {
                 val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
+                val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
+                val pos = (insertAt ?: space.favorites.size).coerceIn(0, space.favorites.size)
+                space.favorites.add(pos, entry)
             }
             saveState()
             refreshSidebarDynamic()
@@ -2198,15 +2204,19 @@ class MainActivity : Activity() {
         }
         if (overShelf) {
             // Stocked (v16): the tab leaves the list for the shelf,
-            // at the end of the stocked group. The drag's reordering
-            // is discarded, as with the grid drop.
+            // landing at the slot that opened under the finger. The
+            // list's reordering is discarded, as with the grid drop.
+            val insertAt = shelfInsertIdx
+            resetAllDisplacements()
             tab.pinned = true
             tab.folderId = null
             val listed = tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
                 .map { it.tab.id }.toHashSet()
+            val pinnedNow = space.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
+            val pos = (insertAt ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+            pinnedNow.add(pos, tab)
             val newTabs = mutableListOf<TabData>()
-            newTabs += space.tabs.filter { it.pinned && it.id != tab.id }
-            newTabs += tab
+            newTabs += pinnedNow
             newTabs += tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
                 .map { it.tab }.filter { it.id != tab.id }
             newTabs += space.tabs.filter { !it.pinned && it.id !in listed && it.id != tab.id }
@@ -2216,6 +2226,7 @@ class MainActivity : Activity() {
             refreshSidebarDynamic()
             return
         }
+        resetAllDisplacements()
         val items = tabAdapter.items
         val idx = items.indexOf(dragged)
         if (idx >= 0 && idx != dragStartIndex) {
@@ -2447,6 +2458,236 @@ class MainActivity : Activity() {
     private var dragZone: DropZone? = null
     private var dragHighlightRestore: (() -> Unit)? = null
 
+    // ---- Unified live displacement (make-room) for grid, shelf, and flow ----
+    // Every region tracks its visible views and their resting screen rects
+    // captured at drag start. Moving the finger into any region computes an
+    // insertion index and slides the other elements out of the way using the
+    // single applySlotDisplacement helper, so the gap that opens under the
+    // finger is always the exact slot where the drop lands.
+    private var favSlotViews: List<View> = emptyList()
+    private var favSlotRects: List<Rect> = emptyList()
+    private var favFromIdx: Int? = null
+    private var favInsertIdx: Int? = null
+
+    private var shelfSlotViews: List<View> = emptyList()
+    private var shelfSlotRects: List<Rect> = emptyList()
+    private var shelfFromIdx: Int? = null
+    private var shelfInsertIdx: Int? = null
+
+    private var flowSlotViews: List<View> = emptyList()
+    private var flowSlotRects: List<Rect> = emptyList()
+    private var flowSlotTabs: List<TabData> = emptyList()
+    private var flowInsertIdx: Int? = null
+
+    private fun captureFavSlots(dragged: FavoriteData?) {
+        val views = mutableListOf<View>()
+        val rects = mutableListOf<Rect>()
+        var from: Int? = null
+        if (::favBox.isInitialized) {
+            for (i in 0 until favBox.childCount) {
+                val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
+                for (j in 0 until rowBox.childCount) {
+                    val v = rowBox.getChildAt(j)
+                    val f = v.tag as? FavoriteData ?: continue
+                    if (f === dragged) from = views.size
+                    views += v
+                    rects += screenRect(v)
+                }
+            }
+        }
+        favSlotViews = views
+        favSlotRects = rects
+        favFromIdx = from
+        favInsertIdx = null
+    }
+
+    private fun captureShelfSlots(dragged: TabData?) {
+        val views = mutableListOf<View>()
+        val rects = mutableListOf<Rect>()
+        var from: Int? = null
+        if (::pinnedBox.isInitialized) {
+            val pinned = space.tabs.filter { it.pinned }
+            val count = minOf(pinnedBox.childCount, pinned.size)
+            for (i in 0 until count) {
+                val v = pinnedBox.getChildAt(i)
+                if (dragged != null && pinned[i].id == dragged.id) from = i
+                views += v
+                rects += screenRect(v)
+            }
+        }
+        shelfSlotViews = views
+        shelfSlotRects = rects
+        shelfFromIdx = from
+        shelfInsertIdx = null
+    }
+
+    private fun captureFlowSlots() {
+        val views = mutableListOf<View>()
+        val rects = mutableListOf<Rect>()
+        val tabs = mutableListOf<TabData>()
+        if (::tabRecycler.isInitialized) {
+            val pairs = mutableListOf<Triple<View, Rect, TabData>>()
+            for (i in 0 until tabRecycler.childCount) {
+                val child = tabRecycler.getChildAt(i)
+                val holder = tabRecycler.getChildViewHolder(child) as? TabRowHolder ?: continue
+                val t = holder.tab ?: continue
+                pairs += Triple(child, screenRect(child), t)
+            }
+            pairs.sortBy { it.second.top }
+            for ((v, r, t) in pairs) {
+                views += v
+                rects += r
+                tabs += t
+            }
+        }
+        flowSlotViews = views
+        flowSlotRects = rects
+        flowSlotTabs = tabs
+        flowInsertIdx = null
+    }
+
+    /** Compute the destination slot coordinates for index [slotIdx],
+     *  extrapolating one slot past the end when a cross-area drag
+     *  inserts an extra item into the region. */
+    private fun slotTargetPoint(rects: List<Rect>, slotIdx: Int, gridColumns: Int?): Pair<Float, Float> {
+        if (slotIdx in rects.indices) {
+            return rects[slotIdx].left.toFloat() to rects[slotIdx].top.toFloat()
+        }
+        if (rects.isEmpty()) return 0f to 0f
+        if (gridColumns != null && gridColumns >= 2) {
+            val gap = dp(11)
+            val cellW = rects[0].width() + gap
+            val cellH = rects[0].height() + gap
+            val originX = rects[0].left
+            val originY = rects[0].top
+            val col = slotIdx % gridColumns
+            val row = slotIdx / gridColumns
+            return (originX + col * cellW).toFloat() to (originY + row * cellH).toFloat()
+        }
+        val last = rects.last()
+        val extra = slotIdx - rects.lastIndex
+        return last.left.toFloat() to (last.top + extra * tabRowH).toFloat()
+    }
+
+    /** Single displacement engine shared by grid, shelf, and flow:
+     *  moves every non-dragged view from its resting slot to its
+     *  shifted slot so a visual gap opens at [insertIdx]. Passing
+     *  insertIdx = null returns every view to its resting slot. */
+    private fun applySlotDisplacement(
+        views: List<View>,
+        rects: List<Rect>,
+        fromIdx: Int?,
+        insertIdx: Int?,
+        gridColumns: Int?
+    ) {
+        val count = minOf(views.size, rects.size)
+        for (i in 0 until count) {
+            if (fromIdx != null && i == fromIdx) continue
+            val v = views[i]
+            val targetIdx = when {
+                insertIdx == null -> i
+                fromIdx == null -> if (i >= insertIdx) i + 1 else i
+                fromIdx < insertIdx && i in (fromIdx + 1)..insertIdx -> i - 1
+                fromIdx > insertIdx && i in insertIdx until fromIdx -> i + 1
+                else -> i
+            }
+            val dx: Float
+            val dy: Float
+            if (targetIdx == i) {
+                dx = 0f
+                dy = 0f
+            } else {
+                val (tx, ty) = slotTargetPoint(rects, targetIdx, gridColumns)
+                dx = tx - rects[i].left
+                dy = ty - rects[i].top
+            }
+            if (v.translationX != dx || v.translationY != dy) {
+                v.animate().translationX(dx).translationY(dy).setDuration(140).start()
+            }
+        }
+    }
+
+    private fun resetSlotDisplacement(views: List<View>, immediate: Boolean) {
+        for (v in views) {
+            v.animate().cancel()
+            if (immediate) {
+                v.translationX = 0f
+                v.translationY = 0f
+            } else if (v.translationX != 0f || v.translationY != 0f) {
+                v.animate().translationX(0f).translationY(0f).setDuration(140).start()
+            }
+        }
+    }
+
+    private fun resetAllDisplacements() {
+        resetSlotDisplacement(favSlotViews, immediate = true)
+        resetSlotDisplacement(shelfSlotViews, immediate = true)
+        resetSlotDisplacement(flowSlotViews, immediate = true)
+        favSlotViews = emptyList(); favSlotRects = emptyList()
+        favFromIdx = null; favInsertIdx = null
+        shelfSlotViews = emptyList(); shelfSlotRects = emptyList()
+        shelfFromIdx = null; shelfInsertIdx = null
+        flowSlotViews = emptyList(); flowSlotRects = emptyList()
+        flowSlotTabs = emptyList(); flowInsertIdx = null
+    }
+
+    private fun favInsertIndexAt(rawX: Float, rawY: Float): Int? {
+        if (!::favBox.isInitialized || !favBox.isAttachedToWindow) return null
+        if (!screenRect(favBox).contains(rawX.toInt(), rawY.toInt())) return null
+        val n = favSlotRects.size
+        if (n == 0) return 0
+        // Check if finger sits directly over an existing tile slot.
+        for (i in 0 until n) {
+            if (favSlotRects[i].contains(rawX.toInt(), rawY.toInt())) return i
+        }
+        // Over an empty slot inside the grid: append (or last slot if reordering).
+        return if (favFromIdx != null) n - 1 else n
+    }
+
+    private fun shelfInsertIndexAt(rawX: Float, rawY: Float): Int? {
+        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return null
+        val r = screenRect(pinnedBox)
+        if (r.height() == 0) r.bottom = r.top + tabRowH
+        if (!r.contains(rawX.toInt(), rawY.toInt())) return null
+        val n = shelfSlotRects.size
+        if (n == 0) return 0
+        for (i in 0 until n) {
+            if (rawY < shelfSlotRects[i].centerY()) return i
+        }
+        return if (shelfFromIdx != null) n - 1 else n
+    }
+
+    private fun flowInsertIndexAt(rawX: Float, rawY: Float): Int? {
+        if (!::tabScrollWrap.isInitialized || !tabScrollWrap.isAttachedToWindow) return null
+        if (!screenRect(tabScrollWrap).contains(rawX.toInt(), rawY.toInt())) return null
+        val n = flowSlotRects.size
+        if (n == 0) return 0
+        for (i in 0 until n) {
+            if (rawY < flowSlotRects[i].centerY()) return i
+        }
+        return n
+    }
+
+    private fun updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
+        val nextFav = favInsertIndexAt(rawX, rawY)
+        if (nextFav != favInsertIdx) {
+            favInsertIdx = nextFav
+            applySlotDisplacement(favSlotViews, favSlotRects, favFromIdx, nextFav, gridColumns = 2)
+        }
+        val nextShelf = shelfInsertIndexAt(rawX, rawY)
+        if (nextShelf != shelfInsertIdx) {
+            shelfInsertIdx = nextShelf
+            applySlotDisplacement(shelfSlotViews, shelfSlotRects, shelfFromIdx, nextShelf, gridColumns = null)
+        }
+        if (ghostDragActive) {
+            val nextFlow = flowInsertIndexAt(rawX, rawY)
+            if (nextFlow != flowInsertIdx) {
+                flowInsertIdx = nextFlow
+                applySlotDisplacement(flowSlotViews, flowSlotRects, null, nextFlow, gridColumns = null)
+            }
+        }
+    }
+
     private fun screenRect(v: View): Rect {
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
@@ -2652,8 +2893,11 @@ class MainActivity : Activity() {
         val ghost = buildMorphGhostForTab(tab, wrap.width)
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
+        captureFavSlots(null)
+        captureShelfSlots(tab)
+        captureFlowSlots()
         positionDragGhost(downRawX, downRawY)
-        wrap.alpha = 0.3f
+        wrap.alpha = 0.0f
         dragSource = wrap
         dragTab = tab
         dragFav = null
@@ -2675,8 +2919,11 @@ class MainActivity : Activity() {
         val ghost = buildMorphGhostForFav(fav, tile.width, tile.height)
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(tile.width, tile.height))
+        captureFavSlots(fav)
+        captureShelfSlots(null)
+        captureFlowSlots()
         positionDragGhost(downRawX, downRawY)
-        tile.alpha = 0.3f
+        tile.alpha = 0.0f
         dragSource = tile
         dragFav = fav
         dragTab = null
@@ -2862,6 +3109,7 @@ class MainActivity : Activity() {
 
     private fun dragMove(rawX: Float, rawY: Float) {
         positionDragGhost(rawX, rawY)
+        updateCrossAreaDisplacement(rawX, rawY)
         updateDragZone(rawX, rawY)
     }
 
@@ -2873,22 +3121,10 @@ class MainActivity : Activity() {
         if (zone == null) return
         when (zone.kind) {
             zoneFav -> {
-                favBox.background = rounded(tileSel, 13, accent, 2)
-                dragHighlightRestore = { favBox.background = null }
+                // Live slot displacement opens the gap; no border highlight needed.
             }
             zoneRow -> {
-                val wrap = zone.view as? FrameLayout ?: return
-                val face = wrap.getChildAt(wrap.childCount - 1)
-                val rowTab = zone.rowTab
-                face.background = rounded(tileSel, 10, accent, 2)
-                dragHighlightRestore = {
-                    face.background =
-                        if (rowTab != null && space.activeTab()?.id == rowTab.id) {
-                            rounded(tileSel, 10)
-                        } else {
-                            rounded(rowFace, 10)
-                        }
-                }
+                // Live slot displacement opens the gap; no border highlight needed.
             }
             zoneFolder -> {
                 val header = zone.view ?: return
@@ -2896,19 +3132,20 @@ class MainActivity : Activity() {
                 dragHighlightRestore = { header.background = null }
             }
             zoneList -> {
-                tabScrollWrap.background =
-                    rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
-                dragHighlightRestore = { tabScrollWrap.background = null }
+                if (flowSlotViews.isEmpty()) {
+                    tabScrollWrap.background =
+                        rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
+                    dragHighlightRestore = { tabScrollWrap.background = null }
+                }
             }
             zoneTile -> {
-                val tileView = zone.view ?: return
-                val old = tileView.background
-                tileView.background = rounded(tileSel, 15, accent, 2)
-                dragHighlightRestore = { tileView.background = old }
+                // Live slot displacement opens the gap; no border highlight needed.
             }
             zoneShelf -> {
-                pinnedBox.background = rounded(tileSel, 10, accent, 2)
-                dragHighlightRestore = { pinnedBox.background = null }
+                if (shelfSlotViews.isEmpty()) {
+                    pinnedBox.background = rounded(tileSel, 10, accent, 2)
+                    dragHighlightRestore = { pinnedBox.background = null }
+                }
             }
         }
     }
@@ -2923,6 +3160,7 @@ class MainActivity : Activity() {
         // so the drop's own rebuild is not suspended by the guard.
         ghostDragActive = false
         clearDragHighlight()
+        resetAllDisplacements()
         dragGhost?.let { root.removeView(it) }
         dragGhost = null
         dragSource?.alpha = 1f
@@ -2944,28 +3182,34 @@ class MainActivity : Activity() {
         val zone = zoneAt(rawX, rawY)
         val tab = dragTab
         val fav = dragFav
+        val favTargetIdx = favInsertIdx
+        val shelfTargetIdx = shelfInsertIdx
+        val flowTargetIdx = flowInsertIdx
+        val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSlotTabs.indices) {
+            flowSlotTabs[flowTargetIdx]
+        } else null
         val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
         cleanupDragViews()
         when {
-            tab != null && zone != null -> executeTabDrop(tab, zone, rawY)
+            tab != null && zone != null -> executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetAnchor)
+            fav != null && shelfTargetIdx != null -> {
+                // Dropped on the shelf: the tile is stocked at the opened slot (v16).
+                executeTileToShelf(fav, shelfTargetIdx)
+            }
             fav != null && zone != null && zone.kind == zoneShelf -> {
-                // Dropped on the shelf: the tile is stocked (v16).
-                executeTileToShelf(fav)
+                executeTileToShelf(fav, shelfTargetIdx)
+            }
+            fav != null && favTargetIdx != null && moved -> {
+                // Dropped inside the grid: land at the slot that opened under the finger.
+                executeTileReorder(fav, favTargetIdx)
             }
             fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
-                // Dropped on another tile: reorder within the grid
-                // (v16; this drop target did not exist before).
-                executeTileReorder(fav, zone.favItem, rawX, zone.rect)
+                val anchorIdx = space.favorites.indexOf(zone.favItem)
+                if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
             }
             fav != null && zone != null -> {
                 // Dropping a tile on the list MOVES it (v11): the
-                // favorite is consumed and lives on as the new tab —
-                // "put it back", the same shape as reopening an
-                // archive entry. (It used to be copied, so the tile
-                // stayed behind.) The reverse drop (tab → grid, in
-                // executeTabDrop) stays a copy: there the tab is
-                // being put away, not moved, so the asymmetry is
-                // intended.
+                // favorite is consumed and lives on as the new tab.
                 space.favorites.remove(fav)
                 saveState()
                 addTabWithUrl(fav.url, fav.name)
@@ -2977,12 +3221,21 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun executeTabDrop(tab: TabData, zone: DropZone, rawY: Float) {
+    private fun executeTabDrop(
+        tab: TabData,
+        zone: DropZone,
+        rawY: Float,
+        favTargetIdx: Int? = null,
+        shelfTargetIdx: Int? = null,
+        flowTargetAnchor: TabData? = null
+    ) {
         when (zone.kind) {
             zoneFav -> {
                 if (space.favorites.none { it.url == tab.url }) {
                     val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                    space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
+                    val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
+                    val pos = (favTargetIdx ?: space.favorites.size).coerceIn(0, space.favorites.size)
+                    space.favorites.add(pos, entry)
                 }
                 saveState()
                 refreshSidebarDynamic()
@@ -3000,8 +3253,20 @@ class MainActivity : Activity() {
             }
             zoneRow -> {
                 val anchor = zone.rowTab ?: return
-                val before = rawY < zone.rect.centerY()
                 val sp = space
+                if (tab.pinned && anchor.pinned && shelfTargetIdx != null) {
+                    val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
+                    val pos = shelfTargetIdx.coerceIn(0, pinnedNow.size)
+                    pinnedNow.add(pos, tab)
+                    val rest = sp.tabs.filter { !it.pinned }
+                    sp.tabs.clear()
+                    sp.tabs.addAll(pinnedNow)
+                    sp.tabs.addAll(rest)
+                    saveState()
+                    refreshSidebarDynamic()
+                    return
+                }
+                val before = rawY < zone.rect.centerY()
                 sp.tabs.remove(tab)
                 // Crossing between the shelf and the list (v16): the
                 // dragged tab takes the anchor row's side. Within the
@@ -3015,14 +3280,15 @@ class MainActivity : Activity() {
                 refreshSidebarDynamic()
             }
             zoneList -> {
-                // Dropped on the list area but not on a row: a
-                // stocked tab leaves the shelf, at the end (v16).
+                // Dropped on the list area (e.g. past the last row or
+                // between rows): insert at the opened flow slot.
                 if (tab.pinned) {
                     val sp = space
                     sp.tabs.remove(tab)
                     tab.pinned = false
-                    tab.folderId = null
-                    sp.tabs += tab
+                    tab.folderId = flowTargetAnchor?.folderId
+                    val idx = flowTargetAnchor?.let { sp.tabs.indexOf(it) } ?: -1
+                    if (idx < 0) sp.tabs += tab else sp.tabs.add(idx, tab)
                     saveState()
                     refreshSidebarDynamic()
                 }
@@ -3030,37 +3296,23 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Reorder within the grid (v16): the dragged tile takes the
-     *  anchor tile's place, landing before or after it by which half
-     *  of the anchor the finger was over. */
-    private fun executeTileReorder(
-        fav: FavoriteData,
-        anchor: FavoriteData,
-        rawX: Float,
-        anchorRect: Rect
-    ) {
+    /** Reorder within the grid: the dragged tile lands at the exact
+     *  slot index that opened while dragging. */
+    private fun executeTileReorder(fav: FavoriteData, targetIndex: Int) {
         val sp = space
-        if (fav === anchor) return
-        if (!sp.favorites.remove(fav)) return
-        var insert = sp.favorites.indexOf(anchor)
-        if (insert < 0) {
-            sp.favorites += fav
-        } else {
-            if (rawX >= anchorRect.centerX()) insert += 1
-            sp.favorites.add(insert, fav)
-        }
+        val from = sp.favorites.indexOf(fav)
+        if (from < 0) return
+        val dest = targetIndex.coerceIn(0, sp.favorites.lastIndex)
+        if (from == dest) return
+        sp.favorites.removeAt(from)
+        sp.favorites.add(dest, fav)
         saveState()
         refreshSidebarDynamic()
     }
 
     /** Stock a tile (v16): the tile leaves the grid and lives on as
-     *  a stocked tab — the same MOVE semantics as tile → list (the
-     *  tile is consumed by the transformation), one shelf up. If a
-     *  tab with the tile's URL already exists it is stocked in
-     *  place; if it is already stocked, nothing happens and the tile
-     *  stays. A newly created stocked tab does not take over the
-     *  page — stocking is organising, not navigating. */
-    private fun executeTileToShelf(fav: FavoriteData) {
+     *  a stocked tab at [insertIndex] (or the end when null). */
+    private fun executeTileToShelf(fav: FavoriteData, insertIndex: Int? = null) {
         val sp = space
         val existing = sp.tabs.firstOrNull { it.url == fav.url }
         when {
@@ -3069,10 +3321,24 @@ class MainActivity : Activity() {
                 existing.pinned = true
                 existing.folderId = null
                 sp.favorites.remove(fav)
+                if (insertIndex != null) {
+                    val pinnedNow = sp.tabs.filter { it.pinned && it.id != existing.id }.toMutableList()
+                    pinnedNow.add(insertIndex.coerceIn(0, pinnedNow.size), existing)
+                    val rest = sp.tabs.filter { !it.pinned }
+                    sp.tabs.clear()
+                    sp.tabs.addAll(pinnedNow)
+                    sp.tabs.addAll(rest)
+                }
             }
             else -> {
                 val tab = TabData(state.newId(), fav.url, fav.name, pinned = true)
-                sp.tabs += tab
+                val pinnedNow = sp.tabs.filter { it.pinned }.toMutableList()
+                val pos = (insertIndex ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+                pinnedNow.add(pos, tab)
+                val rest = sp.tabs.filter { !it.pinned }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedNow)
+                sp.tabs.addAll(rest)
                 if (sp.activeTab() == null) sp.activeTabId = tab.id
                 sp.favorites.remove(fav)
             }

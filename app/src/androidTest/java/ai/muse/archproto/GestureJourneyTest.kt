@@ -626,6 +626,63 @@ class GestureJourneyTest {
         assertEquals("no tab is created or lost", 5, tabUrls(after).size)
     }
 
+    // ---- 10. Favorite tile dragged onto another tile reorders the grid ------
+
+    @Test
+    fun favDrag_reordersGrid() {
+        resetAndLaunch()
+        openSidebar()
+
+        val yt = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
+        val muse = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val src = Point(yt.visibleBounds.centerX(), yt.visibleBounds.centerY())
+        val dst = Point(muse.visibleBounds.centerX(), muse.visibleBounds.centerY())
+        pressMoveDrag(src.x, src.y, dst.x, dst.y)
+
+        val after = awaitState("grid reordered") { s ->
+            favoriteUrls(s) == listOf(URL_GMAIL, URL_GEMINI, URL_CLAUDE, URL_YOUTUBE)
+        }
+        assertEquals(listOf(URL_GMAIL, URL_GEMINI, URL_CLAUDE, URL_YOUTUBE), favoriteUrls(after))
+    }
+
+    // ---- 11. Stocked rows dragged within the shelf reorder it ---------------
+
+    @Test
+    fun stockDrag_reordersShelf() {
+        resetAndLaunch()
+        openSidebar()
+
+        // First stock Moon so the shelf has two rows (arch, moon).
+        val target = stockRowCenter()
+        val moonSrc = rowCenter(1)
+        longPressDrag(moonSrc.x, moonSrc.y, target.x, target.y)
+        awaitState("moon stocked") { s ->
+            tabsOf(s).count { it.optBoolean("pinned", false) } == 2
+        }
+
+        val archObj = awaitObject("arch stocked row") { device.findObject(By.textContains("tndd/arch")) }
+        val moonObj = awaitObject("moon stocked row") { device.findObject(By.textContains("Moon")) }
+        val archPt = Point(archObj.visibleBounds.centerX(), archObj.visibleBounds.centerY())
+        val moonPt = Point(moonObj.visibleBounds.centerX(), moonObj.visibleBounds.centerY())
+        // Drag the top stocked row down past the second row.
+        val topPt = if (archPt.y < moonPt.y) archPt else moonPt
+        val botPt = if (archPt.y < moonPt.y) moonPt else archPt
+        val expectedOrder = if (archPt.y < moonPt.y) {
+            listOf(URL_MOON, URL_ARCH)
+        } else {
+            listOf(URL_ARCH, URL_MOON)
+        }
+        pressMoveDrag(topPt.x, topPt.y, botPt.x, botPt.y + (rowHPx * 0.35f).toInt())
+
+        val after = awaitState("shelf reordered") { s ->
+            tabsOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("url") } == expectedOrder
+        }
+        assertEquals(
+            expectedOrder,
+            tabsOf(after).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
+        )
+    }
+
     private companion object {
         const val PKG = "ai.muse.archproto"
         const val URL_ORION = "https://www.google.com/search?q=github+orion"
@@ -635,5 +692,7 @@ class GestureJourneyTest {
         const val URL_CLAUDE = "https://claude.ai/"
         const val URL_GEMINI = "https://gemini.google.com/"
         const val URL_ARCH = "https://github.com/tndd/arch"
+        const val URL_YOUTUBE = "https://www.youtube.com/"
+        const val URL_GMAIL = "https://mail.google.com/"
     }
 }
