@@ -71,6 +71,7 @@ class MainActivity : Activity() {
 
     // ---- State ------------------------------------------------------------
     private lateinit var state: BrowserState
+    private lateinit var faviconCache: FaviconCache
     private val space: SpaceData get() = state.currentSpace()
     private val stateFile: File get() = File(filesDir, "arch-state.json")
 
@@ -276,6 +277,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun startApp() {
         state = loadState()
+        faviconCache = FaviconCache(this)
 
         root = FrameLayout(this)
 
@@ -348,6 +350,18 @@ class MainActivity : Activity() {
                         // holding. The drop path rebuilds once the
                         // drag has ended.
                         if (!dragInProgress) {
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
+                    }
+                }
+
+                override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+                    val host = Uri.parse(view.url ?: "").host
+                    if (host != null && icon != null) {
+                        faviconCache.put(host, icon)
+                        if (!dragInProgress) {
+                            rebuildFavorites()
                             rebuildPinned()
                             rebuildTabList()
                         }
@@ -1043,9 +1057,41 @@ class MainActivity : Activity() {
         return tileView
     }
 
-    /** Brand glyphs for the seeded favorites, a letter disc for anything else. */
+    /** Real site favicon when available, falling back to a crisp brand glyph or letter disc. */
     private fun favoriteGlyph(fav: FavoriteData): View {
-        val host = (Uri.parse(fav.url).host ?: "").removePrefix("www.")
+        val host = Uri.parse(fav.url).host ?: ""
+        val fallback = favoriteFallbackGlyph(fav, host.removePrefix("www."))
+        val box = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
+        }
+        val img = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(6))
+                }
+            }
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        box.addView(fallback, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
+        box.addView(img, FrameLayout.LayoutParams(dp(26), dp(26)).apply { gravity = Gravity.CENTER })
+        val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
+        if (cached != null) {
+            img.setImageBitmap(cached)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        } else if (::faviconCache.isInitialized && host.isNotBlank()) {
+            faviconCache.fetch(host) { bmp ->
+                img.setImageBitmap(bmp)
+                img.visibility = View.VISIBLE
+                fallback.visibility = View.GONE
+            }
+        }
+        return box
+    }
+
+    private fun favoriteFallbackGlyph(fav: FavoriteData, host: String): View {
         return when {
             host.contains("youtube.") -> TextView(this).apply {
                 text = "▶"
@@ -1075,7 +1121,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
                 gravity = Gravity.CENTER
             }
-            else -> faviconDot(fav.url)
+            else -> letterBadge(fav.url, 24)
         }
     }
 
@@ -1557,19 +1603,52 @@ class MainActivity : Activity() {
     }
 
     // ---- Tab rows -------------------------------------------------------------
-    private fun faviconDot(url: String): TextView {
-        val host = Uri.parse(url).host ?: "?"
+    private fun letterBadge(url: String, sizeDp: Int = 22): TextView {
+        val host = (Uri.parse(url).host ?: "?").removePrefix("www.")
         val hue = (host.hashCode() and 0xFFFFFF) % 360
         val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
         return TextView(this).apply {
             text = host.firstOrNull()?.uppercase() ?: "?"
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = rounded(bg, 12)
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            background = rounded(bg, sizeDp / 2)
+            layoutParams = FrameLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
+    }
+
+    private fun faviconDot(url: String, sizeDp: Int = 22): View {
+        val host = Uri.parse(url).host ?: ""
+        val wrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+        val fallback = letterBadge(url, sizeDp)
+        val img = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(5))
+                }
+            }
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
+        wrap.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
+        if (cached != null) {
+            img.setImageBitmap(cached)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        } else if (::faviconCache.isInitialized && host.isNotBlank()) {
+            faviconCache.fetch(host) { bmp ->
+                img.setImageBitmap(bmp)
+                img.visibility = View.VISIBLE
+                fallback.visibility = View.GONE
+            }
+        }
+        return wrap
     }
 
     // Flat mid-gradient tone for a swipe row's face. The sidebar behind
