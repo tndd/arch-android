@@ -16,7 +16,8 @@ class TabData(
     var url: String,
     var title: String,
     var pinned: Boolean = false,
-    var folderId: Long? = null
+    var folderId: Long? = null,
+    var lastActiveTime: Long = 0L
 )
 
 class FolderData(
@@ -61,6 +62,7 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
+    var autoArchive: Boolean = true,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),
@@ -94,6 +96,7 @@ class BrowserState(
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
+        root.put("autoArchive", autoArchive)
         root.put("idSeq", idSeq)
         val histArr = JSONArray()
         for (h in history) {
@@ -137,6 +140,7 @@ class BrowserState(
                 to.put("pinned", t.pinned)
                 if (t.folderId != null) to.put("folderId", t.folderId!!)
                 else to.put("folderId", JSONObject.NULL)
+                if (t.lastActiveTime > 0L) to.put("lastActiveTime", t.lastActiveTime)
                 tabsArr.put(to)
             }
             so.put("tabs", tabsArr)
@@ -199,7 +203,8 @@ class BrowserState(
                             url = to.optString("url", "about:blank"),
                             title = to.optString("title", ""),
                             pinned = to.optBoolean("pinned", false),
-                            folderId = if (to.isNull("folderId")) null else to.optLong("folderId")
+                            folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
+                            lastActiveTime = to.optLong("lastActiveTime", 0L)
                         )
                     }
                     val foldersArr = so.optJSONArray("folders") ?: JSONArray()
@@ -261,6 +266,7 @@ class BrowserState(
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
+                    autoArchive = root.optBoolean("autoArchive", true),
                     favorites = favorites,
                     history = history,
                     archive = archive,

@@ -71,6 +71,7 @@ class MainActivity : Activity() {
 
     // ---- State ------------------------------------------------------------
     private lateinit var state: BrowserState
+    private lateinit var faviconCache: FaviconCache
     private val space: SpaceData get() = state.currentSpace()
     private val stateFile: File get() = File(filesDir, "arch-state.json")
 
@@ -224,7 +225,12 @@ class MainActivity : Activity() {
 
     // ---- Views ------------------------------------------------------------
     private lateinit var root: FrameLayout
+    private lateinit var webContainer: FrameLayout
+    private lateinit var pageProgressBar: View
     private lateinit var webView: WebView
+    private val webViewPool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
+    private val maxPooledWebViews = 6
+    private val suppressHistoryTabs = mutableSetOf<Long>()
     private lateinit var scrim: View
     private lateinit var sidebar: LinearLayout
     private lateinit var addressEdit: EditText
@@ -237,6 +243,11 @@ class MainActivity : Activity() {
     private lateinit var tabAdapter: TabListAdapter
     private lateinit var adSwitch: Switch
     private lateinit var darkSwitch: Switch
+    private lateinit var autoArchiveSwitch: Switch
+    private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private val fileChooserReqCode = 1001
     private lateinit var settingsPage: LinearLayout
     private lateinit var historyPage: LinearLayout
     private lateinit var historyListBox: LinearLayout
@@ -276,87 +287,28 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun startApp() {
         state = loadState()
+        faviconCache = FaviconCache(this)
 
-        root = FrameLayout(this)
-
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadWithOverviewMode = true
-            settings.useWideViewPort = true
-            webViewClient = object : WebViewClient() {
-                // Shallow ad blocking: subresource requests to a small
-                // built-in list of ad/tracker hosts get an empty response.
-                // No list updates, no user editing; a settings toggle only.
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: WebResourceRequest
-                ): WebResourceResponse? {
-                    if (state.adBlock && !request.isForMainFrame) {
-                        val host = request.url.host
-                        if (host != null && isBlockedHost(host)) {
-                            return WebResourceResponse(
-                                "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-                    }
-                    return null
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    space.activeTab()?.let { t ->
-                        // Navigating a swipe-created tab somewhere real
-                        // lifts its anti-repeat guard (see swipeGuardId).
-                        if (t.id == swipeGuardId && url != swipeGuardUrl) {
-                            swipeGuardId = -1L
-                            swipeGuardUrl = null
-                        }
-                        t.url = url
-                        if (!view.title.isNullOrBlank()) t.title = view.title!!
-                    }
-                    // Record the visit (onPageFinished is main-frame by
-                    // definition). Loads the app itself caused by tab /
-                    // space switching are not visits; they raise the
-                    // suppress flag instead (see loadUrlQuietly).
-                    if (suppressNextHistory) {
-                        suppressNextHistory = false
-                    } else {
-                        val hTitle = view.title?.takeIf { it.isNotBlank() }
-                            ?: (Uri.parse(url).host ?: url)
-                        state.addHistory(hTitle, url, System.currentTimeMillis())
-                    }
-                    saveState()
-                    refreshSidebarDynamic()
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (!title.isNullOrBlank()) {
-                        space.activeTab()?.let { t ->
-                            t.title = title
-                            // Keep the newest history entry's title in
-                            // step when it belongs to this page (the
-                            // title often arrives after the finish).
-                            state.history.firstOrNull()?.let { h ->
-                                if (h.url == t.url) h.title = title
-                            }
-                        }
-                        saveState()
-                        // A title arriving mid-drag must not rebuild
-                        // the sidebar under the finger (v11): the
-                        // rebuild detaches the very views the drag is
-                        // holding. The drop path rebuilds once the
-                        // drag has ended.
-                        if (!dragInProgress) {
-                            rebuildPinned()
-                            rebuildTabList()
-                        }
-                    }
-                }
-            }
+        root = FrameLayout(this).apply {
+            setBackgroundColor(sbBg2)
         }
-        root.addView(webView, FrameLayout.LayoutParams(-1, -1))
-        installPageGestures()
+
+        webContainer = FrameLayout(this)
+        root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        pageProgressBar = View(this).apply {
+            setBackgroundColor(accent)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+            elevation = dpF(4)
+        }
+        root.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        val initialTab = space.activeTab() ?: TabData(state.newId(), "https://example.com/", "Example Domain").also {
+            space.tabs += it
+            space.activeTabId = it.id
+        }
+        webView = acquireWebViewForTab(initialTab.id)
+        webView.visibility = View.VISIBLE
 
         // Scrim behind the sidebar
         scrim = View(this).apply {
@@ -383,10 +335,446 @@ class MainActivity : Activity() {
         root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
 
         setContentView(root)
+        setupEdgeToEdge()
         uiReady = true
+        runAutoArchive()
         applyDarkMode()
-        space.activeTab()?.let { loadUrlQuietly(it.url) }
+        showTabWebView(initialTab, quietInitialLoad = true)
+        handleIncomingIntent(intent)
         refreshSidebarDynamic()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (uiReady) handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: android.content.Intent?) {
+        if (incoming?.action != android.content.Intent.ACTION_VIEW) return
+        val url = incoming.dataString ?: return
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            addTabWithUrl(url, Uri.parse(url).host ?: url)
+        }
+    }
+
+    private fun runAutoArchive() {
+        if (!state.autoArchive) return
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        var changed = false
+        for (sp in state.spaces) {
+            val activeId = sp.activeTab()?.id
+            val stale = sp.tabs.filter {
+                !it.pinned && it.id != activeId && it.lastActiveTime > 0L && it.lastActiveTime < cutoff
+            }
+            for (t in stale) {
+                state.addArchive(t.title.ifBlank { t.url }, t.url, System.currentTimeMillis())
+                sp.tabs.remove(t)
+                destroyTabWebView(t.id)
+                changed = true
+            }
+        }
+        if (changed) saveState()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == fileChooserReqCode) {
+            val cb = fileChooserCallback
+            fileChooserCallback = null
+            if (cb != null) {
+                val results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                cb.onReceiveValue(results)
+            }
+        }
+    }
+
+    private fun copyTextToClipboard(label: String, text: String) {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        android.widget.Toast.makeText(this, "コピーしました", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareUrl(url: String, title: String? = null) {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, url)
+            if (!title.isNullOrBlank()) putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+        }
+        try {
+            startActivity(android.content.Intent.createChooser(send, "共有"))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleExternalScheme(url: String): Boolean {
+        val lower = url.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://") ||
+            lower.startsWith("about:") || lower.startsWith("data:") || lower.startsWith("javascript:")
+        ) {
+            return false
+        }
+        return try {
+            val intent = if (lower.startsWith("intent://")) {
+                android.content.Intent.parseUri(url, android.content.Intent.URI_INTENT_SCHEME)
+            } else {
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                if (!fallback.isNullOrBlank()) {
+                    webView.loadUrl(fallback)
+                }
+            }
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun startDownload(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
+        try {
+            val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val req = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                val cookies = android.webkit.CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(android.app.DownloadManager::class.java)
+            dm?.enqueue(req)
+            android.widget.Toast.makeText(this, "ダウンロードを開始: $fileName", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "ダウンロードを開始できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showLinkContextMenu(url: String) {
+        hapticTick(webView)
+        val display = Uri.parse(url).host?.ifBlank { null } ?: url
+        showDarkMenuDialog(display, listOf("新しいタブで開く", "URL をコピー", "共有")) { which ->
+            when (which) {
+                0 -> addTabWithUrl(url, display)
+                1 -> copyTextToClipboard("URL", url)
+                2 -> shareUrl(url)
+            }
+        }
+    }
+
+    private fun exitFullscreenVideo() {
+        val v = fullscreenView ?: return
+        fullscreenView = null
+        root.removeView(v)
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenCallback = null
+    }
+
+    private fun setupEdgeToEdge() {
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val topInset: Int
+            val bottomInset: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                topInset = bars.top
+                bottomInset = bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                topInset = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottomInset = insets.systemWindowInsetBottom
+            }
+            webContainer.setPadding(0, topInset, 0, bottomInset)
+            (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = topInset
+                pageProgressBar.layoutParams = lp
+            }
+            sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            settingsPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            insets
+        }
+    }
+
+    private fun updatePageProgress(progress: Int) {
+        if (!::pageProgressBar.isInitialized) return
+        val p = progress.coerceIn(0, 100)
+        pageProgressBar.animate().cancel()
+        if (p < 100) {
+            pageProgressBar.alpha = 1f
+            pageProgressBar.animate().scaleX((p / 100f).coerceAtLeast(0.08f)).setDuration(120).start()
+        } else {
+            pageProgressBar.animate().scaleX(1f).setDuration(100).withEndAction {
+                pageProgressBar.animate().alpha(0f).setDuration(220).withEndAction {
+                    pageProgressBar.scaleX = 0f
+                }.start()
+            }.start()
+        }
+    }
+
+    private fun hapticTick(v: View?) {
+        v?.performHapticFeedback(
+            android.view.HapticFeedbackConstants.CLOCK_TICK,
+            android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
+    }
+
+    private fun findTabById(tabId: Long): TabData? {
+        for (s in state.spaces) {
+            s.tabs.firstOrNull { it.id == tabId }?.let { return it }
+        }
+        return null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun acquireWebViewForTab(tabId: Long): WebView {
+        webViewPool[tabId]?.let { return it }
+        val wv = WebView(this).apply {
+            visibility = View.GONE
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            if (Build.VERSION.SDK_INT >= 33) {
+                settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            }
+            setDownloadListener { url, ua, cd, mime, _ ->
+                startDownload(url, ua, cd, mime)
+            }
+            setOnLongClickListener { view ->
+                val hit = (view as WebView).hitTestResult
+                val extra = hit.extra
+                if (!extra.isNullOrBlank() && (
+                    hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    hit.type == WebView.HitTestResult.IMAGE_TYPE
+                )) {
+                    showLinkContextMenu(extra)
+                    true
+                } else {
+                    false
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): Boolean {
+                    return handleExternalScheme(request.url.toString())
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    if (state.adBlock && !request.isForMainFrame) {
+                        val host = request.url.host
+                        if (host != null && isBlockedHost(host)) {
+                            return WebResourceResponse(
+                                "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+                    }
+                    return null
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    findTabById(tabId)?.let { t ->
+                        if (t.id == swipeGuardId && url != swipeGuardUrl) {
+                            swipeGuardId = -1L
+                            swipeGuardUrl = null
+                        }
+                        t.url = url
+                        if (!view.title.isNullOrBlank()) t.title = view.title!!
+                    }
+                    if (suppressHistoryTabs.remove(tabId) || suppressNextHistory) {
+                        suppressNextHistory = false
+                    } else {
+                        val hTitle = view.title?.takeIf { it.isNotBlank() }
+                            ?: (Uri.parse(url).host ?: url)
+                        state.addHistory(hTitle, url, System.currentTimeMillis())
+                    }
+                    saveState()
+                    if (space.activeTab()?.id == tabId) {
+                        refreshSidebarDynamic()
+                    }
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    if (space.activeTab()?.id == tabId) {
+                        updatePageProgress(newProgress)
+                    }
+                }
+
+                override fun onReceivedTitle(view: WebView, title: String?) {
+                    if (!title.isNullOrBlank()) {
+                        findTabById(tabId)?.let { t ->
+                            t.title = title
+                            state.history.firstOrNull()?.let { h ->
+                                if (h.url == t.url) h.title = title
+                            }
+                        }
+                        saveState()
+                        if (!dragInProgress && space.activeTab()?.id == tabId) {
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
+                    }
+                }
+
+                override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+                    val host = Uri.parse(view.url ?: "").host
+                    if (host != null && icon != null) {
+                        faviconCache.put(host, icon)
+                        if (!dragInProgress) {
+                            rebuildFavorites()
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
+                    }
+                }
+
+                override fun onCreateWindow(
+                    view: WebView,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val newTab = TabData(
+                        state.newId(), "about:blank", "新しいタブ",
+                        lastActiveTime = System.currentTimeMillis()
+                    )
+                    space.tabs += newTab
+                    space.activeTabId = newTab.id
+                    val childWv = acquireWebViewForTab(newTab.id)
+                    val prev = if (::webView.isInitialized) webView else null
+                    if (prev != null && prev !== childWv) {
+                        prev.visibility = View.GONE
+                        prev.onPause()
+                    }
+                    webView = childWv
+                    childWv.visibility = View.VISIBLE
+                    childWv.onResume()
+                    transport.webView = childWv
+                    resultMsg.sendToTarget()
+                    saveState()
+                    refreshSidebarDynamic()
+                    return true
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    return try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(fileChooserParams.createIntent(), fileChooserReqCode)
+                        true
+                    } catch (_: Exception) {
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+
+                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                    exitFullscreenVideo()
+                    fullscreenView = view
+                    fullscreenCallback = callback
+                    view.setBackgroundColor(Color.BLACK)
+                    view.elevation = dpF(30)
+                    root.addView(view, FrameLayout.LayoutParams(-1, -1))
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreenVideo()
+                }
+            }
+        }
+        installPageGestures(wv)
+        webContainer.addView(wv, FrameLayout.LayoutParams(-1, -1))
+        webViewPool[tabId] = wv
+        evictOldWebViews(keepId = tabId)
+        return wv
+    }
+
+    private fun evictOldWebViews(keepId: Long) {
+        while (webViewPool.size > maxPooledWebViews) {
+            val oldest = webViewPool.entries.firstOrNull { it.key != keepId } ?: break
+            webViewPool.remove(oldest.key)
+            webContainer.removeView(oldest.value)
+            oldest.value.onPause()
+            oldest.value.destroy()
+        }
+    }
+
+    private fun destroyTabWebView(tabId: Long) {
+        val wv = webViewPool.remove(tabId) ?: return
+        suppressHistoryTabs.remove(tabId)
+        webContainer.removeView(wv)
+        wv.onPause()
+        wv.destroy()
+    }
+
+    /** Switch visible WebView to [tab], keeping its loaded page, scroll
+     *  position, and back/forward history intact when already pooled. */
+    private fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
+        tab.lastActiveTime = System.currentTimeMillis()
+        val alreadyPooled = webViewPool.containsKey(tab.id)
+        val prev = if (::webView.isInitialized) webView else null
+        val target = acquireWebViewForTab(tab.id)
+        if (prev != null && prev !== target) {
+            prev.visibility = View.GONE
+            prev.onPause()
+        }
+        webView = target
+        target.visibility = View.VISIBLE
+        target.onResume()
+        target.translationX = 0f
+        target.alpha = 1f
+        if (!alreadyPooled || target.url.isNullOrBlank()) {
+            if (quietInitialLoad) suppressHistoryTabs += tab.id
+            target.loadUrl(tab.url)
+        }
+    }
+
+    override fun onDestroy() {
+        for (wv in webViewPool.values) {
+            webContainer.removeView(wv)
+            wv.destroy()
+        }
+        webViewPool.clear()
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -438,12 +826,12 @@ class MainActivity : Activity() {
     private var swipeGuardUrl: String? = null
     private var suppressNextHistory = false
 
-    private fun installPageGestures() {
+    private fun installPageGestures(targetWebView: WebView) {
         var downRawX = 0f
         var downRawY = 0f
         var mode = 0 // 0 undecided, 1 rightward, 2 tracking new page, 3 dead
         var fired = false
-        webView.setOnTouchListener { _, ev ->
+        targetWebView.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
@@ -552,7 +940,7 @@ class MainActivity : Activity() {
                 swipeGuardUrl = tab.url
                 webView.translationX = 0f
                 webView.alpha = 1f
-                webView.loadUrl(tab.url)
+                showTabWebView(tab, quietInitialLoad = false)
                 saveState()
                 refreshSidebarDynamic()
                 root.removeView(preview)
@@ -622,6 +1010,7 @@ class MainActivity : Activity() {
             return
         }
         when {
+            fullscreenView != null -> exitFullscreenVideo()
             isHistoryPageShown() -> hideHistoryPage()
             isSettingsPageShown() -> hideSettingsPage()
             sidebarOpen -> closeSidebar()
@@ -951,6 +1340,45 @@ class MainActivity : Activity() {
             applyDarkMode()
             webView.reload()
         })
+        autoArchiveSwitch = Switch(this)
+        page.addView(settingRow("自動アーカイブ（24時間）", autoArchiveSwitch) { on ->
+            state.autoArchive = on
+            saveState()
+        })
+        // Quick page actions (copy URL / share)
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(20), 0, 0)
+        }
+        actionRow.addView(TextView(this).apply {
+            text = "URL をコピー"
+            textSize = 14f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rounded(tile, 11)
+            setPadding(0, dp(11), 0, dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+            setOnClickListener {
+                val url = space.activeTab()?.url ?: return@setOnClickListener
+                copyTextToClipboard("URL", url)
+                hideSettingsPage()
+            }
+        })
+        actionRow.addView(TextView(this).apply {
+            text = "ページを共有"
+            textSize = 14f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rounded(tile, 11)
+            setPadding(0, dp(11), 0, dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setOnClickListener {
+                val t = space.activeTab() ?: return@setOnClickListener
+                shareUrl(t.url, t.title)
+                hideSettingsPage()
+            }
+        })
+        page.addView(actionRow)
         return page
     }
 
@@ -972,13 +1400,20 @@ class MainActivity : Activity() {
         if (!::adSwitch.isInitialized) return
         adSwitch.setOnCheckedChangeListener(null)
         darkSwitch.setOnCheckedChangeListener(null)
+        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.setOnCheckedChangeListener(null)
         adSwitch.isChecked = state.adBlock
         darkSwitch.isChecked = state.darkMode
+        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.isChecked = state.autoArchive
         adSwitch.setOnCheckedChangeListener { _, on ->
             state.adBlock = on; saveState(); webView.reload()
         }
         darkSwitch.setOnCheckedChangeListener { _, on ->
             state.darkMode = on; saveState(); applyDarkMode(); webView.reload()
+        }
+        if (::autoArchiveSwitch.isInitialized) {
+            autoArchiveSwitch.setOnCheckedChangeListener { _, on ->
+                state.autoArchive = on; saveState()
+            }
         }
     }
 
@@ -1043,9 +1478,41 @@ class MainActivity : Activity() {
         return tileView
     }
 
-    /** Brand glyphs for the seeded favorites, a letter disc for anything else. */
+    /** Real site favicon when available, falling back to a crisp brand glyph or letter disc. */
     private fun favoriteGlyph(fav: FavoriteData): View {
-        val host = (Uri.parse(fav.url).host ?: "").removePrefix("www.")
+        val host = Uri.parse(fav.url).host ?: ""
+        val fallback = favoriteFallbackGlyph(fav, host.removePrefix("www."))
+        val box = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
+        }
+        val img = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(6))
+                }
+            }
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        box.addView(fallback, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
+        box.addView(img, FrameLayout.LayoutParams(dp(26), dp(26)).apply { gravity = Gravity.CENTER })
+        val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
+        if (cached != null) {
+            img.setImageBitmap(cached)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        } else if (::faviconCache.isInitialized && host.isNotBlank()) {
+            faviconCache.fetch(host) { bmp ->
+                img.setImageBitmap(bmp)
+                img.visibility = View.VISIBLE
+                fallback.visibility = View.GONE
+            }
+        }
+        return box
+    }
+
+    private fun favoriteFallbackGlyph(fav: FavoriteData, host: String): View {
         return when {
             host.contains("youtube.") -> TextView(this).apply {
                 text = "▶"
@@ -1075,7 +1542,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
                 gravity = Gravity.CENTER
             }
-            else -> faviconDot(fav.url)
+            else -> letterBadge(fav.url, 24)
         }
     }
 
@@ -1327,6 +1794,7 @@ class MainActivity : Activity() {
 
     private fun switchSpaceAnimated(target: SpaceData, direction: Int) {
         if (target.id == state.currentSpaceId) return
+        hapticTick(sidebar)
         val w = (if (::spaceContentBox.isInitialized && spaceContentBox.width > 0) {
             spaceContentBox.width
         } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
@@ -1336,7 +1804,7 @@ class MainActivity : Activity() {
         spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
             .withEndAction {
                 state.currentSpaceId = target.id
-                target.activeTab()?.let { loadUrlQuietly(it.url) }
+                target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
                 saveState()
                 refreshSidebarDynamic()
                 spaceContentBox.translationX = inX
@@ -1399,89 +1867,165 @@ class MainActivity : Activity() {
         spaceHeaderBox.addView(chevron)
     }
 
+    // ---- Unified dark themed dialogs ---------------------------------------
+    private fun showDarkDialog(
+        title: String,
+        body: View,
+        positiveLabel: String? = null,
+        negativeLabel: String? = "キャンセル",
+        danger: Boolean = false,
+        onPositive: (() -> Unit)? = null
+    ): AlertDialog {
+        lateinit var dialog: AlertDialog
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(sbBg, 18, Color.argb(0x45, 0xA3, 0xA8, 0xC2), 1)
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(12))
+        })
+        card.addView(body)
+        if (positiveLabel != null || negativeLabel != null) {
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, dp(16), 0, 0)
+            }
+            if (negativeLabel != null) {
+                btnRow.addView(TextView(this).apply {
+                    text = negativeLabel
+                    textSize = 14f
+                    setTextColor(muted)
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    setOnClickListener { dialog.dismiss() }
+                })
+            }
+            if (positiveLabel != null) {
+                val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else accent
+                btnRow.addView(TextView(this).apply {
+                    text = positiveLabel
+                    textSize = 14f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    background = rounded(bgCol, 10)
+                    setPadding(dp(16), dp(9), dp(16), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPositive?.invoke()
+                    }
+                })
+            }
+            card.addView(btnRow)
+        }
+        dialog = AlertDialog.Builder(this).setView(card).create()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+        return dialog
+    }
+
+    private fun showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
+        lateinit var dialog: AlertDialog
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.forEachIndexed { idx, label ->
+            val isDanger = label.contains("削除")
+            list.addView(TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+                background = rounded(Color.argb(0x40, 0x36, 0x3C, 0x5F), 11)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    if (idx < items.lastIndex) bottomMargin = dp(8)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+            })
+        }
+        dialog = showDarkDialog(title, list, positiveLabel = null, negativeLabel = "閉じる")
+    }
+
+    private fun darkDialogInput(hintText: String, initial: String = ""): EditText =
+        EditText(this).apply {
+            setText(initial)
+            setSelection(initial.length)
+            hint = hintText
+            isSingleLine = true
+            textSize = 15f
+            setTextColor(textMain)
+            setHintTextColor(muted)
+            background = rounded(tile, 11)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+
     private fun showSpaceManageMenu() {
         val current = space
         val items = mutableListOf("スペース名を変更")
         if (state.spaces.size > 1) items += "このスペースを削除"
-        AlertDialog.Builder(this)
-            .setTitle(current.name)
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "スペース名を変更" -> promptRenameSpace(current)
-                    "このスペースを削除" -> confirmDeleteCurrentSpace(current)
-                }
+        showDarkMenuDialog(current.name, items) { which ->
+            when (items[which]) {
+                "スペース名を変更" -> promptRenameSpace(current)
+                "このスペースを削除" -> confirmDeleteCurrentSpace(current)
             }
-            .show()
+        }
     }
 
     private fun promptRenameSpace(target: SpaceData) {
-        val input = EditText(this).apply {
-            setText(target.name)
-            setSelection(target.name.length)
-            hint = "スペース名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
-        val wrap = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("スペース名を変更")
-            .setView(wrap)
-            .setPositiveButton("保存") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    target.name = name
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val input = darkDialogInput("スペース名", target.name)
+        showDarkDialog("スペース名を変更", input, positiveLabel = "保存") {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty()) {
+                target.name = name
+                saveState()
+                refreshSidebarDynamic()
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun confirmDeleteCurrentSpace(target: SpaceData) {
         if (state.spaces.size <= 1) return
-        AlertDialog.Builder(this)
-            .setTitle("スペースを削除")
-            .setMessage("「${target.name}」を削除しますか？")
-            .setPositiveButton("削除") { _, _ ->
-                val idx = state.spaces.indexOf(target)
-                if (idx >= 0 && state.spaces.size > 1) {
-                    state.spaces.removeAt(idx)
-                    val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
-                    state.currentSpaceId = next.id
-                    next.activeTab()?.let { loadUrlQuietly(it.url) }
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val msg = TextView(this).apply {
+            text = "「${target.name}」と中のタブを削除しますか？"
+            textSize = 14.5f
+            setTextColor(muted)
+        }
+        showDarkDialog("スペースを削除", msg, positiveLabel = "削除", danger = true) {
+            val idx = state.spaces.indexOf(target)
+            if (idx >= 0 && state.spaces.size > 1) {
+                target.tabs.forEach { destroyTabWebView(it.id) }
+                state.spaces.removeAt(idx)
+                val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
+                state.currentSpaceId = next.id
+                next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+                saveState()
+                refreshSidebarDynamic()
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun showSpaceChooser() {
         val names = state.spaces.map {
             if (it.id == state.currentSpaceId) "● ${it.name}" else "○ ${it.name}"
         }
-        val builder = AlertDialog.Builder(this)
-            .setTitle("スペース")
-            .setItems(names.toTypedArray()) { _, which ->
-                switchSpace(state.spaces[which])
-            }
-            .setPositiveButton("追加") { _, _ -> promptNewSpace() }
-        if (state.spaces.size > 1) {
-            builder.setNegativeButton("削除") { _, _ -> promptDeleteSpace() }
+        showDarkMenuDialog("スペース", names) { which ->
+            switchSpace(state.spaces[which])
         }
-        builder.show()
     }
 
     private fun switchSpace(target: SpaceData) {
         if (target.id == state.currentSpaceId) return
         state.currentSpaceId = target.id
-        target.activeTab()?.let { loadUrlQuietly(it.url) }
+        target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
         saveState()
         refreshSidebarDynamic()
     }
@@ -1494,18 +2038,14 @@ class MainActivity : Activity() {
 
     private fun promptNewSpace() {
         var chosenColor = spaceColorChoices[state.spaces.size % spaceColorChoices.size]
-        val input = EditText(this).apply {
-            hint = "スペース名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
+        val input = darkDialogInput("スペース名")
         val colorRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, 0)
         }
         val dots = mutableListOf<TextView>()
-        spaceColorChoices.forEachIndexed { idx, color ->
+        spaceColorChoices.forEach { color ->
             val dot = TextView(this).apply {
                 text = if (color == chosenColor) "●" else "○"
                 textSize = 24f
@@ -1522,25 +2062,19 @@ class MainActivity : Activity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
             addView(input)
             addView(colorRow)
         }
-        AlertDialog.Builder(this)
-            .setTitle("スペースを追加")
-            .setView(body)
-            .setPositiveButton("作成") { _, _ ->
-                val name = input.text.toString().trim()
-                    .ifEmpty { "Space ${state.spaces.size + 1}" }
-                val fresh = SpaceData(state.newId(), name, chosenColor)
-                val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
-                fresh.tabs += tab
-                fresh.activeTabId = tab.id
-                state.spaces += fresh
-                switchSpace(fresh)
-            }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        showDarkDialog("スペースを追加", body, positiveLabel = "作成") {
+            val name = input.text.toString().trim()
+                .ifEmpty { "Space ${state.spaces.size + 1}" }
+            val fresh = SpaceData(state.newId(), name, chosenColor)
+            val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
+            fresh.tabs += tab
+            fresh.activeTabId = tab.id
+            state.spaces += fresh
+            switchSpace(fresh)
+        }
     }
 
     private fun promptDeleteSpace() {
@@ -1557,19 +2091,52 @@ class MainActivity : Activity() {
     }
 
     // ---- Tab rows -------------------------------------------------------------
-    private fun faviconDot(url: String): TextView {
-        val host = Uri.parse(url).host ?: "?"
+    private fun letterBadge(url: String, sizeDp: Int = 22): TextView {
+        val host = (Uri.parse(url).host ?: "?").removePrefix("www.")
         val hue = (host.hashCode() and 0xFFFFFF) % 360
         val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
         return TextView(this).apply {
             text = host.firstOrNull()?.uppercase() ?: "?"
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = rounded(bg, 12)
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            background = rounded(bg, sizeDp / 2)
+            layoutParams = FrameLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
+    }
+
+    private fun faviconDot(url: String, sizeDp: Int = 22): View {
+        val host = Uri.parse(url).host ?: ""
+        val wrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+        val fallback = letterBadge(url, sizeDp)
+        val img = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(5))
+                }
+            }
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
+        wrap.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
+        if (cached != null) {
+            img.setImageBitmap(cached)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        } else if (::faviconCache.isInitialized && host.isNotBlank()) {
+            faviconCache.fetch(host) { bmp ->
+                img.setImageBitmap(bmp)
+                img.visibility = View.VISIBLE
+                fallback.visibility = View.GONE
+            }
+        }
+        return wrap
     }
 
     // Flat mid-gradient tone for a swipe row's face. The sidebar behind
@@ -2622,49 +3189,32 @@ class MainActivity : Activity() {
     }
 
     private fun showFolderMenu(folder: FolderData) {
-        AlertDialog.Builder(this)
-            .setTitle(folder.name)
-            .setItems(arrayOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { _, which ->
-                when (which) {
-                    0 -> addTab(folder.id)
-                    1 -> {
-                        space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
-                        space.folders.remove(folder)
-                        saveState()
-                        refreshSidebarDynamic()
-                    }
+        showDarkMenuDialog(folder.name, listOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { which ->
+            when (which) {
+                0 -> addTab(folder.id)
+                1 -> {
+                    space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
+                    space.folders.remove(folder)
+                    saveState()
+                    refreshSidebarDynamic()
                 }
             }
-            .show()
+        }
     }
 
     /** Name-input dialog for a new folder; returns the created folder via callback. */
     private fun promptNewFolder(onCreated: ((FolderData) -> Unit)? = null) {
-        val input = EditText(this).apply {
-            hint = "フォルダ名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
-        val wrap = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("フォルダを作成")
-            .setView(wrap)
-            .setPositiveButton("作成") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val folder = FolderData(state.newId(), name)
-                    space.folders += folder
-                    saveState()
-                    refreshSidebarDynamic()
-                    onCreated?.invoke(folder)
-                }
+        val input = darkDialogInput("フォルダ名")
+        showDarkDialog("フォルダを作成", input, positiveLabel = "作成") {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty()) {
+                val folder = FolderData(state.newId(), name)
+                space.folders += folder
+                saveState()
+                refreshSidebarDynamic()
+                onCreated?.invoke(folder)
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun refreshSidebarDynamic() {
@@ -3061,17 +3611,20 @@ class MainActivity : Activity() {
     private fun updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
         val nextFav = favInsertIndexAt(rawX, rawY)
         if (nextFav != favInsertIdx) {
+            if (favInsertIdx != null && nextFav != null) hapticTick(favBox)
             favInsertIdx = nextFav
             applySlotDisplacement(favSlotViews, favSlotRects, favFromIdx, nextFav, gridColumns = 2)
         }
         val nextShelf = shelfInsertIndexAt(rawX, rawY)
         if (nextShelf != shelfInsertIdx) {
+            if (shelfInsertIdx != null && nextShelf != null) hapticTick(pinnedBox)
             shelfInsertIdx = nextShelf
             applySlotDisplacement(shelfSlotViews, shelfSlotRects, shelfFromIdx, nextShelf, gridColumns = null)
         }
         if (ghostDragActive) {
             val nextFlow = flowInsertIndexAt(rawX, rawY)
             if (nextFlow != flowInsertIdx) {
+                if (flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
                 flowInsertIdx = nextFlow
                 applySlotDisplacement(flowSlotViews, flowSlotRects, flowFromIdx, nextFlow, gridColumns = null)
             }
@@ -3271,6 +3824,7 @@ class MainActivity : Activity() {
     private fun beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
         val wrap = face.parent as? View ?: return
         ghostDragActive = true
+        hapticTick(wrap)
         face.parent?.requestDisallowInterceptTouchEvent(true)
         wrap.scaleX = 1f; wrap.scaleY = 1f
         val rootLoc = IntArray(2)
@@ -3297,6 +3851,7 @@ class MainActivity : Activity() {
 
     private fun beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
         ghostDragActive = true
+        hapticTick(tile)
         tile.parent?.requestDisallowInterceptTouchEvent(true)
         tile.scaleX = 1f; tile.scaleY = 1f
         val rootLoc = IntArray(2)
@@ -4377,7 +4932,9 @@ class MainActivity : Activity() {
     /** Algorithmic darkening only (API 33+); no CSS-filter inversion. */
     private fun applyDarkMode() {
         if (Build.VERSION.SDK_INT >= 33) {
-            webView.settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            for (wv in webViewPool.values) {
+                wv.settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            }
         }
     }
 
@@ -4449,9 +5006,9 @@ class MainActivity : Activity() {
             isClickable = false
         }
         navSnapshotView = overlay
-        val webIndex = root.indexOfChild(webView).coerceAtLeast(0)
-        // Back: snapshot ABOVE webView so outgoing page slides off to reveal destination.
-        // Forward: snapshot BELOW webView so incoming page slides over the outgoing page.
+        val webIndex = root.indexOfChild(webContainer).coerceAtLeast(0)
+        // Back: snapshot ABOVE webContainer so outgoing page slides off to reveal destination.
+        // Forward: snapshot BELOW webContainer so incoming page slides over the outgoing page.
         val insertIndex = if (backward) webIndex + 1 else webIndex
         root.addView(overlay, insertIndex, FrameLayout.LayoutParams(-1, -1))
 
@@ -4510,7 +5067,7 @@ class MainActivity : Activity() {
 
     private fun selectTab(tab: TabData) {
         space.activeTabId = tab.id
-        loadUrlQuietly(tab.url)
+        showTabWebView(tab, quietInitialLoad = true)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4521,7 +5078,7 @@ class MainActivity : Activity() {
         val tab = TabData(state.newId(), "https://example.com/", "Example Domain", folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
-        webView.loadUrl(tab.url)
+        showTabWebView(tab, quietInitialLoad = false)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4533,7 +5090,7 @@ class MainActivity : Activity() {
         val tab = TabData(state.newId(), url, title)
         space.tabs += tab
         space.activeTabId = tab.id
-        webView.loadUrl(url)
+        showTabWebView(tab, quietInitialLoad = false)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4558,17 +5115,18 @@ class MainActivity : Activity() {
         if (idx < 0) return
         val wasActive = sp.activeTab()?.id == tab.id
         sp.tabs.removeAt(idx)
+        destroyTabWebView(tab.id)
         when {
             sp.tabs.isEmpty() -> {
                 val fresh = TabData(state.newId(), "https://example.com/", "Example Domain")
                 sp.tabs += fresh
                 sp.activeTabId = fresh.id
-                loadUrlQuietly(fresh.url)
+                showTabWebView(fresh, quietInitialLoad = true)
             }
             wasActive -> {
                 val next = sp.tabs[minOf(idx, sp.tabs.lastIndex)]
                 sp.activeTabId = next.id
-                loadUrlQuietly(next.url)
+                showTabWebView(next, quietInitialLoad = true)
             }
         }
         saveState()
@@ -4578,6 +5136,7 @@ class MainActivity : Activity() {
     private fun clearUnpinnedTabs() {
         val sp = space
         val active = sp.activeTab()
+        sp.tabs.filter { !it.pinned && it !== active }.forEach { destroyTabWebView(it.id) }
         sp.tabs.retainAll { it.pinned || it === active }
         if (active != null) sp.activeTabId = active.id
         saveState()
