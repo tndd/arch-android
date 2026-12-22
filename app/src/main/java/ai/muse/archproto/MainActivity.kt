@@ -986,7 +986,7 @@ class MainActivity : Activity() {
     private fun rebuildFavorites() {
         if (!uiReady) return
         favBox.removeAllViews()
-        val favs = space.favorites
+        val favs = state.favorites
         // At least the 2x2 grid of the mock; extra favorites wrap to more rows.
         val slots = if (favs.size <= 4) 4 else favs.size + (favs.size % 2)
         var i = 0
@@ -1097,7 +1097,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(fav.name)
             .setItems(arrayOf("グリッドから外す")) { _, _ ->
-                space.favorites.remove(fav)
+                state.favorites.remove(fav)
                 saveState()
                 rebuildFavorites()
             }
@@ -1669,7 +1669,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.END
             })
         }
-        val isFav = space.favorites.any { it.url == tab.url }
+        val isFav = state.favorites.any { it.url == tab.url }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.INVISIBLE
@@ -2101,7 +2101,7 @@ class MainActivity : Activity() {
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favLabel.text =
-                if (space.favorites.any { it.url == t.url }) "外す" else "グリッド"
+                if (state.favorites.any { it.url == t.url }) "外す" else "グリッド"
         }
     }
 
@@ -2564,11 +2564,11 @@ class MainActivity : Activity() {
         if (overFav) {
             val insertAt = favInsertIdx
             resetAllDisplacements()
-            if (space.favorites.none { it.url == tab.url }) {
+            if (state.favorites.none { it.url == tab.url }) {
                 val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
                 val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                val pos = (insertAt ?: space.favorites.size).coerceIn(0, space.favorites.size)
-                space.favorites.add(pos, entry)
+                val pos = (insertAt ?: state.favorites.size).coerceIn(0, state.favorites.size)
+                state.favorites.add(pos, entry)
             }
             saveState()
             refreshSidebarDynamic()
@@ -2706,11 +2706,11 @@ class MainActivity : Activity() {
     }
 
     private fun toggleFavorite(tab: TabData) {
-        if (space.favorites.any { it.url == tab.url }) {
-            space.favorites.removeAll { it.url == tab.url }
+        if (state.favorites.any { it.url == tab.url }) {
+            state.favorites.removeAll { it.url == tab.url }
         } else {
             val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-            space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
+            state.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
         }
         saveState()
         refreshSidebarDynamic()
@@ -2718,7 +2718,7 @@ class MainActivity : Activity() {
 
     // ---- Tab long-press menu ---------------------------------------------------
     private fun showTabMenu(tab: TabData) {
-        val isFav = space.favorites.any { it.url == tab.url }
+        val isFav = state.favorites.any { it.url == tab.url }
         val items = mutableListOf<String>()
         items += if (tab.pinned) "ストックを外す" else "ストックする"
         items += if (isFav) "グリッドから外す" else "グリッドに追加"
@@ -3606,13 +3606,13 @@ class MainActivity : Activity() {
                 executeTileReorder(fav, favTargetIdx)
             }
             fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
-                val anchorIdx = space.favorites.indexOf(zone.favItem)
+                val anchorIdx = state.favorites.indexOf(zone.favItem)
                 if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
             }
             fav != null && zone != null -> {
                 // Dropping a tile on the list MOVES it (v11): the
                 // favorite is consumed and lives on as the new tab.
-                space.favorites.remove(fav)
+                state.favorites.remove(fav)
                 saveState()
                 addTabWithUrl(fav.url, fav.name)
             }
@@ -3634,11 +3634,11 @@ class MainActivity : Activity() {
     ) {
         when (zone.kind) {
             zoneFav -> {
-                if (space.favorites.none { it.url == tab.url }) {
+                if (state.favorites.none { it.url == tab.url }) {
                     val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
                     val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                    val pos = (favTargetIdx ?: space.favorites.size).coerceIn(0, space.favorites.size)
-                    space.favorites.add(pos, entry)
+                    val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
+                    state.favorites.add(pos, entry)
                 }
                 saveState()
                 refreshSidebarDynamic()
@@ -3714,13 +3714,12 @@ class MainActivity : Activity() {
     /** Reorder within the grid: the dragged tile lands at the exact
      *  slot index that opened while dragging. */
     private fun executeTileReorder(fav: FavoriteData, targetIndex: Int) {
-        val sp = space
-        val from = sp.favorites.indexOf(fav)
+        val from = state.favorites.indexOf(fav)
         if (from < 0) return
-        val dest = targetIndex.coerceIn(0, sp.favorites.lastIndex)
+        val dest = targetIndex.coerceIn(0, state.favorites.lastIndex)
         if (from == dest) return
-        sp.favorites.removeAt(from)
-        sp.favorites.add(dest, fav)
+        state.favorites.removeAt(from)
+        state.favorites.add(dest, fav)
         saveState()
         refreshSidebarDynamic()
     }
@@ -3735,7 +3734,7 @@ class MainActivity : Activity() {
             existing != null -> {
                 existing.pinned = true
                 existing.folderId = null
-                sp.favorites.remove(fav)
+                state.favorites.remove(fav)
                 if (insertIndex != null) {
                     val pinnedNow = sp.tabs.filter { it.pinned && it.id != existing.id }.toMutableList()
                     pinnedNow.add(insertIndex.coerceIn(0, pinnedNow.size), existing)
@@ -3755,7 +3754,7 @@ class MainActivity : Activity() {
                 sp.tabs.addAll(pinnedNow)
                 sp.tabs.addAll(rest)
                 if (sp.activeTab() == null) sp.activeTabId = tab.id
-                sp.favorites.remove(fav)
+                state.favorites.remove(fav)
             }
         }
         saveState()

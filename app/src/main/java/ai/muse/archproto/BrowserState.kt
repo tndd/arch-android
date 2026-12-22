@@ -6,9 +6,9 @@ import org.json.JSONObject
 
 /**
  * Browser state model + JSON persistence (single file in the app's private
- * storage). Spaces own their tabs / folders / favorites, so switching a
- * space swaps the whole set. Written with org.json (framework built-in),
- * so the app still has zero external dependencies.
+ * storage). Spaces own their tabs / folders, while favorites (the top grid)
+ * are shared across all spaces just like desktop Arc. Written with org.json
+ * (framework built-in), so the app still has zero external dependencies.
  */
 
 class TabData(
@@ -50,7 +50,6 @@ class SpaceData(
     var color: Int,
     val tabs: MutableList<TabData> = mutableListOf(),
     val folders: MutableList<FolderData> = mutableListOf(),
-    val favorites: MutableList<FavoriteData> = mutableListOf(),
     var activeTabId: Long = -1L
 ) {
     fun activeTab(): TabData? =
@@ -62,6 +61,7 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
+    val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),
     private var idSeq: Long = 1000L
@@ -113,6 +113,14 @@ class BrowserState(
             archArr.put(ao)
         }
         root.put("archive", archArr)
+        val favsArr = JSONArray()
+        for (f in favorites) {
+            val fo = JSONObject()
+            fo.put("name", f.name)
+            fo.put("url", f.url)
+            favsArr.put(fo)
+        }
+        root.put("favorites", favsArr)
         val spacesArr = JSONArray()
         for (s in spaces) {
             val so = JSONObject()
@@ -141,14 +149,6 @@ class BrowserState(
                 foldersArr.put(fo)
             }
             so.put("folders", foldersArr)
-            val favsArr = JSONArray()
-            for (f in s.favorites) {
-                val fo = JSONObject()
-                fo.put("name", f.name)
-                fo.put("url", f.url)
-                favsArr.put(fo)
-            }
-            so.put("favorites", favsArr)
             spacesArr.put(so)
         }
         root.put("spaces", spacesArr)
@@ -165,16 +165,23 @@ class BrowserState(
             main.tabs += TabData(5L, "https://www.google.com/", "google - Googl…")
             main.tabs += TabData(6L, "https://github.com/ZigaoWang/zigzag", "ZigaoWang/zig…")
             main.activeTabId = 4L
-            main.favorites += FavoriteData("YouTube", "https://www.youtube.com/")
-            main.favorites += FavoriteData("Gmail", "https://mail.google.com/")
-            main.favorites += FavoriteData("Gemini", "https://gemini.google.com/")
-            main.favorites += FavoriteData("Muse", "https://claude.ai/")
-            return BrowserState(mutableListOf(main), 1L, adBlock = true, darkMode = false, idSeq = 100L)
+            val favs = mutableListOf(
+                FavoriteData("YouTube", "https://www.youtube.com/"),
+                FavoriteData("Gmail", "https://mail.google.com/"),
+                FavoriteData("Gemini", "https://gemini.google.com/"),
+                FavoriteData("Muse", "https://claude.ai/")
+            )
+            return BrowserState(
+                mutableListOf(main), 1L,
+                adBlock = true, darkMode = false,
+                favorites = favs, idSeq = 100L
+            )
         }
 
         fun fromJson(root: JSONObject): BrowserState? {
             return try {
                 val spaces = mutableListOf<SpaceData>()
+                val legacyFavorites = mutableListOf<FavoriteData>()
                 val arr = root.getJSONArray("spaces")
                 for (i in 0 until arr.length()) {
                     val so = arr.getJSONObject(i)
@@ -207,10 +214,10 @@ class BrowserState(
                     val favsArr = so.optJSONArray("favorites") ?: JSONArray()
                     for (j in 0 until favsArr.length()) {
                         val fo = favsArr.getJSONObject(j)
-                        space.favorites += FavoriteData(
-                            fo.optString("name", ""),
-                            fo.optString("url", "")
-                        )
+                        val url = fo.optString("url", "")
+                        if (url.isNotEmpty() && legacyFavorites.none { it.url == url }) {
+                            legacyFavorites += FavoriteData(fo.optString("name", ""), url)
+                        }
                     }
                     spaces += space
                 }
@@ -235,11 +242,26 @@ class BrowserState(
                         ao.optLong("time", 0L)
                     )
                 }
+                val rootFavsArr = root.optJSONArray("favorites")
+                val favorites = if (rootFavsArr != null) {
+                    val list = mutableListOf<FavoriteData>()
+                    for (i in 0 until rootFavsArr.length()) {
+                        val fo = rootFavsArr.getJSONObject(i)
+                        list += FavoriteData(
+                            fo.optString("name", ""),
+                            fo.optString("url", "")
+                        )
+                    }
+                    list
+                } else {
+                    legacyFavorites
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
+                    favorites = favorites,
                     history = history,
                     archive = archive,
                     idSeq = root.optLong("idSeq", 1000L)
