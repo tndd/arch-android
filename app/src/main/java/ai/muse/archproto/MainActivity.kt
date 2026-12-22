@@ -1594,84 +1594,159 @@ class MainActivity : Activity() {
         spaceHeaderBox.addView(chevron)
     }
 
+    // ---- Unified dark themed dialogs ---------------------------------------
+    private fun showDarkDialog(
+        title: String,
+        body: View,
+        positiveLabel: String? = null,
+        negativeLabel: String? = "キャンセル",
+        danger: Boolean = false,
+        onPositive: (() -> Unit)? = null
+    ): AlertDialog {
+        lateinit var dialog: AlertDialog
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(sbBg, 18, Color.argb(0x45, 0xA3, 0xA8, 0xC2), 1)
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(12))
+        })
+        card.addView(body)
+        if (positiveLabel != null || negativeLabel != null) {
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, dp(16), 0, 0)
+            }
+            if (negativeLabel != null) {
+                btnRow.addView(TextView(this).apply {
+                    text = negativeLabel
+                    textSize = 14f
+                    setTextColor(muted)
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    setOnClickListener { dialog.dismiss() }
+                })
+            }
+            if (positiveLabel != null) {
+                val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else accent
+                btnRow.addView(TextView(this).apply {
+                    text = positiveLabel
+                    textSize = 14f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    background = rounded(bgCol, 10)
+                    setPadding(dp(16), dp(9), dp(16), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPositive?.invoke()
+                    }
+                })
+            }
+            card.addView(btnRow)
+        }
+        dialog = AlertDialog.Builder(this).setView(card).create()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+        return dialog
+    }
+
+    private fun showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
+        lateinit var dialog: AlertDialog
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.forEachIndexed { idx, label ->
+            val isDanger = label.contains("削除")
+            list.addView(TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+                background = rounded(Color.argb(0x40, 0x36, 0x3C, 0x5F), 11)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    if (idx < items.lastIndex) bottomMargin = dp(8)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+            })
+        }
+        dialog = showDarkDialog(title, list, positiveLabel = null, negativeLabel = "閉じる")
+    }
+
+    private fun darkDialogInput(hintText: String, initial: String = ""): EditText =
+        EditText(this).apply {
+            setText(initial)
+            setSelection(initial.length)
+            hint = hintText
+            isSingleLine = true
+            textSize = 15f
+            setTextColor(textMain)
+            setHintTextColor(muted)
+            background = rounded(tile, 11)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+
     private fun showSpaceManageMenu() {
         val current = space
         val items = mutableListOf("スペース名を変更")
         if (state.spaces.size > 1) items += "このスペースを削除"
-        AlertDialog.Builder(this)
-            .setTitle(current.name)
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "スペース名を変更" -> promptRenameSpace(current)
-                    "このスペースを削除" -> confirmDeleteCurrentSpace(current)
-                }
+        showDarkMenuDialog(current.name, items) { which ->
+            when (items[which]) {
+                "スペース名を変更" -> promptRenameSpace(current)
+                "このスペースを削除" -> confirmDeleteCurrentSpace(current)
             }
-            .show()
+        }
     }
 
     private fun promptRenameSpace(target: SpaceData) {
-        val input = EditText(this).apply {
-            setText(target.name)
-            setSelection(target.name.length)
-            hint = "スペース名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
-        val wrap = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("スペース名を変更")
-            .setView(wrap)
-            .setPositiveButton("保存") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    target.name = name
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val input = darkDialogInput("スペース名", target.name)
+        showDarkDialog("スペース名を変更", input, positiveLabel = "保存") {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty()) {
+                target.name = name
+                saveState()
+                refreshSidebarDynamic()
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun confirmDeleteCurrentSpace(target: SpaceData) {
         if (state.spaces.size <= 1) return
-        AlertDialog.Builder(this)
-            .setTitle("スペースを削除")
-            .setMessage("「${target.name}」を削除しますか？")
-            .setPositiveButton("削除") { _, _ ->
-                val idx = state.spaces.indexOf(target)
-                if (idx >= 0 && state.spaces.size > 1) {
-                    target.tabs.forEach { destroyTabWebView(it.id) }
-                    state.spaces.removeAt(idx)
-                    val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
-                    state.currentSpaceId = next.id
-                    next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val msg = TextView(this).apply {
+            text = "「${target.name}」と中のタブを削除しますか？"
+            textSize = 14.5f
+            setTextColor(muted)
+        }
+        showDarkDialog("スペースを削除", msg, positiveLabel = "削除", danger = true) {
+            val idx = state.spaces.indexOf(target)
+            if (idx >= 0 && state.spaces.size > 1) {
+                target.tabs.forEach { destroyTabWebView(it.id) }
+                state.spaces.removeAt(idx)
+                val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
+                state.currentSpaceId = next.id
+                next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+                saveState()
+                refreshSidebarDynamic()
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun showSpaceChooser() {
         val names = state.spaces.map {
             if (it.id == state.currentSpaceId) "● ${it.name}" else "○ ${it.name}"
         }
-        val builder = AlertDialog.Builder(this)
-            .setTitle("スペース")
-            .setItems(names.toTypedArray()) { _, which ->
-                switchSpace(state.spaces[which])
-            }
-            .setPositiveButton("追加") { _, _ -> promptNewSpace() }
-        if (state.spaces.size > 1) {
-            builder.setNegativeButton("削除") { _, _ -> promptDeleteSpace() }
+        showDarkMenuDialog("スペース", names) { which ->
+            switchSpace(state.spaces[which])
         }
-        builder.show()
     }
 
     private fun switchSpace(target: SpaceData) {
@@ -1690,18 +1765,14 @@ class MainActivity : Activity() {
 
     private fun promptNewSpace() {
         var chosenColor = spaceColorChoices[state.spaces.size % spaceColorChoices.size]
-        val input = EditText(this).apply {
-            hint = "スペース名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
+        val input = darkDialogInput("スペース名")
         val colorRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, 0)
         }
         val dots = mutableListOf<TextView>()
-        spaceColorChoices.forEachIndexed { idx, color ->
+        spaceColorChoices.forEach { color ->
             val dot = TextView(this).apply {
                 text = if (color == chosenColor) "●" else "○"
                 textSize = 24f
@@ -1718,25 +1789,19 @@ class MainActivity : Activity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
             addView(input)
             addView(colorRow)
         }
-        AlertDialog.Builder(this)
-            .setTitle("スペースを追加")
-            .setView(body)
-            .setPositiveButton("作成") { _, _ ->
-                val name = input.text.toString().trim()
-                    .ifEmpty { "Space ${state.spaces.size + 1}" }
-                val fresh = SpaceData(state.newId(), name, chosenColor)
-                val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
-                fresh.tabs += tab
-                fresh.activeTabId = tab.id
-                state.spaces += fresh
-                switchSpace(fresh)
-            }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        showDarkDialog("スペースを追加", body, positiveLabel = "作成") {
+            val name = input.text.toString().trim()
+                .ifEmpty { "Space ${state.spaces.size + 1}" }
+            val fresh = SpaceData(state.newId(), name, chosenColor)
+            val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
+            fresh.tabs += tab
+            fresh.activeTabId = tab.id
+            state.spaces += fresh
+            switchSpace(fresh)
+        }
     }
 
     private fun promptDeleteSpace() {
@@ -2851,49 +2916,32 @@ class MainActivity : Activity() {
     }
 
     private fun showFolderMenu(folder: FolderData) {
-        AlertDialog.Builder(this)
-            .setTitle(folder.name)
-            .setItems(arrayOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { _, which ->
-                when (which) {
-                    0 -> addTab(folder.id)
-                    1 -> {
-                        space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
-                        space.folders.remove(folder)
-                        saveState()
-                        refreshSidebarDynamic()
-                    }
+        showDarkMenuDialog(folder.name, listOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { which ->
+            when (which) {
+                0 -> addTab(folder.id)
+                1 -> {
+                    space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
+                    space.folders.remove(folder)
+                    saveState()
+                    refreshSidebarDynamic()
                 }
             }
-            .show()
+        }
     }
 
     /** Name-input dialog for a new folder; returns the created folder via callback. */
     private fun promptNewFolder(onCreated: ((FolderData) -> Unit)? = null) {
-        val input = EditText(this).apply {
-            hint = "フォルダ名"
-            isSingleLine = true
-            setTextColor(textMain)
-            setHintTextColor(muted)
-        }
-        val wrap = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("フォルダを作成")
-            .setView(wrap)
-            .setPositiveButton("作成") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val folder = FolderData(state.newId(), name)
-                    space.folders += folder
-                    saveState()
-                    refreshSidebarDynamic()
-                    onCreated?.invoke(folder)
-                }
+        val input = darkDialogInput("フォルダ名")
+        showDarkDialog("フォルダを作成", input, positiveLabel = "作成") {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty()) {
+                val folder = FolderData(state.newId(), name)
+                space.folders += folder
+                saveState()
+                refreshSidebarDynamic()
+                onCreated?.invoke(folder)
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        }
     }
 
     private fun refreshSidebarDynamic() {
