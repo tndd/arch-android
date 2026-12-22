@@ -226,6 +226,7 @@ class MainActivity : Activity() {
     // ---- Views ------------------------------------------------------------
     private lateinit var root: FrameLayout
     private lateinit var webContainer: FrameLayout
+    private lateinit var pageProgressBar: View
     private lateinit var webView: WebView
     private val webViewPool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val maxPooledWebViews = 6
@@ -283,10 +284,20 @@ class MainActivity : Activity() {
         state = loadState()
         faviconCache = FaviconCache(this)
 
-        root = FrameLayout(this)
+        root = FrameLayout(this).apply {
+            setBackgroundColor(sbBg2)
+        }
 
         webContainer = FrameLayout(this)
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        pageProgressBar = View(this).apply {
+            setBackgroundColor(accent)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+            elevation = dpF(4)
+        }
+        root.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
         val initialTab = space.activeTab() ?: TabData(state.newId(), "https://example.com/", "Example Domain").also {
             space.tabs += it
             space.activeTabId = it.id
@@ -319,10 +330,76 @@ class MainActivity : Activity() {
         root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
 
         setContentView(root)
+        setupEdgeToEdge()
         uiReady = true
         applyDarkMode()
         showTabWebView(initialTab, quietInitialLoad = true)
         refreshSidebarDynamic()
+    }
+
+    private fun setupEdgeToEdge() {
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val topInset: Int
+            val bottomInset: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                topInset = bars.top
+                bottomInset = bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                topInset = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottomInset = insets.systemWindowInsetBottom
+            }
+            webContainer.setPadding(0, topInset, 0, bottomInset)
+            (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = topInset
+                pageProgressBar.layoutParams = lp
+            }
+            sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            settingsPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            insets
+        }
+    }
+
+    private fun updatePageProgress(progress: Int) {
+        if (!::pageProgressBar.isInitialized) return
+        val p = progress.coerceIn(0, 100)
+        pageProgressBar.animate().cancel()
+        if (p < 100) {
+            pageProgressBar.alpha = 1f
+            pageProgressBar.animate().scaleX((p / 100f).coerceAtLeast(0.08f)).setDuration(120).start()
+        } else {
+            pageProgressBar.animate().scaleX(1f).setDuration(100).withEndAction {
+                pageProgressBar.animate().alpha(0f).setDuration(220).withEndAction {
+                    pageProgressBar.scaleX = 0f
+                }.start()
+            }.start()
+        }
+    }
+
+    private fun hapticTick(v: View?) {
+        v?.performHapticFeedback(
+            android.view.HapticFeedbackConstants.CLOCK_TICK,
+            android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
     }
 
     private fun findTabById(tabId: Long): TabData? {
@@ -384,6 +461,12 @@ class MainActivity : Activity() {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    if (space.activeTab()?.id == tabId) {
+                        updatePageProgress(newProgress)
+                    }
+                }
+
                 override fun onReceivedTitle(view: WebView, title: String?) {
                     if (!title.isNullOrBlank()) {
                         findTabById(tabId)?.let { t ->
@@ -1438,6 +1521,7 @@ class MainActivity : Activity() {
 
     private fun switchSpaceAnimated(target: SpaceData, direction: Int) {
         if (target.id == state.currentSpaceId) return
+        hapticTick(sidebar)
         val w = (if (::spaceContentBox.isInitialized && spaceContentBox.width > 0) {
             spaceContentBox.width
         } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
@@ -3206,17 +3290,20 @@ class MainActivity : Activity() {
     private fun updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
         val nextFav = favInsertIndexAt(rawX, rawY)
         if (nextFav != favInsertIdx) {
+            if (favInsertIdx != null && nextFav != null) hapticTick(favBox)
             favInsertIdx = nextFav
             applySlotDisplacement(favSlotViews, favSlotRects, favFromIdx, nextFav, gridColumns = 2)
         }
         val nextShelf = shelfInsertIndexAt(rawX, rawY)
         if (nextShelf != shelfInsertIdx) {
+            if (shelfInsertIdx != null && nextShelf != null) hapticTick(pinnedBox)
             shelfInsertIdx = nextShelf
             applySlotDisplacement(shelfSlotViews, shelfSlotRects, shelfFromIdx, nextShelf, gridColumns = null)
         }
         if (ghostDragActive) {
             val nextFlow = flowInsertIndexAt(rawX, rawY)
             if (nextFlow != flowInsertIdx) {
+                if (flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
                 flowInsertIdx = nextFlow
                 applySlotDisplacement(flowSlotViews, flowSlotRects, flowFromIdx, nextFlow, gridColumns = null)
             }
@@ -3416,6 +3503,7 @@ class MainActivity : Activity() {
     private fun beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
         val wrap = face.parent as? View ?: return
         ghostDragActive = true
+        hapticTick(wrap)
         face.parent?.requestDisallowInterceptTouchEvent(true)
         wrap.scaleX = 1f; wrap.scaleY = 1f
         val rootLoc = IntArray(2)
@@ -3442,6 +3530,7 @@ class MainActivity : Activity() {
 
     private fun beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
         ghostDragActive = true
+        hapticTick(tile)
         tile.parent?.requestDisallowInterceptTouchEvent(true)
         tile.scaleX = 1f; tile.scaleY = 1f
         val rootLoc = IntArray(2)
