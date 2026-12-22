@@ -225,7 +225,11 @@ class MainActivity : Activity() {
 
     // ---- Views ------------------------------------------------------------
     private lateinit var root: FrameLayout
+    private lateinit var webContainer: FrameLayout
     private lateinit var webView: WebView
+    private val webViewPool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
+    private val maxPooledWebViews = 6
+    private val suppressHistoryTabs = mutableSetOf<Long>()
     private lateinit var scrim: View
     private lateinit var sidebar: LinearLayout
     private lateinit var addressEdit: EditText
@@ -281,96 +285,14 @@ class MainActivity : Activity() {
 
         root = FrameLayout(this)
 
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadWithOverviewMode = true
-            settings.useWideViewPort = true
-            webViewClient = object : WebViewClient() {
-                // Shallow ad blocking: subresource requests to a small
-                // built-in list of ad/tracker hosts get an empty response.
-                // No list updates, no user editing; a settings toggle only.
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: WebResourceRequest
-                ): WebResourceResponse? {
-                    if (state.adBlock && !request.isForMainFrame) {
-                        val host = request.url.host
-                        if (host != null && isBlockedHost(host)) {
-                            return WebResourceResponse(
-                                "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-                    }
-                    return null
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    space.activeTab()?.let { t ->
-                        // Navigating a swipe-created tab somewhere real
-                        // lifts its anti-repeat guard (see swipeGuardId).
-                        if (t.id == swipeGuardId && url != swipeGuardUrl) {
-                            swipeGuardId = -1L
-                            swipeGuardUrl = null
-                        }
-                        t.url = url
-                        if (!view.title.isNullOrBlank()) t.title = view.title!!
-                    }
-                    // Record the visit (onPageFinished is main-frame by
-                    // definition). Loads the app itself caused by tab /
-                    // space switching are not visits; they raise the
-                    // suppress flag instead (see loadUrlQuietly).
-                    if (suppressNextHistory) {
-                        suppressNextHistory = false
-                    } else {
-                        val hTitle = view.title?.takeIf { it.isNotBlank() }
-                            ?: (Uri.parse(url).host ?: url)
-                        state.addHistory(hTitle, url, System.currentTimeMillis())
-                    }
-                    saveState()
-                    refreshSidebarDynamic()
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (!title.isNullOrBlank()) {
-                        space.activeTab()?.let { t ->
-                            t.title = title
-                            // Keep the newest history entry's title in
-                            // step when it belongs to this page (the
-                            // title often arrives after the finish).
-                            state.history.firstOrNull()?.let { h ->
-                                if (h.url == t.url) h.title = title
-                            }
-                        }
-                        saveState()
-                        // A title arriving mid-drag must not rebuild
-                        // the sidebar under the finger (v11): the
-                        // rebuild detaches the very views the drag is
-                        // holding. The drop path rebuilds once the
-                        // drag has ended.
-                        if (!dragInProgress) {
-                            rebuildPinned()
-                            rebuildTabList()
-                        }
-                    }
-                }
-
-                override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
-                    val host = Uri.parse(view.url ?: "").host
-                    if (host != null && icon != null) {
-                        faviconCache.put(host, icon)
-                        if (!dragInProgress) {
-                            rebuildFavorites()
-                            rebuildPinned()
-                            rebuildTabList()
-                        }
-                    }
-                }
-            }
+        webContainer = FrameLayout(this)
+        root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        val initialTab = space.activeTab() ?: TabData(state.newId(), "https://example.com/", "Example Domain").also {
+            space.tabs += it
+            space.activeTabId = it.id
         }
-        root.addView(webView, FrameLayout.LayoutParams(-1, -1))
-        installPageGestures()
+        webView = acquireWebViewForTab(initialTab.id)
+        webView.visibility = View.VISIBLE
 
         // Scrim behind the sidebar
         scrim = View(this).apply {
@@ -399,8 +321,151 @@ class MainActivity : Activity() {
         setContentView(root)
         uiReady = true
         applyDarkMode()
-        space.activeTab()?.let { loadUrlQuietly(it.url) }
+        showTabWebView(initialTab, quietInitialLoad = true)
         refreshSidebarDynamic()
+    }
+
+    private fun findTabById(tabId: Long): TabData? {
+        for (s in state.spaces) {
+            s.tabs.firstOrNull { it.id == tabId }?.let { return it }
+        }
+        return null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun acquireWebViewForTab(tabId: Long): WebView {
+        webViewPool[tabId]?.let { return it }
+        val wv = WebView(this).apply {
+            visibility = View.GONE
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            if (Build.VERSION.SDK_INT >= 33) {
+                settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    if (state.adBlock && !request.isForMainFrame) {
+                        val host = request.url.host
+                        if (host != null && isBlockedHost(host)) {
+                            return WebResourceResponse(
+                                "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+                    }
+                    return null
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    findTabById(tabId)?.let { t ->
+                        if (t.id == swipeGuardId && url != swipeGuardUrl) {
+                            swipeGuardId = -1L
+                            swipeGuardUrl = null
+                        }
+                        t.url = url
+                        if (!view.title.isNullOrBlank()) t.title = view.title!!
+                    }
+                    if (suppressHistoryTabs.remove(tabId) || suppressNextHistory) {
+                        suppressNextHistory = false
+                    } else {
+                        val hTitle = view.title?.takeIf { it.isNotBlank() }
+                            ?: (Uri.parse(url).host ?: url)
+                        state.addHistory(hTitle, url, System.currentTimeMillis())
+                    }
+                    saveState()
+                    if (space.activeTab()?.id == tabId) {
+                        refreshSidebarDynamic()
+                    }
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onReceivedTitle(view: WebView, title: String?) {
+                    if (!title.isNullOrBlank()) {
+                        findTabById(tabId)?.let { t ->
+                            t.title = title
+                            state.history.firstOrNull()?.let { h ->
+                                if (h.url == t.url) h.title = title
+                            }
+                        }
+                        saveState()
+                        if (!dragInProgress && space.activeTab()?.id == tabId) {
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
+                    }
+                }
+
+                override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+                    val host = Uri.parse(view.url ?: "").host
+                    if (host != null && icon != null) {
+                        faviconCache.put(host, icon)
+                        if (!dragInProgress) {
+                            rebuildFavorites()
+                            rebuildPinned()
+                            rebuildTabList()
+                        }
+                    }
+                }
+            }
+        }
+        installPageGestures(wv)
+        webContainer.addView(wv, FrameLayout.LayoutParams(-1, -1))
+        webViewPool[tabId] = wv
+        evictOldWebViews(keepId = tabId)
+        return wv
+    }
+
+    private fun evictOldWebViews(keepId: Long) {
+        while (webViewPool.size > maxPooledWebViews) {
+            val oldest = webViewPool.entries.firstOrNull { it.key != keepId } ?: break
+            webViewPool.remove(oldest.key)
+            webContainer.removeView(oldest.value)
+            oldest.value.onPause()
+            oldest.value.destroy()
+        }
+    }
+
+    private fun destroyTabWebView(tabId: Long) {
+        val wv = webViewPool.remove(tabId) ?: return
+        suppressHistoryTabs.remove(tabId)
+        webContainer.removeView(wv)
+        wv.onPause()
+        wv.destroy()
+    }
+
+    /** Switch visible WebView to [tab], keeping its loaded page, scroll
+     *  position, and back/forward history intact when already pooled. */
+    private fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
+        val alreadyPooled = webViewPool.containsKey(tab.id)
+        val prev = if (::webView.isInitialized) webView else null
+        val target = acquireWebViewForTab(tab.id)
+        if (prev != null && prev !== target) {
+            prev.visibility = View.GONE
+            prev.onPause()
+        }
+        webView = target
+        target.visibility = View.VISIBLE
+        target.onResume()
+        target.translationX = 0f
+        target.alpha = 1f
+        if (!alreadyPooled || target.url.isNullOrBlank()) {
+            if (quietInitialLoad) suppressHistoryTabs += tab.id
+            target.loadUrl(tab.url)
+        }
+    }
+
+    override fun onDestroy() {
+        for (wv in webViewPool.values) {
+            webContainer.removeView(wv)
+            wv.destroy()
+        }
+        webViewPool.clear()
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -452,12 +517,12 @@ class MainActivity : Activity() {
     private var swipeGuardUrl: String? = null
     private var suppressNextHistory = false
 
-    private fun installPageGestures() {
+    private fun installPageGestures(targetWebView: WebView) {
         var downRawX = 0f
         var downRawY = 0f
         var mode = 0 // 0 undecided, 1 rightward, 2 tracking new page, 3 dead
         var fired = false
-        webView.setOnTouchListener { _, ev ->
+        targetWebView.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
@@ -566,7 +631,7 @@ class MainActivity : Activity() {
                 swipeGuardUrl = tab.url
                 webView.translationX = 0f
                 webView.alpha = 1f
-                webView.loadUrl(tab.url)
+                showTabWebView(tab, quietInitialLoad = false)
                 saveState()
                 refreshSidebarDynamic()
                 root.removeView(preview)
@@ -1382,7 +1447,7 @@ class MainActivity : Activity() {
         spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
             .withEndAction {
                 state.currentSpaceId = target.id
-                target.activeTab()?.let { loadUrlQuietly(it.url) }
+                target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
                 saveState()
                 refreshSidebarDynamic()
                 spaceContentBox.translationX = inX
@@ -1496,10 +1561,11 @@ class MainActivity : Activity() {
             .setPositiveButton("削除") { _, _ ->
                 val idx = state.spaces.indexOf(target)
                 if (idx >= 0 && state.spaces.size > 1) {
+                    target.tabs.forEach { destroyTabWebView(it.id) }
                     state.spaces.removeAt(idx)
                     val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
                     state.currentSpaceId = next.id
-                    next.activeTab()?.let { loadUrlQuietly(it.url) }
+                    next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
                     saveState()
                     refreshSidebarDynamic()
                 }
@@ -1527,7 +1593,7 @@ class MainActivity : Activity() {
     private fun switchSpace(target: SpaceData) {
         if (target.id == state.currentSpaceId) return
         state.currentSpaceId = target.id
-        target.activeTab()?.let { loadUrlQuietly(it.url) }
+        target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
         saveState()
         refreshSidebarDynamic()
     }
@@ -4456,7 +4522,9 @@ class MainActivity : Activity() {
     /** Algorithmic darkening only (API 33+); no CSS-filter inversion. */
     private fun applyDarkMode() {
         if (Build.VERSION.SDK_INT >= 33) {
-            webView.settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            for (wv in webViewPool.values) {
+                wv.settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            }
         }
     }
 
@@ -4528,9 +4596,9 @@ class MainActivity : Activity() {
             isClickable = false
         }
         navSnapshotView = overlay
-        val webIndex = root.indexOfChild(webView).coerceAtLeast(0)
-        // Back: snapshot ABOVE webView so outgoing page slides off to reveal destination.
-        // Forward: snapshot BELOW webView so incoming page slides over the outgoing page.
+        val webIndex = root.indexOfChild(webContainer).coerceAtLeast(0)
+        // Back: snapshot ABOVE webContainer so outgoing page slides off to reveal destination.
+        // Forward: snapshot BELOW webContainer so incoming page slides over the outgoing page.
         val insertIndex = if (backward) webIndex + 1 else webIndex
         root.addView(overlay, insertIndex, FrameLayout.LayoutParams(-1, -1))
 
@@ -4589,7 +4657,7 @@ class MainActivity : Activity() {
 
     private fun selectTab(tab: TabData) {
         space.activeTabId = tab.id
-        loadUrlQuietly(tab.url)
+        showTabWebView(tab, quietInitialLoad = true)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4600,7 +4668,7 @@ class MainActivity : Activity() {
         val tab = TabData(state.newId(), "https://example.com/", "Example Domain", folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
-        webView.loadUrl(tab.url)
+        showTabWebView(tab, quietInitialLoad = false)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4612,7 +4680,7 @@ class MainActivity : Activity() {
         val tab = TabData(state.newId(), url, title)
         space.tabs += tab
         space.activeTabId = tab.id
-        webView.loadUrl(url)
+        showTabWebView(tab, quietInitialLoad = false)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -4637,17 +4705,18 @@ class MainActivity : Activity() {
         if (idx < 0) return
         val wasActive = sp.activeTab()?.id == tab.id
         sp.tabs.removeAt(idx)
+        destroyTabWebView(tab.id)
         when {
             sp.tabs.isEmpty() -> {
                 val fresh = TabData(state.newId(), "https://example.com/", "Example Domain")
                 sp.tabs += fresh
                 sp.activeTabId = fresh.id
-                loadUrlQuietly(fresh.url)
+                showTabWebView(fresh, quietInitialLoad = true)
             }
             wasActive -> {
                 val next = sp.tabs[minOf(idx, sp.tabs.lastIndex)]
                 sp.activeTabId = next.id
-                loadUrlQuietly(next.url)
+                showTabWebView(next, quietInitialLoad = true)
             }
         }
         saveState()
@@ -4657,6 +4726,7 @@ class MainActivity : Activity() {
     private fun clearUnpinnedTabs() {
         val sp = space
         val active = sp.activeTab()
+        sp.tabs.filter { !it.pinned && it !== active }.forEach { destroyTabWebView(it.id) }
         sp.tabs.retainAll { it.pinned || it === active }
         if (active != null) sp.activeTabId = active.id
         saveState()
