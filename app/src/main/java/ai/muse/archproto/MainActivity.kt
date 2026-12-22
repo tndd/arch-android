@@ -649,25 +649,12 @@ class MainActivity : Activity() {
             )
             setPadding(dp(16), dp(16), dp(16), dp(12))
             elevation = dpF(10)
-            // Leftward swipe on the sidebar itself closes it. The listener
-            // must consume the touch (return true): it only runs when no
-            // child took the DOWN (background, padding, gaps between
-            // tiles), and returning false there both lets the tap fall
-            // through to the scrim underneath — tapping the sidebar's own
-            // background closed it — and means the UP of a swipe-close
-            // gesture is never delivered here at all.
-            var dX = 0f; var dY = 0f
-            setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { dX = ev.x; dY = ev.y }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = ev.x - dX; val dy = ev.y - dY
-                        if (dx < -dpF(60) && abs(dx) > abs(dy) * 1.5f) closeSidebar()
-                    }
-                }
-                true
-            }
         }
+        // Axis-A horizontal swipe on the sidebar background itself:
+        // [History/Archive] <-> [Space 0] <-> [Space 1] ... <-> [Close].
+        // consumeDown = true keeps taps on empty sidebar background from
+        // falling through to the scrim behind it.
+        installSidebarHorizontalSwipe(bar, consumeDown = true)
 
         // Nav row: back / forward / reload / sidebar-close
         val nav = LinearLayout(this).apply {
@@ -813,6 +800,13 @@ class MainActivity : Activity() {
         spaceContentBox.addView(tabScrollWrap)
         bar.addView(spaceContentBox)
 
+        // Attach the same Axis-A horizontal swipe to empty areas inside
+        // the list, divider, new-tab row, and footer so swiping any empty
+        // space on the sidebar drives [History <-> Spaces <-> Close].
+        installSidebarHorizontalSwipe(tabRecycler, consumeDown = false)
+        installSidebarHorizontalSwipe(divider, consumeDown = false)
+        installSidebarHorizontalSwipe(newTabRow, consumeDown = false)
+
         // Minimal desktop-Arc sidebar footer (no dock chrome, no bottom-right "+"):
         // archive box icon on the left, pill/dot space indicators in the center.
         val footer = FrameLayout(this).apply {
@@ -820,6 +814,7 @@ class MainActivity : Activity() {
                 topMargin = dp(4)
             }
         }
+        installSidebarHorizontalSwipe(footer, consumeDown = false)
         footer.addView(ArchiveBoxIconView().apply {
             contentDescription = "履歴とアーカイブ"
             setOnClickListener { openHistoryPageAnimated() }
@@ -3693,6 +3688,140 @@ class MainActivity : Activity() {
     /** True once a history drag has committed (or an exit is due);
      *  guards the exit animation against double starts. */
     private var historyOpen = false
+
+    /**
+     * Unified Axis-A horizontal swipe on any empty surface of the sidebar:
+     *   [ History / Archive ]  <->  [ Space 0 ]  <->  [ Space 1 ] ...  <->  [ Close ]
+     * - Rightward from Space 0: tracks the history page in from the left.
+     * - Rightward from Space N (N > 0): tracks toward Space N-1.
+     * - Leftward from Space N (N < last): tracks toward Space N+1.
+     * - Leftward from the last space: tracks the sidebar closed.
+     */
+    private fun installSidebarHorizontalSwipe(target: View, consumeDown: Boolean) {
+        var downRawX = 0f
+        var downRawY = 0f
+        // 0 undecided, 1 history drag, 2 space prev, 3 space next, 4 close sidebar, 5 dead
+        var mode = 0
+        var activeSpaceIdx = 0
+
+        fun finishOrCancel(dx: Float) {
+            val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+            when (mode) {
+                1 -> finishHistoryDrag(dx)
+                2 -> {
+                    val threshold = minOf(w * 0.25f, dpF(80))
+                    if (dx >= threshold && activeSpaceIdx > 0) {
+                        switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
+                    } else {
+                        spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    }
+                }
+                3 -> {
+                    val threshold = minOf(w * 0.25f, dpF(80))
+                    if (-dx >= threshold && activeSpaceIdx < state.spaces.lastIndex) {
+                        switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
+                    } else {
+                        spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    }
+                }
+                4 -> {
+                    val threshold = minOf(w * 0.25f, dpF(70))
+                    if (-dx >= threshold) {
+                        closeSidebar()
+                    } else {
+                        sidebar.animate().translationX(0f).setDuration(150).start()
+                    }
+                }
+            }
+            mode = 0
+        }
+
+        target.setOnTouchListener { _, ev ->
+            if (dragInProgress) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY
+                    mode = 0
+                    activeSpaceIdx = state.spaces.indexOfFirst { it.id == state.currentSpaceId }
+                        .coerceAtLeast(0)
+                    consumeDown
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    val wasTracking = mode in 1..4
+                    if (wasTracking) finishOrCancel(0f)
+                    mode = 5
+                    wasTracking || consumeDown
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    when (mode) {
+                        0 -> when {
+                            abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
+                                if (dx > 0) {
+                                    if (activeSpaceIdx == 0) {
+                                        mode = 1
+                                        beginHistoryDrag()
+                                        applyHistoryDrag(dx)
+                                    } else {
+                                        mode = 2
+                                        spaceContentBox.animate().cancel()
+                                        spaceContentBox.translationX = dx * 0.65f
+                                    }
+                                } else {
+                                    if (activeSpaceIdx < state.spaces.lastIndex) {
+                                        mode = 3
+                                        spaceContentBox.animate().cancel()
+                                        spaceContentBox.translationX = dx * 0.65f
+                                    } else {
+                                        mode = 4
+                                        sidebar.animate().cancel()
+                                        sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                                    }
+                                }
+                                true
+                            }
+                            abs(dy) > dpF(12) -> {
+                                mode = 5
+                                consumeDown
+                            }
+                            else -> consumeDown
+                        }
+                        1 -> {
+                            applyHistoryDrag(dx)
+                            true
+                        }
+                        2 -> {
+                            spaceContentBox.translationX = dx.coerceAtLeast(0f) * 0.65f
+                            true
+                        }
+                        3 -> {
+                            spaceContentBox.translationX = dx.coerceAtMost(0f) * 0.65f
+                            true
+                        }
+                        4 -> {
+                            sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                            true
+                        }
+                        else -> consumeDown
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasTracking = mode in 1..4
+                    if (wasTracking) {
+                        val finalDx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            ev.rawX - downRawX
+                        } else 0f
+                        finishOrCancel(finalDx)
+                    } else {
+                        mode = 0
+                    }
+                    wasTracking || consumeDown
+                }
+                else -> consumeDown
+            }
+        }
+    }
 
     private fun installPillSwipe(target: View) {
         var downRawX = 0f
