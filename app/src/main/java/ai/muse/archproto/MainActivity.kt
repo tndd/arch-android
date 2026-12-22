@@ -1826,15 +1826,6 @@ class MainActivity : Activity() {
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
             }
             inner.addView(favoriteGlyph(fav))
-            inner.addView(TextView(this@MainActivity).apply {
-                text = fav.name.ifBlank { host.removePrefix("www.") }
-                textSize = 10.5f
-                setTextColor(muted)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(6), dp(3), dp(6), 0)
-            })
             addView(inner)
             setOnClickListener { openInActiveTab(fav.url) }
             // installFavDrag arms the drag from the framework
@@ -4135,15 +4126,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         inner.addView(favoriteGlyph(fav))
-        inner.addView(TextView(this).apply {
-            text = fav.name.ifBlank { Uri.parse(fav.url).host?.removePrefix("www.") ?: fav.url }
-            textSize = 10.5f
-            setTextColor(muted)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(6), dp(3), dp(6), 0)
-        })
         return inner
     }
 
