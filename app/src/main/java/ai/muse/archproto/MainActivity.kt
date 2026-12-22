@@ -1566,18 +1566,6 @@ class MainActivity : Activity() {
             }
         }
 
-        content.setOnLongClickListener { v ->
-            if (horizontal) return@setOnLongClickListener false
-            armed = true
-            // Picking a row up closes it first if it was swiped open.
-            if (v.translationX != 0f) {
-                v.translationX = 0f
-                if (openSwipeView === v) openSwipeView = null
-            }
-            (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
-            true
-        }
-
         content.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1605,12 +1593,7 @@ class MainActivity : Activity() {
                             true
                         }
                         // Vertical travel starts the drag on the
-                        // movement threshold alone (v16): the shelf
-                        // sits in no scroll container, and the
-                        // long-press is no longer a gate for picking
-                        // a stocked tab up — press and move, and it
-                        // follows. Horizontal travel stays the
-                        // swipe-reveal's (the else branch below).
+                        // movement threshold alone (v16).
                         !decided && abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f -> {
                             decided = true
                             dragging = true
@@ -1631,12 +1614,6 @@ class MainActivity : Activity() {
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
                                 } else if (abs(dy) > dpF(10)) {
-                                    // Vertical drift is not a swipe,
-                                    // and there is no scroll container
-                                    // here to hand it to. The press is
-                                    // left to the framework's own
-                                    // long-press tolerance (v11): no
-                                    // hand-rolled cancel kills it.
                                     decided = true
                                 }
                             }
@@ -1659,7 +1636,6 @@ class MainActivity : Activity() {
                         }
                         armed -> {
                             disarm()
-                            showTabMenu(tab)
                             true
                         }
                         horizontal -> {
@@ -2035,7 +2011,21 @@ class MainActivity : Activity() {
                             decided = true; horizontal = true
                             v.parent?.requestDisallowInterceptTouchEvent(true)
                         } else if (abs(dy) > dpF(10)) {
-                            decided = true // vertical: the list scrolls
+                            decided = true
+                            // When the list does not need to scroll, start
+                            // drag immediately on vertical press-and-move so
+                            // flow matches grid and shelf. When scrollable,
+                            // leave vertical movement to scrolling and let
+                            // ItemTouchHelper's long-press drag handle reorder.
+                            val canScroll = tabRecycler.canScrollVertically(1) ||
+                                tabRecycler.canScrollVertically(-1)
+                            if (!canScroll && abs(dy) > abs(dx) * 1.5f) {
+                                val holder = (v.parent as? View)?.tag as? TabRowHolder
+                                if (holder != null) {
+                                    tabTouchHelper.startDrag(holder)
+                                    return@setOnTouchListener true
+                                }
+                            }
                         }
                     }
                     if (horizontal) {
@@ -3102,11 +3092,6 @@ class MainActivity : Activity() {
         var dragging = false
         var dragFromPress = false
 
-        tile.setOnLongClickListener {
-            armed = true
-            tile.scaleX = 1.03f; tile.scaleY = 1.03f
-            true
-        }
         tile.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -3151,7 +3136,6 @@ class MainActivity : Activity() {
                         armed -> {
                             armed = false
                             tile.scaleX = 1f; tile.scaleY = 1f
-                            showFavoriteMenu(fav)
                             true
                         }
                         else -> false
@@ -3344,10 +3328,9 @@ class MainActivity : Activity() {
                 saveState()
                 addTabWithUrl(fav.url, fav.name)
             }
-            // Released (nearly) in place after a long-press: the menu
-            // the long-press used to open directly.
-            tab != null && !moved -> showTabMenu(tab)
-            fav != null && !moved -> showFavoriteMenu(fav)
+            // No long-press popup menus: releasing without moving does nothing.
+            tab != null && !moved -> Unit
+            fav != null && !moved -> Unit
         }
     }
 
