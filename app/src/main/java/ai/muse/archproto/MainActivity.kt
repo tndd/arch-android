@@ -2950,7 +2950,8 @@ class MainActivity : Activity() {
             addView(swipeActionButton(
                 BookmarkIconView(Color.WHITE, tab.pinned),
                 roundedSide(pinBlue, 12, 0, 0, 12),
-                if (tab.pinned) "ストックを外す" else "ストック"
+                if (tab.pinned) "ストックを外す" else "ストック",
+                rightMarginDp = 2
             ) {
                 togglePin(tab)
             })
@@ -2962,20 +2963,28 @@ class MainActivity : Activity() {
                 toggleFavorite(tab)
             })
         }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(116), tabRowH).apply {
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
             gravity = Gravity.START
         })
         wrap.addView(row, FrameLayout.LayoutParams(-1, tabRowH))
-        installRowSwipe(row, tab, dp(124))
+        installRowSwipe(row, tab, dp(126))
         tabRowWraps[tab.id] = wrap
         return wrap
     }
 
-    private fun swipeActionButton(icon: View, bg: GradientDrawable, description: String, onClick: () -> Unit): View {
+    private fun swipeActionButton(
+        icon: View,
+        bg: GradientDrawable,
+        description: String,
+        rightMarginDp: Int = 0,
+        onClick: () -> Unit
+    ): View {
         val box = FrameLayout(this).apply {
             background = bg
             contentDescription = description
-            layoutParams = LinearLayout.LayoutParams(dp(58), tabRowH)
+            layoutParams = LinearLayout.LayoutParams(dp(58), tabRowH).apply {
+                if (rightMarginDp > 0) rightMargin = dp(rightMarginDp)
+            }
             setOnClickListener { onClick() }
         }
         box.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
@@ -3405,7 +3414,8 @@ class MainActivity : Activity() {
             addView(swipeActionButton(
                 BookmarkIconView(Color.WHITE, false),
                 roundedSide(pinBlue, 12, 0, 0, 12),
-                "ストック"
+                "ストック",
+                rightMarginDp = 2
             ) {
                 holder()?.tab?.let { togglePin(it) }
             })
@@ -3417,7 +3427,7 @@ class MainActivity : Activity() {
                 holder()?.tab?.let { toggleFavorite(it) }
             })
         }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(116), tabRowH).apply {
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
             gravity = Gravity.START
         })
 
@@ -3480,7 +3490,7 @@ class MainActivity : Activity() {
      */
     private fun installTabRowTouch(face: View) {
         val archiveW = dp(76)
-        val revealW = dp(124)
+        val revealW = dp(126)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
