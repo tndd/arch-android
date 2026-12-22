@@ -274,6 +274,11 @@ class MainActivity : Activity() {
     private lateinit var commandBarResultsBox: LinearLayout
     private lateinit var commandBarScroll: ScrollView
     private var commandBarResults: List<CommandResult> = emptyList()
+    private var commandBarSuggestions: List<String> = emptyList()
+    private var commandBarSuggestSeq = 0
+    private val commandBarSuggestHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var commandBarSuggestRunnable: Runnable? = null
+    private val commandBarSuggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var commandBarVisible = false
 
     // Row / folder-header view registries for drag & drop hit-testing,
@@ -833,6 +838,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        commandBarSuggestExecutor.shutdownNow()
         for (wv in webViewPool.values) {
             webContainer.removeView(wv)
             wv.destroy()
@@ -6273,7 +6280,9 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    commandBarClearBtn.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                    val text = s?.toString() ?: ""
+                    commandBarClearBtn.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+                    scheduleCommandBarSuggestions(text)
                     refreshCommandBarResults()
                 }
             })
@@ -6349,6 +6358,7 @@ class MainActivity : Activity() {
         commandBarOverlay.visibility = View.VISIBLE
         commandBarOverlay.alpha = 1f
         if (autoFocus) {
+            commandBarSuggestions = emptyList()
             commandBarInput.setText("")
             commandBarClearBtn.visibility = View.GONE
             refreshCommandBarResults()
@@ -6361,15 +6371,47 @@ class MainActivity : Activity() {
     private fun hideCommandBar() {
         if (!::commandBarOverlay.isInitialized || !commandBarVisible) return
         commandBarVisible = false
+        commandBarSuggestSeq++
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarOverlay.visibility = View.GONE
         hideKeyboard()
+    }
+
+    private fun scheduleCommandBarSuggestions(raw: String) {
+        val seq = ++commandBarSuggestSeq
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        val q = raw.trim()
+        if (q.isEmpty() || CommandSearch.looksLikeUrl(q)) {
+            commandBarSuggestions = emptyList()
+            return
+        }
+        val engineId = state.searchEngine
+        val r = Runnable {
+            commandBarSuggestExecutor.execute {
+                val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
+                runOnUiThread {
+                    if (seq == commandBarSuggestSeq && commandBarVisible) {
+                        commandBarSuggestions = list
+                        refreshCommandBarResults()
+                    }
+                }
+            }
+        }
+        commandBarSuggestRunnable = r
+        commandBarSuggestHandler.postDelayed(r, 150L)
     }
 
     private fun refreshCommandBarResults() {
         if (!::commandBarResultsBox.isInitialized) return
         val query = commandBarInput.text?.toString() ?: ""
         val activeId = space.activeTab()?.id
-        val items = CommandSearch.query(state, query, excludeTabId = activeId, limit = 12)
+        val items = CommandSearch.query(
+            state,
+            query,
+            excludeTabId = activeId,
+            suggestions = if (query.isBlank()) emptyList() else commandBarSuggestions,
+            limit = 14
+        )
         commandBarResults = items
         commandBarResultsBox.removeAllViews()
         commandBarScroll.scrollTo(0, 0)
@@ -6386,32 +6428,47 @@ class MainActivity : Activity() {
         }
 
         val highlightFirst = query.isNotBlank()
-        var lastEmptySection = -1
+        var lastSpaceSectionId: Long? = null
+        var historyHeaderShown = false
         for ((index, item) in items.withIndex()) {
             if (query.isBlank()) {
-                val section = when (item.kind) {
-                    CommandItemKind.FAVORITE -> 0
-                    CommandItemKind.TAB, CommandItemKind.PINNED -> 1
-                    CommandItemKind.HISTORY -> 2
-                    else -> 3
-                }
-                if (section != lastEmptySection) {
-                    lastEmptySection = section
-                    val label = when (section) {
-                        0 -> "お気に入り"
-                        1 -> "開いているタブ"
-                        2 -> "最近の履歴"
-                        else -> ""
+                when (item.kind) {
+                    CommandItemKind.TAB, CommandItemKind.PINNED -> {
+                        if (item.spaceId != lastSpaceSectionId) {
+                            lastSpaceSectionId = item.spaceId
+                            val header = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                            }
+                            header.addView(View(this).apply {
+                                background = rounded(item.spaceColor ?: accent, 4)
+                                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                                    rightMargin = dp(7)
+                                }
+                            })
+                            header.addView(TextView(this).apply {
+                                text = item.spaceName ?: "スペース"
+                                textSize = 11.5f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(muted)
+                            })
+                            commandBarResultsBox.addView(header)
+                        }
                     }
-                    if (label.isNotEmpty()) {
-                        commandBarResultsBox.addView(TextView(this).apply {
-                            text = label
-                            textSize = 11.5f
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextColor(muted)
-                            setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
-                        })
+                    CommandItemKind.HISTORY -> {
+                        if (!historyHeaderShown) {
+                            historyHeaderShown = true
+                            commandBarResultsBox.addView(TextView(this).apply {
+                                text = "履歴"
+                                textSize = 11.5f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(muted)
+                                setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                            })
+                        }
                     }
+                    else -> Unit
                 }
             }
             commandBarResultsBox.addView(commandBarRow(item, isHighlighted = highlightFirst && index == 0))
@@ -6435,12 +6492,17 @@ class MainActivity : Activity() {
         }
 
         val iconView: View = when (item.kind) {
-            CommandItemKind.SEARCH -> FrameLayout(this).apply {
-                background = rounded(blendColors(tile, accent, 0.25f), 8)
+            CommandItemKind.SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
+                background = rounded(
+                    if (item.kind == CommandItemKind.SEARCH) blendColors(tile, accent, 0.25f)
+                    else Color.argb(45, 0xA3, 0xA8, 0xC2),
+                    8
+                )
                 layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-                addView(SearchIconView(textMain), FrameLayout.LayoutParams(dp(16), dp(16)).apply {
-                    gravity = Gravity.CENTER
-                })
+                addView(
+                    SearchIconView(if (item.kind == CommandItemKind.SEARCH) textMain else muted),
+                    FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
+                )
             }
             CommandItemKind.URL -> FrameLayout(this).apply {
                 background = rounded(blendColors(tile, accent, 0.25f), 8)
@@ -6509,18 +6571,23 @@ class MainActivity : Activity() {
                 badgeText = CommandSearch.searchEngineLabel(state.searchEngine)
                 badgeColor = accent
             }
+            CommandItemKind.SUGGESTION -> {
+                badgeText = "候補"
+                badgeColor = muted
+            }
             CommandItemKind.URL -> {
                 badgeText = "開く"
                 badgeColor = accent
             }
         }
+        val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION
         val badge = TextView(this).apply {
             text = badgeText
             textSize = 11f
-            setTextColor(if (item.kind == CommandItemKind.HISTORY) muted else Color.WHITE)
+            setTextColor(if (isMutedBadge) muted else Color.WHITE)
             setPadding(dp(8), dp(3), dp(8), dp(3))
             background = rounded(
-                if (item.kind == CommandItemKind.HISTORY) {
+                if (isMutedBadge) {
                     Color.argb(65, 0xA3, 0xA8, 0xC2)
                 } else {
                     blendColors(Color.rgb(0x1E, 0x22, 0x43), badgeColor, 0.45f)
@@ -6564,6 +6631,7 @@ class MainActivity : Activity() {
             }
             CommandItemKind.URL,
             CommandItemKind.SEARCH,
+            CommandItemKind.SUGGESTION,
             CommandItemKind.FAVORITE,
             CommandItemKind.HISTORY,
             CommandItemKind.ARCHIVE -> {

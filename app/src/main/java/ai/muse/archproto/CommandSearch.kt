@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 
 const val NEW_TAB_URL = "arch://newtab"
@@ -10,6 +13,7 @@ fun isNewTabUrl(url: String?): Boolean = url == NEW_TAB_URL
 enum class CommandItemKind {
     URL,
     SEARCH,
+    SUGGESTION,
     TAB,
     PINNED,
     FAVORITE,
@@ -94,6 +98,7 @@ object CommandSearch {
         CommandItemKind.ARCHIVE -> 1
         CommandItemKind.URL -> 0
         CommandItemKind.SEARCH -> 0
+        CommandItemKind.SUGGESTION -> 0
     }
 
     private fun matchScore(
@@ -129,11 +134,53 @@ object CommandSearch {
         return score
     }
 
+    /**
+     * Fetch live search suggestions (OpenSearch JSON array format).
+     * Returns an empty list on network/parse error. Call off the main thread.
+     */
+    fun fetchSuggestions(query: String, engineId: String, maxCount: Int = 5): List<String> {
+        val q = query.trim()
+        if (q.isEmpty() || looksLikeUrl(q)) return emptyList()
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val endpoint = when (engineId) {
+            "duckduckgo" -> "https://duckduckgo.com/ac/?q=$encoded&type=list"
+            else -> "https://suggestqueries.google.com/complete/search?client=firefox&hl=ja&q=$encoded"
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 2500
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val arr = JSONArray(body)
+            val list = arr.optJSONArray(1) ?: return emptyList()
+            val out = mutableListOf<String>()
+            val qLow = q.lowercase()
+            for (i in 0 until list.length()) {
+                val s = list.optString(i, "").trim()
+                if (s.isNotEmpty() && s.lowercase() != qLow && out.none { it.equals(s, ignoreCase = true) }) {
+                    out += s
+                    if (out.size >= maxCount) break
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun query(
         state: BrowserState,
         rawQuery: String,
         excludeTabId: Long? = null,
-        limit: Int = 12
+        suggestions: List<String> = emptyList(),
+        limit: Int = 14
     ): List<CommandResult> {
         val q = rawQuery.trim()
         val currentSpaceId = state.currentSpaceId
@@ -142,49 +189,35 @@ object CommandSearch {
             val seen = mutableSetOf<String>()
             val out = mutableListOf<CommandResult>()
 
-            // Favorites first (like Arc's top pinned icons)
-            for (fav in state.favorites.take(4)) {
-                if (fav.url.isBlank() || isNewTabUrl(fav.url)) continue
-                if (!seen.add(fav.url)) continue
-                out += CommandResult(
-                    kind = CommandItemKind.FAVORITE,
-                    title = fav.name.ifBlank { compactUrl(fav.url) },
-                    subtitle = compactUrl(fav.url),
-                    url = fav.url
-                )
+            // Tabs grouped per space (current space first), up to 5 per space.
+            // Favorites are intentionally omitted here because the sidebar grid
+            // already gives them prominent placement.
+            val orderedSpaces = state.spaces.sortedByDescending { it.id == currentSpaceId }
+            for (sp in orderedSpaces) {
+                val tabs = sp.tabs
+                    .filter { it.id != excludeTabId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
+                    .sortedByDescending { it.lastActiveTime }
+                    .take(5)
+                for (tab in tabs) {
+                    out += CommandResult(
+                        kind = if (tab.pinned) CommandItemKind.PINNED else CommandItemKind.TAB,
+                        title = tab.displayTitle,
+                        subtitle = compactUrl(tab.url),
+                        url = tab.url,
+                        tabId = tab.id,
+                        spaceId = sp.id,
+                        spaceName = sp.name,
+                        spaceColor = sp.color,
+                        isCurrentSpace = sp.id == currentSpaceId
+                    )
+                    seen += tab.url
+                }
             }
 
-            // Open tabs (current space first, then other spaces)
-            val tabCandidates = state.spaces.flatMap { sp ->
-                sp.tabs.map { sp to it }
-            }.filter { (_, tab) ->
-                tab.id != excludeTabId && tab.url.isNotBlank() && !isNewTabUrl(tab.url)
-            }.sortedWith(
-                compareByDescending<Pair<SpaceData, TabData>> { it.first.id == currentSpaceId }
-                    .thenByDescending { it.second.lastActiveTime }
-            )
-            var tabCount = 0
-            for ((sp, tab) in tabCandidates) {
-                if (tabCount >= 4) break
-                if (!seen.add(tab.url)) continue
-                out += CommandResult(
-                    kind = if (tab.pinned) CommandItemKind.PINNED else CommandItemKind.TAB,
-                    title = tab.displayTitle,
-                    subtitle = compactUrl(tab.url),
-                    url = tab.url,
-                    tabId = tab.id,
-                    spaceId = sp.id,
-                    spaceName = sp.name,
-                    spaceColor = sp.color,
-                    isCurrentSpace = sp.id == currentSpaceId
-                )
-                tabCount++
-            }
-
-            // Recent history
+            // Recent history underneath
             var histCount = 0
             for (h in state.history) {
-                if (histCount >= 6) break
+                if (histCount >= 10) break
                 if (h.url.isBlank() || isNewTabUrl(h.url)) continue
                 if (!seen.add(h.url)) continue
                 out += CommandResult(
@@ -196,7 +229,7 @@ object CommandSearch {
                 histCount++
             }
 
-            return out.take(limit)
+            return out
         }
 
         val tokens = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -235,21 +268,6 @@ object CommandSearch {
                     )
                 )
             }
-        }
-
-        // Favorites (bookmarks grid)
-        for (fav in state.favorites) {
-            if (fav.url.isBlank() || isNewTabUrl(fav.url)) continue
-            val base = matchScore(tokens, fav.name, fav.url) ?: continue
-            consider(
-                CommandResult(
-                    kind = CommandItemKind.FAVORITE,
-                    title = fav.name.ifBlank { compactUrl(fav.url) },
-                    subtitle = compactUrl(fav.url),
-                    url = fav.url,
-                    score = base + 30
-                )
-            )
         }
 
         // History
@@ -295,6 +313,25 @@ object CommandSearch {
             score = if (isUrl) -10 else 1000
         )
 
+        val suggestionItems = if (isUrl) {
+            emptyList()
+        } else {
+            suggestions
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals(q, ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+                .take(5)
+                .map { s ->
+                    CommandResult(
+                        kind = CommandItemKind.SUGGESTION,
+                        title = s,
+                        subtitle = "${engineName}で検索",
+                        url = buildSearchUrl(s, state.searchEngine),
+                        score = 900
+                    )
+                }
+        }
+
         val result = mutableListOf<CommandResult>()
         if (isUrl) {
             val normalized = normalizeUrl(q)
@@ -310,7 +347,9 @@ object CommandSearch {
             result += searchAction
         } else {
             result += searchAction
-            result += ranked.take((limit - 1).coerceAtLeast(0))
+            result += suggestionItems
+            val remaining = (limit - result.size).coerceAtLeast(0)
+            result += ranked.take(remaining)
         }
         return result.take(limit)
     }
