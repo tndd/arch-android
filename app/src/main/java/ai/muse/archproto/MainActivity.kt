@@ -379,24 +379,6 @@ class MainActivity : Activity() {
         historyPage = buildHistoryPage()
         root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
 
-        // Fallback summon button (bottom start). The "new tab" pill used
-        // to float here at bottom end; since v5 it floats inside the
-        // sidebar instead (see buildSidebar).
-        val summon = TextView(this).apply {
-            text = "☰"
-            textSize = 18f
-            setTextColor(textMain)
-            gravity = Gravity.CENTER
-            background = rounded(sbBg, 22)
-            alpha = 0.92f
-            setOnClickListener { openSidebar() }
-        }
-        root.addView(summon, FrameLayout.LayoutParams(dp(48), dp(48)).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            leftMargin = dp(14)
-            bottomMargin = dp(18)
-        })
-
         setContentView(root)
         uiReady = true
         applyDarkMode()
