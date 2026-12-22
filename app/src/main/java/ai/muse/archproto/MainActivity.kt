@@ -2742,8 +2742,19 @@ class MainActivity : Activity() {
     // is a subtle vertical gradient; an opaque flat face is what keeps
     // the action buttons underneath hidden while the row is closed.
     private val rowFace = Color.rgb(0x1E, 0x22, 0x43)
-    /** SF-Symbols-inspired tilted pushpin icon (outline when unpinned, filled when pinned). */
-    private inner class PinIconView(
+    private fun roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = floatArrayOf(
+                dpF(tl), dpF(tl),
+                dpF(tr), dpF(tr),
+                dpF(br), dpF(br),
+                dpF(bl), dpF(bl)
+            )
+        }
+
+    /** SF-Symbols-inspired bookmark icon for Stock (outline when unstocked, filled when stocked). */
+    private inner class BookmarkIconView(
         private val tint: Int = Color.WHITE,
         initialFilled: Boolean = false
     ) : View(this) {
@@ -2771,27 +2782,29 @@ class MainActivity : Activity() {
             val cx = width / 2f
             val cy = height / 2f
             val s = resources.displayMetrics.density
-            canvas.save()
-            canvas.rotate(40f, cx, cy)
-            val bodyPath = android.graphics.Path().apply {
-                moveTo(cx - 3.6f * s, cy - 7.5f * s)
-                lineTo(cx + 3.6f * s, cy - 7.5f * s)
-                lineTo(cx + 2.8f * s, cy - 2f * s)
-                lineTo(cx + 5.6f * s, cy + 1.5f * s)
-                lineTo(cx - 5.6f * s, cy + 1.5f * s)
-                lineTo(cx - 2.8f * s, cy - 2f * s)
+            val left = cx - 6f * s
+            val right = cx + 6f * s
+            val top = cy - 7.5f * s
+            val bottom = cy + 7.5f * s
+            val r = 2f * s
+            val path = android.graphics.Path().apply {
+                moveTo(left + r, top)
+                lineTo(right - r, top)
+                quadTo(right, top, right, top + r)
+                lineTo(right, bottom)
+                lineTo(cx, bottom - 4.2f * s)
+                lineTo(left, bottom)
+                lineTo(left, top + r)
+                quadTo(left, top, left + r, top)
                 close()
             }
-            if (filled) canvas.drawPath(bodyPath, fillPaint)
-            canvas.drawPath(bodyPath, strokePaint)
-            // Needle
-            canvas.drawLine(cx, cy + 1.5f * s, cx, cy + 8.5f * s, strokePaint)
-            canvas.restore()
+            if (filled) canvas.drawPath(path, fillPaint)
+            canvas.drawPath(path, strokePaint)
         }
     }
 
-    /** SF-Symbols-inspired 5-point star icon (outline or filled). */
-    private inner class StarIconView(
+    /** SF-Symbols-inspired 2x2 grid icon for Tiles (outline when not in grid, filled when added). */
+    private inner class Grid2x2IconView(
         private val tint: Int = Color.WHITE,
         initialFilled: Boolean = false
     ) : View(this) {
@@ -2805,7 +2818,7 @@ class MainActivity : Activity() {
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = tint
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
+            strokeWidth = 1.55f * resources.displayMetrics.density
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
@@ -2818,23 +2831,25 @@ class MainActivity : Activity() {
             super.onDraw(canvas)
             val cx = width / 2f
             val cy = height / 2f
-            val outerR = dpF(9)
-            val innerR = dpF(4)
-            val path = android.graphics.Path()
-            for (i in 0 until 10) {
-                val angle = Math.toRadians(-90.0 + i * 36.0)
-                val r = if (i % 2 == 0) outerR else innerR
-                val x = (cx + Math.cos(angle) * r).toFloat()
-                val y = (cy + Math.sin(angle) * r).toFloat()
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            val s = resources.displayMetrics.density
+            val cell = 6.2f * s
+            val gap = 3.2f * s
+            val total = cell * 2 + gap
+            val startX = cx - total / 2f
+            val startY = cy - total / 2f
+            val r = 1.5f * s
+            val p = if (filled) fillPaint else strokePaint
+            for (row in 0..1) {
+                for (col in 0..1) {
+                    val l = startX + col * (cell + gap)
+                    val t = startY + row * (cell + gap)
+                    canvas.drawRoundRect(l, t, l + cell, t + cell, r, r, p)
+                }
             }
-            path.close()
-            if (filled) canvas.drawPath(path, fillPaint)
-            canvas.drawPath(path, strokePaint)
         }
     }
 
-    private val archiveSlate = Color.rgb(0x51, 0x5B, 0x7A)
+    private val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
     private val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     private val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
 
@@ -2916,7 +2931,7 @@ class MainActivity : Activity() {
         }
         if (!tab.pinned) {
             val archiveBtn = FrameLayout(this).apply {
-                background = rounded(archiveSlate, 12)
+                background = rounded(archiveRed, 12)
                 visibility = View.INVISIBLE
                 contentDescription = "アーカイブ"
                 setOnClickListener { archiveTab(tab) }
@@ -2924,7 +2939,7 @@ class MainActivity : Activity() {
             archiveBtn.addView(ArchiveBoxIconView(Color.WHITE), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
                 gravity = Gravity.CENTER
             })
-            wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(64), tabRowH).apply {
+            wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(68), tabRowH).apply {
                 gravity = Gravity.END
             })
         }
@@ -2932,27 +2947,35 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.INVISIBLE
-            addView(swipeActionButton(PinIconView(Color.WHITE, tab.pinned), pinBlue, if (tab.pinned) "ストックを外す" else "ストック") {
+            addView(swipeActionButton(
+                BookmarkIconView(Color.WHITE, tab.pinned),
+                roundedSide(pinBlue, 12, 0, 0, 12),
+                if (tab.pinned) "ストックを外す" else "ストック"
+            ) {
                 togglePin(tab)
             })
-            addView(swipeActionButton(StarIconView(Color.WHITE, isFav), favGold, if (isFav) "グリッドから外す" else "グリッド") {
+            addView(swipeActionButton(
+                Grid2x2IconView(Color.WHITE, isFav),
+                roundedSide(favGold, 0, 12, 12, 0),
+                if (isFav) "グリッドから外す" else "グリッド"
+            ) {
                 toggleFavorite(tab)
             })
         }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(120), tabRowH).apply {
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(116), tabRowH).apply {
             gravity = Gravity.START
         })
         wrap.addView(row, FrameLayout.LayoutParams(-1, tabRowH))
-        installRowSwipe(row, tab, dp(120))
+        installRowSwipe(row, tab, dp(124))
         tabRowWraps[tab.id] = wrap
         return wrap
     }
 
-    private fun swipeActionButton(icon: View, bg: Int, description: String, onClick: () -> Unit): View {
+    private fun swipeActionButton(icon: View, bg: GradientDrawable, description: String, onClick: () -> Unit): View {
         val box = FrameLayout(this).apply {
-            background = rounded(bg, 12)
+            background = bg
             contentDescription = description
-            layoutParams = LinearLayout.LayoutParams(dp(56), tabRowH).apply { rightMargin = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(58), tabRowH)
             setOnClickListener { onClick() }
         }
         box.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
@@ -3012,7 +3035,7 @@ class MainActivity : Activity() {
      * opens the tab menu the long-press used to open directly.
      */
     private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
-        val archiveW = dp(64)
+        val archiveW = dp(76)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
@@ -3325,9 +3348,9 @@ class MainActivity : Activity() {
         RecyclerView.ViewHolder(wrap) {
         val face: LinearLayout = wrap.getChildAt(2) as LinearLayout
         val titleText: TextView = face.getChildAt(1) as TextView
-        val favIcon: StarIconView =
+        val favIcon: Grid2x2IconView =
             ((wrap.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
-                .getChildAt(0) as StarIconView
+                .getChildAt(0) as Grid2x2IconView
         var tab: TabData? = null
         var item: TabListItem.TabItem? = null
 
@@ -3364,7 +3387,7 @@ class MainActivity : Activity() {
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
 
         val archiveBtn = FrameLayout(this).apply {
-            background = rounded(archiveSlate, 12)
+            background = rounded(archiveRed, 12)
             visibility = View.INVISIBLE
             contentDescription = "アーカイブ"
             setOnClickListener { holder()?.tab?.let { archiveTab(it) } }
@@ -3372,21 +3395,29 @@ class MainActivity : Activity() {
         archiveBtn.addView(ArchiveBoxIconView(Color.WHITE), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
             gravity = Gravity.CENTER
         })
-        wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(64), tabRowH).apply {
+        wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(68), tabRowH).apply {
             gravity = Gravity.END
         })
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.INVISIBLE
-            addView(swipeActionButton(PinIconView(Color.WHITE, false), pinBlue, "ストック") {
+            addView(swipeActionButton(
+                BookmarkIconView(Color.WHITE, false),
+                roundedSide(pinBlue, 12, 0, 0, 12),
+                "ストック"
+            ) {
                 holder()?.tab?.let { togglePin(it) }
             })
-            addView(swipeActionButton(StarIconView(Color.WHITE, false), favGold, "グリッド") {
+            addView(swipeActionButton(
+                Grid2x2IconView(Color.WHITE, false),
+                roundedSide(favGold, 0, 12, 12, 0),
+                "グリッド"
+            ) {
                 holder()?.tab?.let { toggleFavorite(it) }
             })
         }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(120), tabRowH).apply {
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(116), tabRowH).apply {
             gravity = Gravity.START
         })
 
@@ -3448,8 +3479,8 @@ class MainActivity : Activity() {
      * just settles the swipe state.
      */
     private fun installTabRowTouch(face: View) {
-        val archiveW = dp(64)
-        val revealW = dp(120)
+        val archiveW = dp(76)
+        val revealW = dp(124)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
