@@ -3916,6 +3916,62 @@ class MainActivity : Activity() {
             .start()
     }
 
+    /** Leftward finger-tracked swipe on the history page slides it back
+     *  to the left, returning seamlessly to Space 0 along Axis A. */
+    private fun installHistoryDismissSwipe(target: View, consumeDown: Boolean) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var mode = 0 // 0 undecided, 1 dismissing, 2 dead
+        target.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY; mode = 0
+                    consumeDown
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    when (mode) {
+                        0 -> when {
+                            dx < -dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
+                                mode = 1
+                                hideKeyboard()
+                                historyPage.animate().cancel()
+                                historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
+                                true
+                            }
+                            abs(dy) > dpF(12) || dx > dpF(12) -> {
+                                mode = 2
+                                consumeDown
+                            }
+                            else -> consumeDown
+                        }
+                        1 -> {
+                            historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
+                            true
+                        }
+                        else -> consumeDown
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasDismissing = mode == 1
+                    mode = 0
+                    if (wasDismissing) {
+                        val dx = if (ev.actionMasked == MotionEvent.ACTION_UP) ev.rawX - downRawX else 0f
+                        val threshold = minOf(historyPageWidth() * 0.25f, dpF(90))
+                        if (-dx >= threshold) {
+                            slideHistoryOut()
+                        } else {
+                            historyPage.animate().translationX(0f).setDuration(150).start()
+                        }
+                        true
+                    } else consumeDown
+                }
+                else -> consumeDown
+            }
+        }
+    }
+
     private fun buildHistoryPage(): LinearLayout {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3925,41 +3981,82 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(12))
             elevation = dpF(12)
             visibility = View.GONE
-            // Consume every touch the page's own controls do not take
-            // (same lesson as the settings page in v7).
-            setOnTouchListener { _, _ -> true }
         }
+        // Consume touches on background and allow left-swipe back to sidebar.
+        installHistoryDismissSwipe(page, consumeDown = true)
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(12))
         }
-        header.addView(navButton("‹") { hideHistoryPage() })
         header.addView(TextView(this).apply {
-            text = "履歴"
-            textSize = 17f
+            text = "ライブラリ"
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
-            setPadding(dp(6), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
+        header.addView(navButton("›") { hideHistoryPage() })
         page.addView(header)
 
+        // Inline search pill matching the sidebar address pill
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(tile, 12)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        }
+        historySearchEdit = EditText(this).apply {
+            hint = "履歴・アーカイブを検索..."
+            textSize = 14.5f
+            setTextColor(textMain)
+            setHintTextColor(muted)
+            isSingleLine = true
+            background = null
+            setPadding(dp(14), dp(10), dp(6), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    historyQuery = s?.toString()?.trim() ?: ""
+                    refreshHistoryPage()
+                }
+            })
+        }
+        searchRow.addView(historySearchEdit)
+        searchRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            setOnClickListener {
+                historySearchEdit.setText("")
+                hideKeyboard()
+            }
+        })
+        page.addView(searchRow)
+
+        // Segmented pill switcher (履歴 | アーカイブ)
         val switchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
+            background = rounded(Color.argb(0x66, 0x10, 0x13, 0x28), 12)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
         }
         histTabHistory = TextView(this).apply {
             text = "履歴"
-            textSize = 14f
+            textSize = 13.5f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener { historyMode = 0; refreshHistoryPage() }
         }
         histTabArchive = TextView(this).apply {
             text = "アーカイブ"
-            textSize = 14f
+            textSize = 13.5f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(8))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -3970,7 +4067,11 @@ class MainActivity : Activity() {
         page.addView(switchRow)
 
         historyListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { addView(historyListBox) }
+        val scroll = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(historyListBox)
+        }
+        installHistoryDismissSwipe(scroll, consumeDown = false)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
@@ -3990,55 +4091,131 @@ class MainActivity : Activity() {
     private fun isHistoryPageShown(): Boolean =
         ::historyPage.isInitialized && historyPage.visibility == View.VISIBLE
 
+    private fun dateBucketLabel(millis: Long): String {
+        if (millis <= 0L) return "以前"
+        val now = java.util.Calendar.getInstance()
+        val then = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+        val sameYear = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR)
+        val diff = now.get(java.util.Calendar.DAY_OF_YEAR) - then.get(java.util.Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && diff == 0 -> "今日"
+            sameYear && diff == 1 -> "昨日"
+            else -> "以前"
+        }
+    }
+
+    private fun sectionHeaderView(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.argb(0xB3, 0xA3, 0xA8, 0xC2))
+        setPadding(dp(6), dp(12), dp(6), dp(6))
+    }
+
     private fun refreshHistoryPage() {
         if (!::historyListBox.isInitialized) return
-        val selBg = rounded(tileSel, 10)
-        val plainBg = rounded(Color.argb(0x40, 0x36, 0x3C, 0x5F), 10)
-        histTabHistory.background = if (historyMode == 0) selBg else plainBg
-        histTabArchive.background = if (historyMode == 1) selBg else plainBg
+        val selBg = rounded(tileSel, 9)
+        histTabHistory.background = if (historyMode == 0) selBg else null
+        histTabArchive.background = if (historyMode == 1) selBg else null
         histTabHistory.setTextColor(if (historyMode == 0) textMain else muted)
         histTabArchive.setTextColor(if (historyMode == 1) textMain else muted)
+        histTabHistory.typeface = if (historyMode == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        histTabArchive.typeface = if (historyMode == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         historyListBox.removeAllViews()
+
+        val q = historyQuery.lowercase()
+        var lastBucket: String? = null
+        var shownCount = 0
+
         if (historyMode == 0) {
             for (h in state.history) {
-                historyListBox.addView(recordRow(h.title, h.url, h.time) {
+                if (q.isNotEmpty() && !h.title.lowercase().contains(q) && !h.url.lowercase().contains(q)) {
+                    continue
+                }
+                val bucket = dateBucketLabel(h.time)
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    historyListBox.addView(sectionHeaderView(bucket))
+                }
+                historyListBox.addView(recordRow(h.title, h.url, h.time, onDelete = null) {
                     addTabWithUrl(h.url, h.title)
                 })
+                shownCount++
             }
         } else {
             for (a in state.archive) {
-                historyListBox.addView(recordRow(a.title, a.url, a.time) {
-                    // Reopening consumes the archive entry: it lives
-                    // as a tab again.
+                if (q.isNotEmpty() && !a.title.lowercase().contains(q) && !a.url.lowercase().contains(q)) {
+                    continue
+                }
+                val bucket = dateBucketLabel(a.time)
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    historyListBox.addView(sectionHeaderView(bucket))
+                }
+                historyListBox.addView(recordRow(
+                    a.title, a.url, a.time,
+                    onDelete = {
+                        state.archive.remove(a)
+                        saveState()
+                        refreshHistoryPage()
+                    }
+                ) {
+                    // Reopening consumes the archive entry: it lives as a tab again.
                     state.archive.remove(a)
                     saveState()
                     addTabWithUrl(a.url, a.title)
                 })
+                shownCount++
             }
+        }
+
+        if (shownCount == 0) {
+            historyListBox.addView(TextView(this).apply {
+                text = when {
+                    q.isNotEmpty() -> "一致する項目がありません"
+                    historyMode == 0 -> "履歴はまだありません"
+                    else -> "アーカイブされたタブはありません"
+                }
+                textSize = 14f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(48), 0, dp(24))
+            })
         }
     }
 
-    private fun recordRow(title: String, url: String, time: Long, onClick: () -> Unit): View {
+    private fun recordRow(
+        title: String,
+        url: String,
+        time: Long,
+        onDelete: (() -> Unit)?,
+        onClick: () -> Unit
+    ): View {
+        val host = Uri.parse(url).host?.ifBlank { null } ?: url
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(9), dp(6), dp(9))
+            background = rounded(Color.argb(0x38, 0x36, 0x3C, 0x5F), 11)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
             setOnClickListener { onClick() }
         }
+        row.addView(faviconDot(url))
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         texts.addView(TextView(this).apply {
-            text = title.ifBlank { url }
+            text = title.ifBlank { host }
             textSize = 14.5f
             setTextColor(textMain)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         texts.addView(TextView(this).apply {
-            text = url
-            textSize = 11.5f
+            text = host
+            textSize = 12f
             setTextColor(muted)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -4049,8 +4226,18 @@ class MainActivity : Activity() {
             text = formatRecordTime(time)
             textSize = 11.5f
             setTextColor(muted)
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(4), 0, if (onDelete != null) dp(4) else 0, 0)
         })
+        if (onDelete != null) {
+            row.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 12f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                setOnClickListener { onDelete() }
+            })
+        }
         return row
     }
 
