@@ -21,6 +21,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
@@ -32,6 +33,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -780,30 +782,44 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(4))
         }
-        // New-folder entry (v22): the line-drawn folder at the
-        // LEFT end of this divider bar — the horizontal bar that
-        // says "Clear", between the shelf above and the flow
-        // below. The user named this spot for it after the 📁
-        // emoji in the space header read as blatant; the glyph is
-        // FolderIconView, a thin outline in the sidebar's line
-        // language. Its click opens the name dialog, as the
-        // header button's did.
-        divider.addView(FolderIconView().apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
-            contentDescription = "フォルダを作成"
-            setOnClickListener { promptNewFolder() }
-        })
         divider.addView(View(this).apply {
             setBackgroundColor(line)
-            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f).apply {
-                leftMargin = dp(6)
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
+        })
+        // New-folder entry (v23): a circled button carrying the
+        // standard folder icon (res/drawable/ic_folder.xml — the
+        // stock Material folder glyph), immediately LEFT of
+        // "Clear" on this divider bar, the horizontal bar between
+        // the shelf above and the flow below. (v22 put a hand-drawn
+        // outline glyph at the bar's left end; the user asked for
+        // the stock icon, a button shape, and this spot, right
+        // beside Clear.) Its click opens the name dialog, as
+        // before. The drawable is loaded by name, not via R: the
+        // manual build pipeline generates no app R class (see
+        // manual-build.sh), so app code never references R.
+        divider.addView(ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+                leftMargin = dp(8)
             }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(tile)
+                setStroke(dp(1), line)
+            }
+            val iconId = resources.getIdentifier("ic_folder", "drawable", packageName)
+            if (iconId != 0) {
+                setImageDrawable(getDrawable(iconId)?.apply { setTint(muted) })
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            contentDescription = "フォルダを作成"
+            setOnClickListener { promptNewFolder() }
         })
         divider.addView(TextView(this).apply {
             text = "Clear"
             textSize = 14f
             setTextColor(muted)
-            setPadding(dp(10), 0, 0, 0)
+            setPadding(dp(8), 0, 0, 0)
             setOnClickListener { clearUnpinnedTabs() }
         })
         bar.addView(divider)
@@ -970,48 +986,6 @@ class MainActivity : Activity() {
                 canvas.drawCircle(knobXs[i], ys[i], r, knobFill)
                 canvas.drawCircle(knobXs[i], ys[i], r, linePaint)
             }
-        }
-    }
-
-    /**
-     * The new-folder mark (v22): a folder drawn as a thin outline —
-     * the tab bump on the top-left shoulder, straight sides, no
-     * fill. It replaces the 📁 emoji that sat in the space header
-     * until v21: a stock emoji glyph in full colour shouted against
-     * the sidebar's own line language, so this follows the slider
-     * icon's (above): one muted stroke colour, round caps and
-     * joins, drawn on a Canvas. The button itself sits at the left
-     * end of the Clear divider, under the shelf (see buildSidebar).
-     */
-    private inner class FolderIconView : View(this) {
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val x0 = w * 0.15f
-            val x1 = w * 0.85f
-            val tabTop = h * 0.24f
-            val shoulder = h * 0.40f
-            val bottom = h * 0.78f
-            val path = Path().apply {
-                moveTo(x0, shoulder)
-                lineTo(x0, tabTop)
-                lineTo(w * 0.40f, tabTop)
-                lineTo(w * 0.50f, shoulder)
-                lineTo(x1, shoulder)
-                lineTo(x1, bottom)
-                lineTo(x0, bottom)
-                close()
-            }
-            canvas.drawPath(path, stroke)
         }
     }
 
@@ -1240,12 +1214,12 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(2), dp(2), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        // Folder creation is NOT here (v22): it began as a text
-        // row at the list's end, moved here in v20 as a 📁 emoji
-        // button left of the chevron, and left again when the user
-        // found the emoji blatant and named its new home — the
-        // left end of the Clear divider under the shelf, where
-        // the button is built (see buildSidebar / FolderIconView).
+        // Folder creation is NOT here: it began as a text row at
+        // the list's end, moved here in v20 as a 📁 emoji button
+        // left of the chevron, and left again when the user found
+        // the emoji blatant. It lives on the Clear divider under
+        // the shelf, immediately left of "Clear", as a circled
+        // button with the stock folder icon (v23; see buildSidebar).
         spaceHeaderBox.addView(TextView(this).apply {
             text = "⌄"
             textSize = 16f
@@ -1522,16 +1496,20 @@ class MainActivity : Activity() {
     /**
      * Touch handling for one pinned tab row: the horizontal swipes
      * (right = reveal the pin/favorite buttons, left = reveal the
-     * archive button), plus the long-press drag. Arming is the
-     * framework's long-press listener (v11), whose own drift
-     * tolerance judges the press, so a natural hold — which always
-     * drifts a few millimetres — still arms. The hand-rolled timer
-     * that used to decide this cancelled itself on any drift past
-     * ±10dp, and for vertical drift there was not even a fallback:
-     * these rows sit directly in the sidebar, not in a scroll
-     * container, so the press died silently. Once armed, moving
-     * starts a drag (see the drag controller); releasing in place
-     * opens the tab menu the long-press used to open directly.
+     * archive button), plus the drag. Drag start (v23) is press-
+     * and-move alone: once travel past the touch slop is more
+     * vertical than horizontal, the row is picked up (see the drag
+     * controller). No long-press exists on these rows any more.
+     * Until v22 a stationary long-press armed the drag and,
+     * released in place, opened a tab menu; the menu misfired
+     * mid-gesture (popping up and swallowing every later event)
+     * and its actions duplicate the drag and the swipe buttons,
+     * so the user removed it — and with it went the arming, whose
+     * side routes had made quick diagonal drags wait on a hold:
+     * a move that failed the old 1.5x dominance test was filed as
+     * "vertical drift" and left for a long-press that a moving
+     * finger often never completed, so the row read as not
+     * draggable at all.
      */
     private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
         val archiveW = dp(84)
@@ -1540,15 +1518,9 @@ class MainActivity : Activity() {
         var startTx = 0f
         var decided = false
         var horizontal = false
-        var armed = false
         var dragging = false
+        val slop = ViewConfiguration.get(content.context).scaledTouchSlop.toFloat()
 
-        fun disarm() {
-            if (armed && !dragging) {
-                (content.parent as? View)?.let { it.scaleX = 1f; it.scaleY = 1f }
-            }
-            armed = false
-        }
         fun swipeEnd() {
             val tx = content.translationX
             when {
@@ -1564,18 +1536,6 @@ class MainActivity : Activity() {
             }
         }
 
-        content.setOnLongClickListener { v ->
-            if (horizontal) return@setOnLongClickListener false
-            armed = true
-            // Picking a row up closes it first if it was swiped open.
-            if (v.translationX != 0f) {
-                v.translationX = 0f
-                if (openSwipeView === v) openSwipeView = null
-            }
-            (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
-            true
-        }
-
         content.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1584,7 +1544,7 @@ class MainActivity : Activity() {
                     downRawX = ev.rawX; downRawY = ev.rawY
                     startTx = v.translationX
                     decided = false; horizontal = false
-                    armed = false; dragging = false
+                    dragging = false
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1595,24 +1555,21 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
-                            dragging = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            beginTabDrag(v, tab, downRawX, downRawY)
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        // Vertical travel starts the drag on the
-                        // movement threshold alone (v16): the shelf
-                        // sits in no scroll container, and the
-                        // long-press is no longer a gate for picking
-                        // a stocked tab up — press and move, and it
-                        // follows. Horizontal travel stays the
+                        // Drag start (v23): press and move, past
+                        // the touch slop, more vertical than
+                        // horizontal — the row is picked up. No
+                        // long-press gates this, and no direction
+                        // is a dead end (until v22 a diagonal move
+                        // failing the 1.5x dominance test was filed
+                        // as "vertical drift" and the press left
+                        // waiting for a long-press; see the doc
+                        // above). Horizontal travel stays the
                         // swipe-reveal's (the else branch below).
-                        !decided && abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f -> {
+                        !decided && abs(dy) > slop && abs(dy) >= abs(dx) -> {
                             decided = true
                             dragging = true
-                            v.cancelLongPress()
+                            // Picking a row up closes it first if
+                            // it was swiped open.
                             if (v.translationX != 0f) {
                                 v.translationX = 0f
                                 if (openSwipeView === v) openSwipeView = null
@@ -1623,20 +1580,9 @@ class MainActivity : Activity() {
                             true
                         }
                         else -> {
-                            if (!decided) {
-                                if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
-                                    decided = true; horizontal = true
-                                    v.cancelLongPress()
-                                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                                } else if (abs(dy) > dpF(10)) {
-                                    // Vertical drift is not a swipe,
-                                    // and there is no scroll container
-                                    // here to hand it to. The press is
-                                    // left to the framework's own
-                                    // long-press tolerance (v11): no
-                                    // hand-rolled cancel kills it.
-                                    decided = true
-                                }
+                            if (!decided && abs(dx) > slop && abs(dx) > abs(dy)) {
+                                decided = true; horizontal = true
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
                             }
                             if (horizontal) {
                                 val minTx = if (tab.pinned) 0f else -archiveW.toFloat()
@@ -1651,13 +1597,8 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_UP -> {
                     when {
                         dragging -> {
-                            dragging = false; armed = false
+                            dragging = false
                             endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                            true
-                        }
-                        armed -> {
-                            disarm()
-                            showTabMenu(tab)
                             true
                         }
                         horizontal -> {
@@ -1670,12 +1611,11 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_CANCEL -> {
                     when {
                         dragging -> {
-                            dragging = false; armed = false
+                            dragging = false
                             cancelDrag()
                             true
                         }
                         else -> {
-                            disarm()
                             if (horizontal) {
                                 swipeEnd()
                                 true
@@ -2552,7 +2492,7 @@ class MainActivity : Activity() {
         syncSettingsSwitches()
     }
 
-    // ---- Tab pin / favorite toggles (long-press menu and swipe buttons) --------
+    // ---- Tab pin / favorite toggles (swipe buttons) --------
     private fun togglePin(tab: TabData) {
         if (tab.pinned) {
             tab.pinned = false
@@ -2575,56 +2515,6 @@ class MainActivity : Activity() {
         refreshSidebarDynamic()
     }
 
-    // ---- Tab long-press menu ---------------------------------------------------
-    private fun showTabMenu(tab: TabData) {
-        val isFav = space.favorites.any { it.url == tab.url }
-        val items = mutableListOf<String>()
-        items += if (tab.pinned) "ストックを外す" else "ストックする"
-        items += if (isFav) "グリッドから外す" else "グリッドに追加"
-        if (!tab.pinned) items += "フォルダへ移動"
-        if (!tab.pinned) items += "タブを閉じる"
-        AlertDialog.Builder(this)
-            .setTitle(tab.title.ifBlank { tab.url })
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "ストックする", "ストックを外す" -> togglePin(tab)
-                    "グリッドに追加", "グリッドから外す" -> toggleFavorite(tab)
-                    "フォルダへ移動" -> showMoveToFolder(tab)
-                    "タブを閉じる" -> closeTab(tab)
-                }
-                saveState()
-                refreshSidebarDynamic()
-            }
-            .show()
-    }
-
-    private fun showMoveToFolder(tab: TabData) {
-        val sp = space
-        val labels = mutableListOf<String>()
-        labels += "フォルダなし"
-        sp.folders.forEach { labels += it.name }
-        labels += "新しいフォルダ…"
-        AlertDialog.Builder(this)
-            .setTitle("フォルダへ移動")
-            .setItems(labels.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> tab.folderId = null
-                    which == labels.lastIndex -> {
-                        promptNewFolder { created ->
-                            tab.folderId = created.id
-                            saveState()
-                            refreshSidebarDynamic()
-                        }
-                        return@setItems
-                    }
-                    else -> tab.folderId = sp.folders[which - 1].id
-                }
-                saveState()
-                refreshSidebarDynamic()
-            }
-            .show()
-    }
-
     // ---- Drag & drop (v8, arming reworked in v11, carried element
     // and paths reworked in v16) ------------------------------------
     // Every drag carries a single MorphGhost (see its doc): a tab
@@ -2636,13 +2526,15 @@ class MainActivity : Activity() {
     // cannot make it jump. (The RecyclerView flow drags through
     // ItemTouchHelper with the same ghost handed over at selection —
     // see the tab list section.)
-    // Start rules (v16): tiles and shelf rows start on the movement
-    // threshold alone — press and move, and the element follows; the
-    // long-press survives only as the way to their menus, on a
-    // stationary release. Shelf rows keep their horizontal
-    // swipe-reveal, so their drag start is vertical travel (or the
-    // long-press route). Flow rows keep the helper's long-press,
-    // which is what their scrolling can coexist with.
+    // Start rules (v23): tiles and shelf rows start on the touch
+    // slop alone — press and move, and the element follows. Shelf
+    // rows keep their horizontal swipe-reveal, so their drag start
+    // is travel more vertical than horizontal. No long-press gates
+    // a drag start outside the flow, and the shelf's long-press
+    // tab menu is gone entirely (v23): it misfired mid-gesture and
+    // its actions duplicate the drag and the swipe buttons. Flow
+    // rows keep the helper's long-press, which is what their
+    // scrolling can coexist with.
     // Drop paths for a tab (ghost drags start from the shelf):
     // on the grid (MOVES: the tab leaves and lives on as a tile,
     // v22), on another row (reorder to that spot, taking that
@@ -3157,7 +3049,8 @@ class MainActivity : Activity() {
     }
 
     /** Touch handling for a tile (v16): the drag starts on the
-     *  movement threshold alone — press and move, and the tile
+     *  touch slop alone (v23: the system's own threshold, where a
+     *  fixed 10dp stood before) — press and move, and the tile
      *  follows. The long-press is no longer a gate for picking a
      *  tile up (the user rejected the hold as a toll on an operation
      *  used constantly); it survives only as the way to the remove
@@ -3171,6 +3064,7 @@ class MainActivity : Activity() {
         var armed = false
         var dragging = false
         var dragFromPress = false
+        val slop = ViewConfiguration.get(tile.context).scaledTouchSlop.toFloat()
 
         tile.setOnLongClickListener {
             armed = true
@@ -3192,7 +3086,7 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        abs(dx) > dpF(10) || abs(dy) > dpF(10) -> {
+                        abs(dx) > slop || abs(dy) > slop -> {
                             dragging = true
                             dragFromPress = armed
                             tile.cancelLongPress()
@@ -3532,11 +3426,12 @@ class MainActivity : Activity() {
                     executeTileToFlow(fav, zone, rawY)
                 }
             }
-            // Released (nearly) in place after a long-press: the menu
-            // the long-press used to open directly.
+            // Released (nearly) in place: nothing happens. Until
+            // v22 this opened the tab menu for a shelf drag; the
+            // menu is gone (v23, see installRowSwipe), so a drag
+            // that went nowhere cancels quietly.
             tab != null && !moved -> {
                 cleanupDragViews()
-                showTabMenu(tab)
             }
             fav != null && !moved -> {
                 cleanupDragViews()
