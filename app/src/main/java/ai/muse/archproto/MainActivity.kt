@@ -243,6 +243,11 @@ class MainActivity : Activity() {
     private lateinit var tabAdapter: TabListAdapter
     private lateinit var adSwitch: Switch
     private lateinit var darkSwitch: Switch
+    private lateinit var autoArchiveSwitch: Switch
+    private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private val fileChooserReqCode = 1001
     private lateinit var settingsPage: LinearLayout
     private lateinit var historyPage: LinearLayout
     private lateinit var historyListBox: LinearLayout
@@ -332,9 +337,143 @@ class MainActivity : Activity() {
         setContentView(root)
         setupEdgeToEdge()
         uiReady = true
+        runAutoArchive()
         applyDarkMode()
         showTabWebView(initialTab, quietInitialLoad = true)
+        handleIncomingIntent(intent)
         refreshSidebarDynamic()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (uiReady) handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: android.content.Intent?) {
+        if (incoming?.action != android.content.Intent.ACTION_VIEW) return
+        val url = incoming.dataString ?: return
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            addTabWithUrl(url, Uri.parse(url).host ?: url)
+        }
+    }
+
+    private fun runAutoArchive() {
+        if (!state.autoArchive) return
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        var changed = false
+        for (sp in state.spaces) {
+            val activeId = sp.activeTab()?.id
+            val stale = sp.tabs.filter {
+                !it.pinned && it.id != activeId && it.lastActiveTime > 0L && it.lastActiveTime < cutoff
+            }
+            for (t in stale) {
+                state.addArchive(t.title.ifBlank { t.url }, t.url, System.currentTimeMillis())
+                sp.tabs.remove(t)
+                destroyTabWebView(t.id)
+                changed = true
+            }
+        }
+        if (changed) saveState()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == fileChooserReqCode) {
+            val cb = fileChooserCallback
+            fileChooserCallback = null
+            if (cb != null) {
+                val results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                cb.onReceiveValue(results)
+            }
+        }
+    }
+
+    private fun copyTextToClipboard(label: String, text: String) {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        android.widget.Toast.makeText(this, "コピーしました", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareUrl(url: String, title: String? = null) {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, url)
+            if (!title.isNullOrBlank()) putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+        }
+        try {
+            startActivity(android.content.Intent.createChooser(send, "共有"))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleExternalScheme(url: String): Boolean {
+        val lower = url.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://") ||
+            lower.startsWith("about:") || lower.startsWith("data:") || lower.startsWith("javascript:")
+        ) {
+            return false
+        }
+        return try {
+            val intent = if (lower.startsWith("intent://")) {
+                android.content.Intent.parseUri(url, android.content.Intent.URI_INTENT_SCHEME)
+            } else {
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                if (!fallback.isNullOrBlank()) {
+                    webView.loadUrl(fallback)
+                }
+            }
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun startDownload(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
+        try {
+            val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val req = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                val cookies = android.webkit.CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(android.app.DownloadManager::class.java)
+            dm?.enqueue(req)
+            android.widget.Toast.makeText(this, "ダウンロードを開始: $fileName", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "ダウンロードを開始できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showLinkContextMenu(url: String) {
+        hapticTick(webView)
+        val display = Uri.parse(url).host?.ifBlank { null } ?: url
+        showDarkMenuDialog(display, listOf("新しいタブで開く", "URL をコピー", "共有")) { which ->
+            when (which) {
+                0 -> addTabWithUrl(url, display)
+                1 -> copyTextToClipboard("URL", url)
+                2 -> shareUrl(url)
+            }
+        }
+    }
+
+    private fun exitFullscreenVideo() {
+        val v = fullscreenView ?: return
+        fullscreenView = null
+        root.removeView(v)
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenCallback = null
     }
 
     private fun setupEdgeToEdge() {
@@ -419,10 +558,37 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mediaPlaybackRequiresUserGesture = false
             if (Build.VERSION.SDK_INT >= 33) {
                 settings.isAlgorithmicDarkeningAllowed = state.darkMode
             }
+            setDownloadListener { url, ua, cd, mime, _ ->
+                startDownload(url, ua, cd, mime)
+            }
+            setOnLongClickListener { view ->
+                val hit = (view as WebView).hitTestResult
+                val extra = hit.extra
+                if (!extra.isNullOrBlank() && (
+                    hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    hit.type == WebView.HitTestResult.IMAGE_TYPE
+                )) {
+                    showLinkContextMenu(extra)
+                    true
+                } else {
+                    false
+                }
+            }
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): Boolean {
+                    return handleExternalScheme(request.url.toString())
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest
@@ -494,6 +660,65 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+
+                override fun onCreateWindow(
+                    view: WebView,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val newTab = TabData(
+                        state.newId(), "about:blank", "新しいタブ",
+                        lastActiveTime = System.currentTimeMillis()
+                    )
+                    space.tabs += newTab
+                    space.activeTabId = newTab.id
+                    val childWv = acquireWebViewForTab(newTab.id)
+                    val prev = if (::webView.isInitialized) webView else null
+                    if (prev != null && prev !== childWv) {
+                        prev.visibility = View.GONE
+                        prev.onPause()
+                    }
+                    webView = childWv
+                    childWv.visibility = View.VISIBLE
+                    childWv.onResume()
+                    transport.webView = childWv
+                    resultMsg.sendToTarget()
+                    saveState()
+                    refreshSidebarDynamic()
+                    return true
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    return try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(fileChooserParams.createIntent(), fileChooserReqCode)
+                        true
+                    } catch (_: Exception) {
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+
+                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                    exitFullscreenVideo()
+                    fullscreenView = view
+                    fullscreenCallback = callback
+                    view.setBackgroundColor(Color.BLACK)
+                    view.elevation = dpF(30)
+                    root.addView(view, FrameLayout.LayoutParams(-1, -1))
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreenVideo()
+                }
             }
         }
         installPageGestures(wv)
@@ -524,6 +749,7 @@ class MainActivity : Activity() {
     /** Switch visible WebView to [tab], keeping its loaded page, scroll
      *  position, and back/forward history intact when already pooled. */
     private fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
+        tab.lastActiveTime = System.currentTimeMillis()
         val alreadyPooled = webViewPool.containsKey(tab.id)
         val prev = if (::webView.isInitialized) webView else null
         val target = acquireWebViewForTab(tab.id)
@@ -784,6 +1010,7 @@ class MainActivity : Activity() {
             return
         }
         when {
+            fullscreenView != null -> exitFullscreenVideo()
             isHistoryPageShown() -> hideHistoryPage()
             isSettingsPageShown() -> hideSettingsPage()
             sidebarOpen -> closeSidebar()
@@ -1113,6 +1340,45 @@ class MainActivity : Activity() {
             applyDarkMode()
             webView.reload()
         })
+        autoArchiveSwitch = Switch(this)
+        page.addView(settingRow("自動アーカイブ（24時間）", autoArchiveSwitch) { on ->
+            state.autoArchive = on
+            saveState()
+        })
+        // Quick page actions (copy URL / share)
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(20), 0, 0)
+        }
+        actionRow.addView(TextView(this).apply {
+            text = "URL をコピー"
+            textSize = 14f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rounded(tile, 11)
+            setPadding(0, dp(11), 0, dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+            setOnClickListener {
+                val url = space.activeTab()?.url ?: return@setOnClickListener
+                copyTextToClipboard("URL", url)
+                hideSettingsPage()
+            }
+        })
+        actionRow.addView(TextView(this).apply {
+            text = "ページを共有"
+            textSize = 14f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rounded(tile, 11)
+            setPadding(0, dp(11), 0, dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setOnClickListener {
+                val t = space.activeTab() ?: return@setOnClickListener
+                shareUrl(t.url, t.title)
+                hideSettingsPage()
+            }
+        })
+        page.addView(actionRow)
         return page
     }
 
@@ -1134,13 +1400,20 @@ class MainActivity : Activity() {
         if (!::adSwitch.isInitialized) return
         adSwitch.setOnCheckedChangeListener(null)
         darkSwitch.setOnCheckedChangeListener(null)
+        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.setOnCheckedChangeListener(null)
         adSwitch.isChecked = state.adBlock
         darkSwitch.isChecked = state.darkMode
+        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.isChecked = state.autoArchive
         adSwitch.setOnCheckedChangeListener { _, on ->
             state.adBlock = on; saveState(); webView.reload()
         }
         darkSwitch.setOnCheckedChangeListener { _, on ->
             state.darkMode = on; saveState(); applyDarkMode(); webView.reload()
+        }
+        if (::autoArchiveSwitch.isInitialized) {
+            autoArchiveSwitch.setOnCheckedChangeListener { _, on ->
+                state.autoArchive = on; saveState()
+            }
         }
     }
 
