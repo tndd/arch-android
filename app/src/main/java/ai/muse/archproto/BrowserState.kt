@@ -62,7 +62,10 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
-    var autoArchive: Boolean = true,
+    var autoArchiveHours: Int = 24,
+    var textZoom: Int = 100,
+    var searchEngine: String = "google",
+    var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),
@@ -96,7 +99,10 @@ class BrowserState(
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
-        root.put("autoArchive", autoArchive)
+        root.put("autoArchiveHours", autoArchiveHours)
+        root.put("textZoom", textZoom)
+        root.put("searchEngine", searchEngine)
+        root.put("desktopMode", desktopMode)
         root.put("idSeq", idSeq)
         val histArr = JSONArray()
         for (h in history) {
@@ -261,12 +267,20 @@ class BrowserState(
                 } else {
                     legacyFavorites
                 }
+                val archiveHours = if (root.has("autoArchiveHours")) {
+                    root.optInt("autoArchiveHours", 24)
+                } else {
+                    if (root.optBoolean("autoArchive", true)) 24 else 0
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
-                    autoArchive = root.optBoolean("autoArchive", true),
+                    autoArchiveHours = archiveHours,
+                    textZoom = root.optInt("textZoom", 100).coerceIn(80, 150),
+                    searchEngine = root.optString("searchEngine", "google"),
+                    desktopMode = root.optBoolean("desktopMode", false),
                     favorites = favorites,
                     history = history,
                     archive = archive,

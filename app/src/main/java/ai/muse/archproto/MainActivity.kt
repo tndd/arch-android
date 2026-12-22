@@ -2,7 +2,6 @@ package ai.muse.archproto
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -29,7 +28,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -241,14 +239,19 @@ class MainActivity : Activity() {
     private lateinit var spaceIndicatorBox: LinearLayout
     private lateinit var tabRecycler: RecyclerView
     private lateinit var tabAdapter: TabListAdapter
-    private lateinit var adSwitch: Switch
-    private lateinit var darkSwitch: Switch
-    private lateinit var autoArchiveSwitch: Switch
     private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private val fileChooserReqCode = 1001
-    private lateinit var settingsPage: LinearLayout
+    private var activeSheetOverlay: FrameLayout? = null
+    private var activeSheetCard: View? = null
+    private var lastTopInset = 0
+    private var lastBottomInset = 0
+    private var lastImeInset = 0
+    private lateinit var settingsPage: FrameLayout
+    private lateinit var settingsSheetCard: LinearLayout
+    private lateinit var settingsSheetBody: LinearLayout
+    private var settingsOpen = false
     private lateinit var historyPage: LinearLayout
     private lateinit var historyListBox: LinearLayout
     private lateinit var historySearchEdit: EditText
@@ -359,8 +362,9 @@ class MainActivity : Activity() {
     }
 
     private fun runAutoArchive() {
-        if (!state.autoArchive) return
-        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        val hours = state.autoArchiveHours
+        if (hours <= 0) return
+        val cutoff = System.currentTimeMillis() - hours.toLong() * 60L * 60L * 1000L
         var changed = false
         for (sp in state.spaces) {
             val activeId = sp.activeTab()?.id
@@ -496,24 +500,34 @@ class MainActivity : Activity() {
         root.setOnApplyWindowInsetsListener { _, insets ->
             val topInset: Int
             val bottomInset: Int
+            val imeInset: Int
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
                 topInset = bars.top
                 bottomInset = bars.bottom
+                imeInset = ime.bottom
             } else {
                 @Suppress("DEPRECATION")
                 topInset = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION")
                 bottomInset = insets.systemWindowInsetBottom
+                imeInset = 0
             }
+            lastTopInset = topInset
+            lastBottomInset = bottomInset
+            lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = topInset
                 pageProgressBar.layoutParams = lp
             }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
-            settingsPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
             historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            if (::settingsSheetCard.isInitialized) {
+                settingsSheetCard.setPadding(dp(18), dp(10), dp(18), dp(18) + bottomInset)
+            }
+            activeSheetCard?.setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(bottomInset, imeInset))
             insets
         }
     }
@@ -561,6 +575,10 @@ class MainActivity : Activity() {
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = false
+            settings.textZoom = state.textZoom
+            if (state.desktopMode) {
+                settings.userAgentString = desktopUserAgent
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 settings.isAlgorithmicDarkeningAllowed = state.darkMode
             }
@@ -1011,8 +1029,9 @@ class MainActivity : Activity() {
         }
         when {
             fullscreenView != null -> exitFullscreenVideo()
-            isHistoryPageShown() -> hideHistoryPage()
+            activeSheetOverlay != null -> dismissActiveSheet()
             isSettingsPageShown() -> hideSettingsPage()
+            isHistoryPageShown() -> hideHistoryPage()
             sidebarOpen -> closeSidebar()
             webView.canGoBack() -> goBackAnimated()
             else -> super.onBackPressed()
@@ -1219,31 +1238,6 @@ class MainActivity : Activity() {
         return bar
     }
 
-    private fun settingRow(label: String, switch: Switch, onChange: (Boolean) -> Unit): View {
-        switch.setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-        }
-        row.addView(TextView(this).apply {
-            text = label
-            textSize = 14f
-            setTextColor(muted)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
-        row.addView(switch)
-        return row
-    }
-
-    /**
-     * The Site Control Center icon: three horizontal slider lines, each
-     * with a knob on it (SF Symbols `slider.horizontal.3`, Material
-     * "tune") — the mark the Mac version puts inside the right end of
-     * its address pill. Drawn as vectors on a Canvas. Not a gear.
-     * The knobs are filled with the pill's own color so the line
-     * appears to pass behind each knob, as in the real symbol.
-     */
     private inner class SliderIconView : View(this) {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
@@ -1260,7 +1254,6 @@ class MainActivity : Activity() {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            // Subtle Arc-style slider glyph tucked inside the pill.
             val x0 = w * 0.25f
             val x1 = w * 0.75f
             val ys = floatArrayOf(h * 0.35f, h * 0.50f, h * 0.65f)
@@ -1274,132 +1267,520 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---- Settings page --------------------------------------------------------
-    // "Special" settings live on their own full-screen page (v6),
-    // opened from the slider button built into the address pill —
-    // the Site Control Center, as the Mac version calls the same
-    // button ("Site Control Center (Ad Blocker, Dark Mode &
-    // Passwords)"). It is a page of its own, not part of the sidebar.
-    // For now it holds exactly two toggles: ad blocking and dark mode.
-    private fun buildSettingsPage(): LinearLayout {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(sbBg, sbBg2)
-            )
-            setPadding(dp(16), dp(16), dp(16), dp(12))
-            elevation = dpF(12)
+    /** Custom smooth capsule toggle replacing Android's stock Switch. */
+    private inner class ArcToggleView(
+        initialChecked: Boolean,
+        private val onChanged: (Boolean) -> Unit
+    ) : View(this) {
+        var isChecked: Boolean = initialChecked
+            private set
+        private var progress: Float = if (initialChecked) 1f else 0f
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        init {
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(26))
+            setOnClickListener {
+                setChecked(!isChecked, animate = true)
+                hapticTick(this)
+                onChanged(isChecked)
+            }
+        }
+
+        fun setChecked(checked: Boolean, animate: Boolean) {
+            if (isChecked == checked && !animate) return
+            isChecked = checked
+            val target = if (checked) 1f else 0f
+            if (!animate) {
+                progress = target
+                invalidate()
+            } else {
+                android.animation.ValueAnimator.ofFloat(progress, target).apply {
+                    duration = 170
+                    addUpdateListener {
+                        progress = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val r = h / 2f
+            trackPaint.color = blendColors(Color.rgb(0x42, 0x48, 0x6B), accent, progress)
+            canvas.drawRoundRect(0f, 0f, w, h, r, r, trackPaint)
+            val pad = dpF(3)
+            val knobR = r - pad
+            val cx = pad + knobR + (w - (pad + knobR) * 2f) * progress
+            canvas.drawCircle(cx, r, knobR, knobPaint)
+        }
+    }
+
+    // ---- Site Control Center (Bottom Sheet) ---------------------------------
+    private val desktopUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    private fun buildSettingsPage(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(0x99, 8, 9, 22))
+            elevation = dpF(20)
             visibility = View.GONE
-            // Consume every touch the page's own controls do not take.
-            // Without this, taps on the page's empty area fall through
-            // to the sidebar underneath (tab rows, favorite tiles, the
-            // new-tab pill, the address field) or to the scrim on the
-            // right — tapping empty space in Settings opened whatever
-            // lay beneath it instead of doing nothing.
+            alpha = 0f
+            setOnClickListener { hideSettingsPage() }
+        }
+        settingsSheetCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = sheetCardBackground()
+            setPadding(dp(18), dp(10), dp(18), dp(18) + lastBottomInset)
             setOnTouchListener { _, _ -> true }
         }
-        val header = LinearLayout(this).apply {
+        val handle = sheetHandleView()
+        settingsSheetCard.addView(handle)
+        installSheetSwipeDismiss(handle, settingsSheetCard) { hideSettingsPage() }
+
+        settingsSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(settingsSheetBody)
+        }
+        settingsSheetCard.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        overlay.addView(settingsSheetCard, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.BOTTOM
+            topMargin = dp(64)
+        })
+        return overlay
+    }
+
+    private fun sheetSectionLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.argb(0xB3, 0xA3, 0xA8, 0xC2))
+        setPadding(dp(6), dp(16), dp(6), dp(7))
+    }
+
+    private fun sheetCardGroup(vararg rows: View): LinearLayout {
+        val group = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.argb(0x48, 0x36, 0x3C, 0x5F), 15)
+        }
+        rows.forEachIndexed { idx, row ->
+            if (idx > 0) {
+                group.addView(View(this).apply {
+                    setBackgroundColor(Color.argb(0x2E, 0xA3, 0xA8, 0xC2))
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+                        leftMargin = dp(14)
+                        rightMargin = dp(14)
+                    }
+                })
+            }
+            group.addView(row)
+        }
+        return group
+    }
+
+    private fun sheetToggleRow(
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        onChange: (Boolean) -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(16))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        header.addView(navButton("‹") { hideSettingsPage() })
-        header.addView(TextView(this).apply {
-            text = "Site Control Center"
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) }
+        }
+        texts.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(textMain)
+        })
+        texts.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, dp(2), 0, 0)
+        })
+        row.addView(texts)
+        row.addView(ArcToggleView(checked, onChange))
+        return row
+    }
+
+    private fun sheetNavRow(
+        title: String,
+        valueText: String? = null,
+        danger: Boolean = false,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setOnClickListener { onClick() }
+        }
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(if (danger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        if (valueText != null) {
+            row.addView(TextView(this).apply {
+                text = valueText
+                textSize = 13.5f
+                setTextColor(muted)
+                setPadding(dp(6), 0, dp(6), 0)
+            })
+        }
+        row.addView(TextView(this).apply {
+            text = "›"
+            textSize = 18f
+            setTextColor(muted)
+        })
+        return row
+    }
+
+    private fun quickActionTile(
+        glyph: String,
+        label: String,
+        highlighted: Boolean = false,
+        onClick: () -> Unit
+    ): View {
+        val tileBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = if (highlighted) {
+                rounded(Color.argb(0x45, 0x5B, 0x8C, 0xFF), 12, accent, 1)
+            } else {
+                rounded(Color.argb(0x52, 0x36, 0x3C, 0x5F), 12)
+            }
+            setPadding(dp(4), dp(10), dp(4), dp(9))
+            setOnClickListener { onClick() }
+        }
+        tileBox.addView(TextView(this).apply {
+            text = glyph
             textSize = 17f
+            setTextColor(if (highlighted) textMain else Color.argb(0xDC, 0xEC, 0xEE, 0xF6))
+            gravity = Gravity.CENTER
+        })
+        tileBox.addView(TextView(this).apply {
+            text = label
+            textSize = 11f
+            setTextColor(if (highlighted) textMain else muted)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(0, dp(3), 0, 0)
+        })
+        return tileBox
+    }
+
+    private fun searchEngineDisplayName(id: String): String = when (id) {
+        "duckduckgo" -> "DuckDuckGo"
+        "kagi" -> "Kagi"
+        "perplexity" -> "Perplexity"
+        else -> "Google"
+    }
+
+    private fun refreshSettingsSheet() {
+        if (!::settingsSheetBody.isInitialized) return
+        settingsSheetBody.removeAllViews()
+
+        // 1. Current site hero card + 4 quick actions
+        val cur = space.activeTab()
+        val curUrl = cur?.url ?: ""
+        val curHost = Uri.parse(curUrl).host?.ifBlank { null } ?: curUrl
+        val isHttps = curUrl.startsWith("https://")
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.argb(0x48, 0x36, 0x3C, 0x5F), 16)
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+        }
+        val siteRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        siteRow.addView(faviconDot(curUrl, sizeDp = 30))
+        val siteTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        siteTexts.addView(TextView(this).apply {
+            text = cur?.title?.ifBlank { curHost } ?: "Site Control Center"
+            textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
-            setPadding(dp(6), 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        page.addView(header)
-        adSwitch = Switch(this)
-        page.addView(settingRow("広告ブロック", adSwitch) { on ->
-            state.adBlock = on
-            saveState()
-            webView.reload()
+        siteTexts.addView(TextView(this).apply {
+            text = if (isHttps) "🔒 $curHost" else curHost
+            textSize = 12f
+            setTextColor(muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(2), 0, 0)
         })
-        darkSwitch = Switch(this)
-        page.addView(settingRow("ダークモード", darkSwitch) { on ->
-            state.darkMode = on
-            saveState()
-            applyDarkMode()
-            webView.reload()
-        })
-        autoArchiveSwitch = Switch(this)
-        page.addView(settingRow("自動アーカイブ（24時間）", autoArchiveSwitch) { on ->
-            state.autoArchive = on
-            saveState()
-        })
-        // Quick page actions (copy URL / share)
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(20), 0, 0)
+        siteRow.addView(siteTexts)
+        heroCard.addView(siteRow)
+
+        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val quickLp = { isLast: Boolean ->
+            LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (!isLast) rightMargin = dp(8)
+            }
         }
-        actionRow.addView(TextView(this).apply {
-            text = "URL をコピー"
-            textSize = 14f
-            setTextColor(textMain)
-            gravity = Gravity.CENTER
-            background = rounded(tile, 11)
-            setPadding(0, dp(11), 0, dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
-            setOnClickListener {
-                val url = space.activeTab()?.url ?: return@setOnClickListener
-                copyTextToClipboard("URL", url)
-                hideSettingsPage()
-            }
-        })
-        actionRow.addView(TextView(this).apply {
-            text = "ページを共有"
-            textSize = 14f
-            setTextColor(textMain)
-            gravity = Gravity.CENTER
-            background = rounded(tile, 11)
-            setPadding(0, dp(11), 0, dp(11))
+        quickRow.addView(quickActionTile("⟳", "再読込") {
+            webView.reload()
+            hideSettingsPage()
+        }, quickLp(false))
+        quickRow.addView(quickActionTile("❐", "コピー") {
+            if (curUrl.isNotBlank()) copyTextToClipboard("URL", curUrl)
+            hideSettingsPage()
+        }, quickLp(false))
+        quickRow.addView(quickActionTile("↗", "共有") {
+            if (curUrl.isNotBlank()) shareUrl(curUrl, cur?.title)
+            hideSettingsPage()
+        }, quickLp(false))
+        quickRow.addView(quickActionTile("🖥", "PC版", highlighted = state.desktopMode) {
+            state.desktopMode = !state.desktopMode
+            saveState()
+            applyDesktopMode()
+            webView.reload()
+            refreshSettingsSheet()
+        }, quickLp(true))
+        heroCard.addView(quickRow)
+        settingsSheetBody.addView(heroCard)
+
+        // 2. Display & Privacy card
+        settingsSheetBody.addView(sheetSectionLabel("表示とプライバシー"))
+        val zoomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+        }
+        val zoomTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        zoomTexts.addView(TextView(this).apply {
+            text = "テキストサイズ"
+            textSize = 15f
+            setTextColor(textMain)
+        })
+        zoomTexts.addView(TextView(this).apply {
+            text = "ページの文字拡大率"
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, dp(2), 0, 0)
+        })
+        zoomRow.addView(zoomTexts)
+        val zoomPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.argb(0x66, 0x10, 0x13, 0x28), 10)
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+        val zoomValueTv = TextView(this).apply {
+            text = "${state.textZoom}%"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(46), -2)
+        }
+        zoomPill.addView(TextView(this).apply {
+            text = "−"
+            textSize = 16f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(28))
             setOnClickListener {
-                val t = space.activeTab() ?: return@setOnClickListener
-                shareUrl(t.url, t.title)
-                hideSettingsPage()
+                state.textZoom = (state.textZoom - 10).coerceAtLeast(80)
+                zoomValueTv.text = "${state.textZoom}%"
+                saveState()
+                applyTextZoom()
+                hapticTick(this)
             }
         })
-        page.addView(actionRow)
-        return page
+        zoomPill.addView(zoomValueTv)
+        zoomPill.addView(TextView(this).apply {
+            text = "+"
+            textSize = 16f
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(28))
+            setOnClickListener {
+                state.textZoom = (state.textZoom + 10).coerceAtMost(150)
+                zoomValueTv.text = "${state.textZoom}%"
+                saveState()
+                applyTextZoom()
+                hapticTick(this)
+            }
+        })
+        zoomRow.addView(zoomPill)
+
+        settingsSheetBody.addView(sheetCardGroup(
+            sheetToggleRow("広告ブロック", "広告・トラッカーを遮断", state.adBlock) { on ->
+                state.adBlock = on
+                saveState()
+                webView.reload()
+            },
+            sheetToggleRow("ダークモード", "ページを自動で暗色化", state.darkMode) { on ->
+                state.darkMode = on
+                saveState()
+                applyDarkMode()
+                webView.reload()
+            },
+            zoomRow
+        ))
+
+        // 3. Browser settings card
+        settingsSheetBody.addView(sheetSectionLabel("ブラウザ設定"))
+        val archiveRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        archiveRow.addView(TextView(this).apply {
+            text = "自動アーカイブ"
+            textSize = 15f
+            setTextColor(textMain)
+        })
+        archiveRow.addView(TextView(this).apply {
+            text = "未使用のフロータブを自動でアーカイブへ移動"
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, dp(2), 0, dp(10))
+        })
+        val segContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(Color.argb(0x66, 0x10, 0x13, 0x28), 10)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val archiveOptions = listOf(12 to "12時間", 24 to "24時間", 168 to "7日", 0 to "オフ")
+        for ((hours, label) in archiveOptions) {
+            val selected = state.autoArchiveHours == hours
+            segContainer.addView(TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(if (selected) textMain else muted)
+                gravity = Gravity.CENTER
+                background = if (selected) rounded(tileSel, 8) else null
+                setPadding(0, dp(7), 0, dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener {
+                    state.autoArchiveHours = hours
+                    saveState()
+                    hapticTick(this)
+                    refreshSettingsSheet()
+                }
+            })
+        }
+        archiveRow.addView(segContainer)
+
+        settingsSheetBody.addView(sheetCardGroup(
+            archiveRow,
+            sheetNavRow("検索エンジン", searchEngineDisplayName(state.searchEngine)) {
+                val ids = listOf("google", "duckduckgo", "kagi", "perplexity")
+                val labels = ids.map { id ->
+                    val name = searchEngineDisplayName(id)
+                    if (id == state.searchEngine) "● $name" else name
+                }
+                showDarkMenuDialog("検索エンジン", labels) { which ->
+                    state.searchEngine = ids[which]
+                    saveState()
+                    refreshSettingsSheet()
+                }
+            },
+            sheetNavRow("デフォルトブラウザに設定") {
+                try {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(this, "システム設定から変更できます", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            sheetNavRow("閲覧データ・Cookie を消去", danger = true) {
+                val msg = TextView(this).apply {
+                    text = "Cookie・キャッシュ・履歴をすべて消去しますか？"
+                    textSize = 14.5f
+                    setTextColor(muted)
+                }
+                showDarkDialog("閲覧データを消去", msg, positiveLabel = "消去", danger = true) {
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                    android.webkit.CookieManager.getInstance().flush()
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                    for (wv in webViewPool.values) wv.clearCache(true)
+                    state.history.clear()
+                    saveState()
+                    android.widget.Toast.makeText(this, "閲覧データを消去しました", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        ))
     }
 
     private fun showSettingsPage() {
-        syncSettingsSwitches()
+        refreshSettingsSheet()
+        settingsOpen = true
         settingsPage.visibility = View.VISIBLE
+        settingsPage.animate().cancel()
+        settingsSheetCard.animate().cancel()
+        settingsPage.alpha = 0f
+        settingsPage.animate().alpha(1f).setDuration(180).start()
+        settingsSheetCard.translationY = dpF(420)
+        settingsSheetCard.post {
+            settingsSheetCard.translationY = settingsSheetCard.height.toFloat().coerceAtLeast(dpF(300))
+            settingsSheetCard.animate().translationY(0f).setDuration(230)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         hideKeyboard()
     }
 
     private fun hideSettingsPage() {
-        if (::settingsPage.isInitialized) settingsPage.visibility = View.GONE
+        if (!::settingsPage.isInitialized || !settingsOpen) return
+        settingsOpen = false
+        settingsPage.animate().cancel()
+        settingsSheetCard.animate().cancel()
+        settingsPage.animate().alpha(0f).setDuration(170).start()
+        val h = settingsSheetCard.height.toFloat().coerceAtLeast(dpF(300))
+        settingsSheetCard.animate().translationY(h).setDuration(190)
+            .withEndAction {
+                settingsPage.visibility = View.GONE
+                settingsSheetCard.translationY = 0f
+            }
+            .start()
     }
 
     private fun isSettingsPageShown(): Boolean =
-        ::settingsPage.isInitialized && settingsPage.visibility == View.VISIBLE
+        ::settingsPage.isInitialized && settingsOpen
 
-    /** Reflect persisted settings into the switches without firing listeners. */
     private fun syncSettingsSwitches() {
-        if (!::adSwitch.isInitialized) return
-        adSwitch.setOnCheckedChangeListener(null)
-        darkSwitch.setOnCheckedChangeListener(null)
-        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.setOnCheckedChangeListener(null)
-        adSwitch.isChecked = state.adBlock
-        darkSwitch.isChecked = state.darkMode
-        if (::autoArchiveSwitch.isInitialized) autoArchiveSwitch.isChecked = state.autoArchive
-        adSwitch.setOnCheckedChangeListener { _, on ->
-            state.adBlock = on; saveState(); webView.reload()
+        if (settingsOpen) refreshSettingsSheet()
+    }
+
+    private fun applyTextZoom() {
+        for (wv in webViewPool.values) {
+            wv.settings.textZoom = state.textZoom
         }
-        darkSwitch.setOnCheckedChangeListener { _, on ->
-            state.darkMode = on; saveState(); applyDarkMode(); webView.reload()
-        }
-        if (::autoArchiveSwitch.isInitialized) {
-            autoArchiveSwitch.setOnCheckedChangeListener { _, on ->
-                state.autoArchive = on; saveState()
-            }
+    }
+
+    private fun applyDesktopMode() {
+        for (wv in webViewPool.values) {
+            wv.settings.userAgentString = if (state.desktopMode) desktopUserAgent else null
+            wv.settings.useWideViewPort = true
         }
     }
 
@@ -1547,14 +1928,11 @@ class MainActivity : Activity() {
         }
 
     private fun showFavoriteMenu(fav: FavoriteData) {
-        AlertDialog.Builder(this)
-            .setTitle(fav.name)
-            .setItems(arrayOf("グリッドから外す")) { _, _ ->
-                state.favorites.remove(fav)
-                saveState()
-                rebuildFavorites()
-            }
-            .show()
+        showDarkMenuDialog(fav.name, listOf("グリッドから外す")) {
+            state.favorites.remove(fav)
+            saveState()
+            rebuildFavorites()
+        }
     }
 
     private var spaceChevronView: ChevronIconView? = null
@@ -1853,7 +2231,107 @@ class MainActivity : Activity() {
         spaceHeaderBox.addView(chevron)
     }
 
-    // ---- Unified dark themed dialogs ---------------------------------------
+    // ---- Unified custom bottom sheets (zero OS AlertDialogs) ---------------
+    private fun sheetCardBackground(): GradientDrawable = GradientDrawable().apply {
+        setColor(sbBg)
+        val r = dpF(22)
+        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        setStroke(dp(1), Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+    }
+
+    private fun sheetHandleView(): View = View(this).apply {
+        background = rounded(Color.argb(0x66, 0xA3, 0xA8, 0xC2), 3)
+        layoutParams = LinearLayout.LayoutParams(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(2)
+            bottomMargin = dp(14)
+        }
+    }
+
+    /** Attach downward drag-to-dismiss to a bottom sheet card. */
+    private fun installSheetSwipeDismiss(handleArea: View, card: View, onDismiss: () -> Unit) {
+        var downY = 0f
+        var dragging = false
+        handleArea.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.rawY; dragging = false; true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - downY
+                    if (!dragging && dy > dpF(6)) dragging = true
+                    if (dragging) {
+                        card.translationY = dy.coerceAtLeast(0f)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging && card.translationY > dpF(70)) {
+                        onDismiss()
+                    } else {
+                        card.animate().translationY(0f).setDuration(150).start()
+                    }
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun dismissActiveSheet() {
+        val overlay = activeSheetOverlay ?: return
+        val card = activeSheetCard
+        activeSheetOverlay = null
+        activeSheetCard = null
+        hideKeyboard()
+        overlay.animate().alpha(0f).setDuration(170).start()
+        if (card != null) {
+            val h = card.height.toFloat().coerceAtLeast(dpF(260))
+            card.animate().translationY(h).setDuration(180)
+                .withEndAction { root.removeView(overlay) }
+                .start()
+        } else {
+            root.removeView(overlay)
+        }
+    }
+
+    private fun showBottomSheet(content: View) {
+        dismissActiveSheet()
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(0x99, 8, 9, 22))
+            elevation = dpF(28)
+            alpha = 0f
+            setOnClickListener { dismissActiveSheet() }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = sheetCardBackground()
+            setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(lastBottomInset, lastImeInset))
+            setOnTouchListener { _, _ -> true }
+        }
+        val handle = sheetHandleView()
+        card.addView(handle)
+        card.addView(content)
+        installSheetSwipeDismiss(handle, card) { dismissActiveSheet() }
+
+        overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.BOTTOM
+        })
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        activeSheetOverlay = overlay
+        activeSheetCard = card
+
+        card.translationY = dpF(360)
+        overlay.animate().alpha(1f).setDuration(180).start()
+        card.post {
+            card.translationY = card.height.toFloat().coerceAtLeast(dpF(220))
+            card.animate().translationY(0f).setDuration(220)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
+    }
+
     private fun showDarkDialog(
         title: String,
         body: View,
@@ -1861,83 +2339,93 @@ class MainActivity : Activity() {
         negativeLabel: String? = "キャンセル",
         danger: Boolean = false,
         onPositive: (() -> Unit)? = null
-    ): AlertDialog {
-        lateinit var dialog: AlertDialog
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(sbBg, 18, Color.argb(0x45, 0xA3, 0xA8, 0xC2), 1)
-            setPadding(dp(20), dp(18), dp(20), dp(16))
-        }
-        card.addView(TextView(this).apply {
+    ) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(this).apply {
             text = title
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, 0, 0, dp(14))
         })
-        card.addView(body)
+        box.addView(body)
         if (positiveLabel != null || negativeLabel != null) {
             val btnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
-                setPadding(0, dp(16), 0, 0)
+                setPadding(0, dp(18), 0, 0)
             }
             if (negativeLabel != null) {
                 btnRow.addView(TextView(this).apply {
                     text = negativeLabel
-                    textSize = 14f
+                    textSize = 14.5f
                     setTextColor(muted)
-                    setPadding(dp(14), dp(9), dp(14), dp(9))
-                    setOnClickListener { dialog.dismiss() }
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    setOnClickListener { dismissActiveSheet() }
                 })
             }
             if (positiveLabel != null) {
                 val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else accent
                 btnRow.addView(TextView(this).apply {
                     text = positiveLabel
-                    textSize = 14f
+                    textSize = 14.5f
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.WHITE)
-                    background = rounded(bgCol, 10)
-                    setPadding(dp(16), dp(9), dp(16), dp(9))
+                    background = rounded(bgCol, 11)
+                    setPadding(dp(18), dp(10), dp(18), dp(10))
                     layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
                     setOnClickListener {
-                        dialog.dismiss()
+                        dismissActiveSheet()
                         onPositive?.invoke()
                     }
                 })
             }
-            card.addView(btnRow)
+            box.addView(btnRow)
         }
-        dialog = AlertDialog.Builder(this).setView(card).create()
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-        dialog.show()
-        return dialog
+        showBottomSheet(box)
     }
 
     private fun showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
-        lateinit var dialog: AlertDialog
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(4), 0, dp(4), dp(12))
+        })
+        val group = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.argb(0x45, 0x36, 0x3C, 0x5F), 14)
+        }
         items.forEachIndexed { idx, label ->
-            val isDanger = label.contains("削除")
-            list.addView(TextView(this).apply {
+            val isDanger = label.contains("削除") || label.contains("消去")
+            if (idx > 0) {
+                group.addView(View(this).apply {
+                    setBackgroundColor(Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+                        leftMargin = dp(14)
+                        rightMargin = dp(14)
+                    }
+                })
+            }
+            group.addView(TextView(this).apply {
                 text = label
-                textSize = 15f
+                textSize = 15.5f
                 setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
-                background = rounded(Color.argb(0x40, 0x36, 0x3C, 0x5F), 11)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                    if (idx < items.lastIndex) bottomMargin = dp(8)
-                }
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 setOnClickListener {
-                    dialog.dismiss()
+                    dismissActiveSheet()
                     onSelect(idx)
                 }
             })
         }
-        dialog = showDarkDialog(title, list, positiveLabel = null, negativeLabel = "閉じる")
+        box.addView(group)
+        showBottomSheet(box)
     }
 
     private fun darkDialogInput(hintText: String, initial: String = ""): EditText =
@@ -2066,14 +2554,12 @@ class MainActivity : Activity() {
     private fun promptDeleteSpace() {
         val deletable = state.spaces.filter { it.id != state.currentSpaceId }
         if (deletable.isEmpty()) return
-        AlertDialog.Builder(this)
-            .setTitle("スペースを削除")
-            .setItems(deletable.map { it.name }.toTypedArray()) { _, which ->
-                state.spaces.remove(deletable[which])
-                saveState()
-                refreshSidebarDynamic()
-            }
-            .show()
+        showDarkMenuDialog("スペースを削除", deletable.map { it.name }) { which ->
+            deletable[which].tabs.forEach { destroyTabWebView(it.id) }
+            state.spaces.remove(deletable[which])
+            saveState()
+            refreshSidebarDynamic()
+        }
     }
 
     // ---- Tab rows -------------------------------------------------------------
@@ -3260,19 +3746,16 @@ class MainActivity : Activity() {
         items += if (isFav) "グリッドから外す" else "グリッドに追加"
         if (!tab.pinned) items += "フォルダへ移動"
         if (!tab.pinned) items += "タブを閉じる"
-        AlertDialog.Builder(this)
-            .setTitle(tab.title.ifBlank { tab.url })
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "ストックする", "ストックを外す" -> togglePin(tab)
-                    "グリッドに追加", "グリッドから外す" -> toggleFavorite(tab)
-                    "フォルダへ移動" -> showMoveToFolder(tab)
-                    "タブを閉じる" -> closeTab(tab)
-                }
-                saveState()
-                refreshSidebarDynamic()
+        showDarkMenuDialog(tab.title.ifBlank { tab.url }, items) { which ->
+            when (items[which]) {
+                "ストックする", "ストックを外す" -> togglePin(tab)
+                "グリッドに追加", "グリッドから外す" -> toggleFavorite(tab)
+                "フォルダへ移動" -> showMoveToFolder(tab)
+                "タブを閉じる" -> closeTab(tab)
             }
-            .show()
+            saveState()
+            refreshSidebarDynamic()
+        }
     }
 
     private fun showMoveToFolder(tab: TabData) {
@@ -3281,25 +3764,22 @@ class MainActivity : Activity() {
         labels += "フォルダなし"
         sp.folders.forEach { labels += it.name }
         labels += "新しいフォルダ…"
-        AlertDialog.Builder(this)
-            .setTitle("フォルダへ移動")
-            .setItems(labels.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> tab.folderId = null
-                    which == labels.lastIndex -> {
-                        promptNewFolder { created ->
-                            tab.folderId = created.id
-                            saveState()
-                            refreshSidebarDynamic()
-                        }
-                        return@setItems
+        showDarkMenuDialog("フォルダへ移動", labels) { which ->
+            when {
+                which == 0 -> tab.folderId = null
+                which == labels.lastIndex -> {
+                    promptNewFolder { created ->
+                        tab.folderId = created.id
+                        saveState()
+                        refreshSidebarDynamic()
                     }
-                    else -> tab.folderId = sp.folders[which - 1].id
+                    return@showDarkMenuDialog
                 }
-                saveState()
-                refreshSidebarDynamic()
+                else -> tab.folderId = sp.folders[which - 1].id
             }
-            .show()
+            saveState()
+            refreshSidebarDynamic()
+        }
     }
 
     // ---- Drag & drop (v8, arming reworked in v11, carried element
@@ -5139,13 +5619,22 @@ class MainActivity : Activity() {
         closeSidebar()
     }
 
+    private fun searchUrlFor(query: String): String {
+        val q = Uri.encode(query)
+        return when (state.searchEngine) {
+            "duckduckgo" -> "https://duckduckgo.com/?q=$q"
+            "kagi" -> "https://kagi.com/search?q=$q"
+            "perplexity" -> "https://www.perplexity.ai/search?q=$q"
+            else -> "https://www.google.com/search?q=$q"
+        }
+    }
+
     private fun navigateFromAddress() {
         val raw = addressEdit.text.toString().trim()
         if (raw.isEmpty()) return
         val url = when {
             raw.startsWith("http://") || raw.startsWith("https://") -> raw
-            raw.contains(" ") || !raw.contains(".") -> "https://www.google.com/search?q=" +
-                Uri.encode(raw)
+            raw.contains(" ") || !raw.contains(".") -> searchUrlFor(raw)
             else -> "https://$raw"
         }
         openInActiveTab(url)
