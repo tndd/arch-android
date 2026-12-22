@@ -229,18 +229,21 @@ class MainActivity : Activity() {
     private lateinit var sidebar: LinearLayout
     private lateinit var addressEdit: EditText
     private lateinit var favBox: LinearLayout
+    private lateinit var spaceContentBox: LinearLayout
     private lateinit var spaceHeaderBox: LinearLayout
     private lateinit var pinnedBox: LinearLayout
+    private lateinit var spaceIndicatorBox: LinearLayout
     private lateinit var tabRecycler: RecyclerView
     private lateinit var tabAdapter: TabListAdapter
     private lateinit var adSwitch: Switch
     private lateinit var darkSwitch: Switch
-    private lateinit var fab: TextView
     private lateinit var settingsPage: LinearLayout
     private lateinit var historyPage: LinearLayout
     private lateinit var historyListBox: LinearLayout
+    private lateinit var historySearchEdit: EditText
     private lateinit var histTabHistory: TextView
     private lateinit var histTabArchive: TextView
+    private var historyQuery = ""
     private var historyMode = 0 // 0 = history, 1 = archive
     private lateinit var tabScrollWrap: FrameLayout
     private var openSwipeView: View? = null
@@ -695,7 +698,7 @@ class MainActivity : Activity() {
             textSize = 15f
             setTextColor(textMain)
             setHintTextColor(muted)
-            hint = "URL or host"
+            hint = "Search or enter URL..."
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_GO
             background = null
@@ -731,16 +734,26 @@ class MainActivity : Activity() {
         }
         bar.addView(favBox)
 
+        // Space content container: header + shelf + Clear + New Tab + flow.
+        // Sits below the fixed address pill and favorites grid so switching
+        // spaces slides only the space content, matching desktop Arc.
+        bar.clipChildren = false
+        spaceContentBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+
         // Space header (rebuilt from state)
         spaceHeaderBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        bar.addView(spaceHeaderBox)
+        spaceContentBox.addView(spaceHeaderBox)
 
         // Pinned rows (rebuilt from state)
         pinnedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bar.addView(pinnedBox)
+        spaceContentBox.addView(pinnedBox)
 
         // Divider with "Clear"
         val divider = LinearLayout(this).apply {
@@ -759,18 +772,31 @@ class MainActivity : Activity() {
             setPadding(dp(10), 0, 0, 0)
             setOnClickListener { clearUnpinnedTabs() }
         })
-        bar.addView(divider)
+        spaceContentBox.addView(divider)
 
-        // Tab list (v10: a RecyclerView, so a dragged row gets the
-        // framework's make-room animation and edge auto-scroll via
-        // ItemTouchHelper). The list area is wrapped in a FrameLayout
-        // so the "new tab" pill can float over its bottom end: it
-        // stays fixed while the list scrolls and overlaps the last
-        // visible row. (v5: the pill moved here from the page's bottom
-        // end, at the user's request.) Clipping is off up the chain so
-        // a dragged row can be drawn over the favorites grid above —
-        // dropping it there registers the favorite.
-        bar.clipChildren = false
+        // Desktop Arc-style "+ New Tab" row directly under the Clear divider,
+        // replacing the old floating blue button.
+        val newTabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setOnClickListener { addTab() }
+        }
+        newTabRow.addView(TextView(this).apply {
+            text = "+"
+            textSize = 20f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        })
+        newTabRow.addView(TextView(this).apply {
+            text = "New Tab"
+            textSize = 15f
+            setTextColor(muted)
+            setPadding(dp(11), 0, 0, 0)
+        })
+        spaceContentBox.addView(newTabRow)
+
         tabRecycler = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -784,25 +810,35 @@ class MainActivity : Activity() {
             clipChildren = false
             addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
         }
-        fab = TextView(this).apply {
-            text = "＋ 新しいタブ"
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = rounded(accent, 26)
-            elevation = dpF(6)
-            setPadding(dp(20), dp(13), dp(20), dp(13))
-            setOnClickListener { addTab() }
+        spaceContentBox.addView(tabScrollWrap)
+        bar.addView(spaceContentBox)
+
+        // Minimal desktop-Arc sidebar footer (no dock chrome, no bottom-right "+"):
+        // archive box icon on the left, pill/dot space indicators in the center.
+        val footer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply {
+                topMargin = dp(4)
+            }
         }
-        tabScrollWrap.addView(fab, FrameLayout.LayoutParams(-2, -2).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            rightMargin = dp(2)
-            bottomMargin = dp(10)
+        footer.addView(ArchiveBoxIconView().apply {
+            contentDescription = "履歴とアーカイブ"
+            setOnClickListener { openHistoryPageAnimated() }
+        }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         })
-        bar.addView(tabScrollWrap)
-        // No usage-hint text under the list (v8): screens carry no
-        // maker-voice explanations, per the user's standing rule.
+        spaceIndicatorBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnLongClickListener {
+                showSpaceChooser()
+                true
+            }
+        }
+        footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.CENTER
+        })
+        bar.addView(footer)
         return bar
     }
 
@@ -1196,6 +1232,127 @@ class MainActivity : Activity() {
                 start()
             }
         }
+    }
+
+    /** Desktop-Arc style archive box icon (lid + box + handle slit). */
+    private inner class ArchiveBoxIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val lidW = dpF(16)
+            val lidH = dpF(4)
+            val bodyW = dpF(14)
+            val bodyH = dpF(10)
+            val r = dpF(2)
+            // Top lid
+            canvas.drawRoundRect(
+                cx - lidW / 2f, cy - dpF(7),
+                cx + lidW / 2f, cy - dpF(7) + lidH,
+                r, r, paint
+            )
+            // Box body
+            canvas.drawRoundRect(
+                cx - bodyW / 2f, cy - dpF(3),
+                cx + bodyW / 2f, cy - dpF(3) + bodyH,
+                r, r, paint
+            )
+            // Center slit
+            canvas.drawLine(cx - dpF(3), cy + dpF(1), cx + dpF(3), cy + dpF(1), paint)
+        }
+    }
+
+    private fun blendColors(base: Int, tint: Int, ratio: Float): Int {
+        val r = ((Color.red(base) * (1f - ratio)) + (Color.red(tint) * ratio)).toInt().coerceIn(0, 255)
+        val g = ((Color.green(base) * (1f - ratio)) + (Color.green(tint) * ratio)).toInt().coerceIn(0, 255)
+        val b = ((Color.blue(base) * (1f - ratio)) + (Color.blue(tint) * ratio)).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun applySpaceThemeBackground() {
+        if (!::sidebar.isInitialized) return
+        val top = blendColors(sbBg, space.color, 0.14f)
+        val bottom = blendColors(sbBg2, space.color, 0.08f)
+        sidebar.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)
+        )
+    }
+
+    private fun rebuildSpaceIndicators() {
+        if (!::spaceIndicatorBox.isInitialized) return
+        spaceIndicatorBox.removeAllViews()
+        val curId = state.currentSpaceId
+        val curIdx = state.spaces.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+        state.spaces.forEachIndexed { idx, sp ->
+            val active = sp.id == curId
+            val pill = View(this).apply {
+                background = rounded(
+                    if (active) Color.argb(0xDC, 0xEC, 0xEE, 0xF6)
+                    else Color.argb(0x55, 0xA3, 0xA8, 0xC2),
+                    4
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    if (active) dp(22) else dp(7),
+                    dp(7)
+                ).apply {
+                    leftMargin = dp(4)
+                    rightMargin = dp(4)
+                }
+                contentDescription = sp.name
+                setOnClickListener {
+                    if (sp.id != state.currentSpaceId) {
+                        val dir = if (idx > curIdx) 1 else -1
+                        switchSpaceAnimated(sp, dir)
+                    } else {
+                        showSpaceChooser()
+                    }
+                }
+                setOnLongClickListener {
+                    showSpaceChooser()
+                    true
+                }
+            }
+            spaceIndicatorBox.addView(pill)
+        }
+    }
+
+    private fun switchSpaceAnimated(target: SpaceData, direction: Int) {
+        if (target.id == state.currentSpaceId) return
+        val w = (if (::spaceContentBox.isInitialized && spaceContentBox.width > 0) {
+            spaceContentBox.width
+        } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
+        val outX = if (direction >= 0) -w * 0.35f else w * 0.35f
+        val inX = if (direction >= 0) w * 0.35f else -w * 0.35f
+        spaceContentBox.animate().cancel()
+        spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
+            .withEndAction {
+                state.currentSpaceId = target.id
+                target.activeTab()?.let { loadUrlQuietly(it.url) }
+                saveState()
+                refreshSidebarDynamic()
+                spaceContentBox.translationX = inX
+                spaceContentBox.alpha = 0f
+                spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(170).start()
+            }
+            .start()
+    }
+
+    private fun openHistoryPageAnimated() {
+        historyPage.animate().cancel()
+        refreshHistoryPage()
+        historyPage.visibility = View.VISIBLE
+        hideKeyboard()
+        historyPage.translationX = -historyPageWidth()
+        historyOpen = true
+        historyPage.animate().translationX(0f).setDuration(200).start()
     }
 
     // ---- Space header -------------------------------------------------------
@@ -2435,10 +2592,12 @@ class MainActivity : Activity() {
         if (cur != null && !addressEdit.hasFocus()) {
             addressEdit.setText(Uri.parse(cur.url).host ?: cur.url)
         }
+        applySpaceThemeBackground()
         rebuildFavorites()
         rebuildSpaceHeader()
         rebuildPinned()
         rebuildTabList()
+        rebuildSpaceIndicators()
         syncSettingsSwitches()
     }
 
