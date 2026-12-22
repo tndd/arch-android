@@ -18,8 +18,8 @@ android {
         applicationId = "ai.muse.archproto"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.1-prototype.21"
+        versionCode = 22
+        versionName = "0.1-prototype.22"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

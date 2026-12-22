@@ -373,10 +373,15 @@ class GestureJourneyTest {
         )
     }
 
-    // ---- 3. Tab dragged onto the favorites grid registers (copy) ------------
+    // ---- 3. Tab dragged onto the favorites grid MOVES there (v22) ----------
+    // Until v21 this drop was a registration: the tile appeared
+    // and the tab stayed (a copy). The user reversed that rule —
+    // a drag carries the thing itself, so a tab carried onto the
+    // grid leaves the flow and lives on as a tile, the same shape
+    // as the tile trips in the other direction (tests 4, 8).
 
     @Test
-    fun tabDrag_ontoFavoritesGrid_registersFavorite_tabStays() {
+    fun tabDrag_ontoFavoritesGrid_movesTabToGrid_tabLeavesFlow() {
         resetAndLaunch()
         openSidebar()
 
@@ -389,11 +394,14 @@ class GestureJourneyTest {
         val src = rowCenter(1)
         longPressDrag(src.x, src.y, target.x, target.y)
 
-        val after = awaitState("favorite registered") { s ->
-            URL_MOON in favoriteUrls(s)
+        val after = awaitState("tab moved onto the grid") { s ->
+            URL_MOON in favoriteUrls(s) && URL_MOON !in tabUrls(s)
         }
         assertEquals(5, favoriteUrls(after).size)
-        assertTrue("the tab itself stays (a copy)", URL_MOON in tabUrls(after))
+        assertEquals(
+            "the tab left the flow: it IS the tile now",
+            4, tabUrls(after).size
+        )
     }
 
     // ---- 4. Favorite tile dragged onto the list moves (not a copy) ----------
@@ -609,15 +617,18 @@ class GestureJourneyTest {
         assertEquals(6, tabUrls(after).size)
     }
 
-    // ---- 9. Stocked row dragged onto the grid registers a tile (copy) -------
-    // The reverse trip: shelf → grid is a registration, so the
-    // stocked tab stays where it is and a tile appears. The shelf
-    // row starts its drag on vertical travel alone (horizontal is
-    // the swipe-reveal's), so the finger travels straight up the
-    // row's own x and releases over the grid.
+    // ---- 9. Stocked row dragged onto the grid MOVES there (v22) ------------
+    // The reverse trip, under the same rule as test 3: until v21
+    // this was a registration (the stocked tab stayed, a tile
+    // appeared); since v22 both directions of the grid trip are
+    // moves, so the stocked tab leaves the shelf and lives on as
+    // a tile. The shelf row starts its drag on vertical travel
+    // alone (horizontal is the swipe-reveal's), so the finger
+    // travels straight up the row's own x and releases over the
+    // grid.
 
     @Test
-    fun stockDrag_ontoGrid_registersTile_stockStays() {
+    fun stockDrag_ontoGrid_movesTabToGrid_stockLeaves() {
         resetAndLaunch()
         openSidebar()
 
@@ -626,13 +637,14 @@ class GestureJourneyTest {
         val target = Point(src.x, gmail.visibleBounds.centerY())
         pressMoveDrag(src.x, src.y, target.x, target.y)
 
-        val after = awaitState("stock registered as a tile, tab stays stocked") { s ->
-            URL_ARCH in favoriteUrls(s) &&
-                tabsOf(s).first { it.getString("url") == URL_ARCH }
-                    .optBoolean("pinned", false)
+        val after = awaitState("stock moved onto the grid") { s ->
+            URL_ARCH in favoriteUrls(s) && URL_ARCH !in tabUrls(s)
         }
         assertEquals(5, favoriteUrls(after).size)
-        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+        assertEquals(
+            "the tab is gone from the shelf: it IS the tile now",
+            4, tabUrls(after).size
+        )
     }
 
     // ---- 10-12. Stocked row dragged into the flow lands where it drops (v20) -
@@ -886,7 +898,9 @@ class GestureJourneyTest {
         resetAndLaunch()
         openSidebar()
 
-        // Create the folder from the space header's icon button.
+        // Create the folder from the folder icon at the left end
+        // of the Clear divider (v22; it sat in the space header
+        // until v21). Found by its content description either way.
         val folderButton = awaitObject("folder button") {
             device.findObject(By.desc("フォルダを作成"))
         }
@@ -924,6 +938,180 @@ class GestureJourneyTest {
         assertEquals("no tab is created or lost", 5, tabUrls(after).size)
     }
 
+    // ---- 18. Tile dragged onto another tile reorders the grid (v22 audit) --
+    // The grid's own reorder (v16) had no test at all until this
+    // audit — the path existed, but nothing pinned it, which is
+    // how a reorder can read as "still not there" on the device
+    // with no failing test anywhere. Dropping a tile on the RIGHT
+    // half of another tile lands it directly after that tile; the
+    // drop point is offset from the anchor's centre for the same
+    // reason as test 2's — exactly on the centre is the boundary
+    // between before and after, not a side.
+
+    @Test
+    fun tileDrag_ontoTile_reordersGrid() {
+        resetAndLaunch()
+        openSidebar()
+
+        val youtube = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.text("Gmail")) }
+        val src = Point(youtube.visibleBounds.centerX(), youtube.visibleBounds.centerY())
+        val dst = Point(
+            gmail.visibleBounds.centerX() + (40 * density).toInt(),
+            gmail.visibleBounds.centerY()
+        )
+        pressMoveDrag(src.x, src.y, dst.x, dst.y)
+
+        val after = awaitState("grid reordered") { s ->
+            favoriteUrls(s) == listOf(URL_GMAIL, URL_YOUTUBE, URL_GEMINI, URL_CLAUDE)
+        }
+        assertEquals(
+            listOf(URL_GMAIL, URL_YOUTUBE, URL_GEMINI, URL_CLAUDE),
+            favoriteUrls(after)
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    // ---- 19. Tile dragged onto an EMPTY grid cell moves to the end (v22) ---
+    // The grid pads itself to at least 2x2, so an under-full grid
+    // shows empty cells — drawn places in its geometry. Until v21
+    // they had no drop zone: a tile carried onto one flew home,
+    // and a reorder aimed at an empty cell read as the reorder
+    // not working. The empty cell names the grid's end. Setup:
+    // stocking the Gemini tile (test 8's trip) leaves three
+    // favorites and one empty cell at the grid's end; the YouTube
+    // tile dropped onto it takes the last place.
+
+    @Test
+    fun tileDrag_ontoEmptyCell_movesToGridEnd() {
+        resetAndLaunch()
+        openSidebar()
+
+        val gemini = awaitObject("Gemini tile") { device.findObject(By.text("Gemini")) }
+        val gSrc = Point(gemini.visibleBounds.centerX(), gemini.visibleBounds.centerY())
+        val shelf = stockRowCenter()
+        pressMoveDrag(gSrc.x, gSrc.y, shelf.x, shelf.y)
+        awaitState("gemini stocked, grid down to three") { s ->
+            favoriteUrls(s) == listOf(URL_YOUTUBE, URL_GMAIL, URL_CLAUDE)
+        }
+
+        val empty = awaitObject("empty grid cell") { device.findObject(By.text("＋")) }
+        val dst = Point(empty.visibleBounds.centerX(), empty.visibleBounds.centerY())
+        val youtube = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
+        val src = Point(youtube.visibleBounds.centerX(), youtube.visibleBounds.centerY())
+        pressMoveDrag(src.x, src.y, dst.x, dst.y)
+
+        val after = awaitState("tile moved to the grid end") { s ->
+            favoriteUrls(s) == listOf(URL_GMAIL, URL_CLAUDE, URL_YOUTUBE)
+        }
+        assertEquals(
+            listOf(URL_GMAIL, URL_CLAUDE, URL_YOUTUBE),
+            favoriteUrls(after)
+        )
+        assertEquals("no tab is created or lost", 6, tabUrls(after).size)
+    }
+
+    // ---- 20. Stocked row dragged onto another stocked row reorders it (v22) -
+    // The shelf's own reorder had no test either (the audit's
+    // third area). Setup stocks Moon (test 7's trip), so the
+    // shelf holds [Arch, Moon]; dragging Arch onto the LOWER
+    // half of Moon's row lands it directly after Moon. The
+    // verdict is the pinned order in the persisted state — the
+    // order the shelf renders and a cold start reloads.
+
+    @Test
+    fun stockDrag_ontoStockRow_reordersShelf() {
+        resetAndLaunch()
+        openSidebar()
+
+        val moonRow = rowCenter(1)
+        longPressDrag(moonRow.x, moonRow.y, stockRowCenter().x, stockRowCenter().y)
+        awaitState("moon stocked, shelf is [arch, moon]") { s ->
+            tabsOf(s).filter { it.optBoolean("pinned", false) }
+                .map { it.getString("url") } == listOf(URL_ARCH, URL_MOON)
+        }
+
+        val src = stockRowCenter()
+        val moonShelf = shelfRowCenterByText("Moon")
+        pressMoveDrag(
+            src.x, src.y,
+            moonShelf.x, moonShelf.y + (rowHPx * 0.3f).toInt()
+        )
+
+        val after = awaitState("shelf reordered") { s ->
+            tabsOf(s).filter { it.optBoolean("pinned", false) }
+                .map { it.getString("url") } == listOf(URL_MOON, URL_ARCH)
+        }
+        assertEquals(
+            listOf(URL_MOON, URL_ARCH),
+            tabsOf(after).filter { it.optBoolean("pinned", false) }
+                .map { it.getString("url") }
+        )
+        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+    }
+
+    // ---- 21. Flow reorder after round trips, read back cold (v22 audit) ----
+    // Test 14 pins a stock → flow landing after a round trip;
+    // this pins the FLOW's own reorder after the same
+    // contamination, then re-reads the verdict the way a cold
+    // start does: the activity is recreated with no data clear,
+    // so the state is loaded back from the persisted file.
+    // (saveState writes that file on every change, and every
+    // assertion in this suite reads the file, never memory —
+    // the file IS the restart's source.)
+
+    @Test
+    fun flowReorder_afterRoundTrip_persistsAcrossRecreate() {
+        resetAndLaunch()
+        openSidebar()
+
+        // The round trip (test 14's shape): Moon stocks, then
+        // returns to the head of the flow.
+        val moonRow = rowCenter(1)
+        longPressDrag(moonRow.x, moonRow.y, stockRowCenter().x, stockRowCenter().y)
+        awaitState("moon stocked") { s ->
+            tabsOf(s).first { it.getString("url") == URL_MOON }
+                .optBoolean("pinned", false)
+        }
+        val moonShelf = shelfRowCenterByText("Moon")
+        val top = rowCenter(0)
+        pressMoveDrag(moonShelf.x, moonShelf.y, top.x, top.y - (rowHPx * 0.3f).toInt())
+        awaitState("moon back at the flow head") { s ->
+            unpinnedUrls(s) == listOf(URL_MOON, URL_ORION, URL_GOOGLE, URL_ZIGZAG)
+        }
+
+        // The flow's own reorder, on the round-tripped state:
+        // drag the head row (Moon) down onto the third row.
+        val src = rowCenter(0)
+        val dst = rowCenter(2)
+        longPressDrag(src.x, src.y, dst.x, dst.y + (rowHPx * 0.3f).toInt())
+        val reordered = awaitState("flow reordered after the round trip") { s ->
+            unpinnedUrls(s) == listOf(URL_ORION, URL_GOOGLE, URL_MOON, URL_ZIGZAG)
+        }
+        assertEquals(
+            listOf(URL_ORION, URL_GOOGLE, URL_MOON, URL_ZIGZAG),
+            unpinnedUrls(reordered)
+        )
+
+        // Cold re-read: recreate the activity (no data clear) so
+        // the state comes back from the persisted file, and the
+        // reordered order must survive the reload.
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ctx.startActivity(intent)
+        assertTrue(
+            "app window reappeared after recreate",
+            device.wait(Until.hasObject(By.pkg(PKG).depth(0)), 15_000)
+        )
+        val cold = awaitState("state reloaded after recreate") { true }
+        assertEquals(
+            "the reorder survives a cold reload of the persisted state",
+            listOf(URL_ORION, URL_GOOGLE, URL_MOON, URL_ZIGZAG),
+            unpinnedUrls(cold)
+        )
+    }
+
     private companion object {
         const val PKG = "ai.muse.archproto"
         const val URL_ORION = "https://www.google.com/search?q=github+orion"
@@ -933,5 +1121,7 @@ class GestureJourneyTest {
         const val URL_CLAUDE = "https://claude.ai/"
         const val URL_GEMINI = "https://gemini.google.com/"
         const val URL_ARCH = "https://github.com/tndd/arch"
+        const val URL_YOUTUBE = "https://www.youtube.com/"
+        const val URL_GMAIL = "https://mail.google.com/"
     }
 }

@@ -158,7 +158,7 @@ jobs:
           # and its shell executor aborted.)
           # Every line below is its own `sh -c` (the runner executes
           # the script line by line), so each check is a single line;
-          # the final line is the verdict gate over all seventeen logs.
+          # the final line is the verdict gate over all twenty-one logs.
           script: |
             for i in 1 2 3; do ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace && break; sleep 30; done
             adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -169,7 +169,7 @@ jobs:
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_reordersList ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t2.log
             adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoFavoritesGrid_registersFavorite_tabStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t3.log
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoFavoritesGrid_movesTabToGrid_tabLeavesFlow ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t3.log
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#favoriteDrag_ontoList_movesToTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t4.log
             adb shell pm clear ai.muse.archproto
@@ -181,7 +181,7 @@ jobs:
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoShelf_stocksTile_tileConsumed ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t8.log
             adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoGrid_registersTile_stockStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t9.log
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoGrid_movesTabToGrid_stockLeaves ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t9.log
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoFlowTop_landsAtTop ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t10.log
             adb shell pm clear ai.muse.archproto
@@ -198,7 +198,15 @@ jobs:
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoFlowHead_emptyShelf_landsInFlowNotStock ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t16.log
             adb shell pm clear ai.muse.archproto
             adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoFolderHeader_filesTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t17.log
-            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log /tmp/gt/t7.log /tmp/gt/t8.log /tmp/gt/t9.log /tmp/gt/t10.log /tmp/gt/t11.log /tmp/gt/t12.log /tmp/gt/t13.log /tmp/gt/t14.log /tmp/gt/t15.log /tmp/gt/t16.log /tmp/gt/t17.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoTile_reordersGrid ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t18.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoEmptyCell_movesToGridEnd ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t19.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoStockRow_reordersShelf ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t20.log
+            adb shell pm clear ai.muse.archproto
+            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#flowReorder_afterRoundTrip_persistsAcrossRecreate ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t21.log
+            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log /tmp/gt/t7.log /tmp/gt/t8.log /tmp/gt/t9.log /tmp/gt/t10.log /tmp/gt/t11.log /tmp/gt/t12.log /tmp/gt/t13.log /tmp/gt/t14.log /tmp/gt/t15.log /tmp/gt/t16.log /tmp/gt/t17.log /tmp/gt/t18.log /tmp/gt/t19.log /tmp/gt/t20.log /tmp/gt/t21.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
 
       - name: Upload test logs
         if: always()

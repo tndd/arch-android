@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -19,7 +20,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -780,9 +780,24 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(4))
         }
+        // New-folder entry (v22): the line-drawn folder at the
+        // LEFT end of this divider bar — the horizontal bar that
+        // says "Clear", between the shelf above and the flow
+        // below. The user named this spot for it after the 📁
+        // emoji in the space header read as blatant; the glyph is
+        // FolderIconView, a thin outline in the sidebar's line
+        // language. Its click opens the name dialog, as the
+        // header button's did.
+        divider.addView(FolderIconView().apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
+            contentDescription = "フォルダを作成"
+            setOnClickListener { promptNewFolder() }
+        })
         divider.addView(View(this).apply {
             setBackgroundColor(line)
-            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f).apply {
+                leftMargin = dp(6)
+            }
         })
         divider.addView(TextView(this).apply {
             text = "Clear"
@@ -801,7 +816,7 @@ class MainActivity : Activity() {
         // visible row. (v5: the pill moved here from the page's bottom
         // end, at the user's request.) Clipping is off up the chain so
         // a dragged row can be drawn over the favorites grid above —
-        // dropping it there registers the favorite.
+        // dropping it there moves it onto the grid as a tile (v22).
         bar.clipChildren = false
         tabRecycler = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -955,6 +970,48 @@ class MainActivity : Activity() {
                 canvas.drawCircle(knobXs[i], ys[i], r, knobFill)
                 canvas.drawCircle(knobXs[i], ys[i], r, linePaint)
             }
+        }
+    }
+
+    /**
+     * The new-folder mark (v22): a folder drawn as a thin outline —
+     * the tab bump on the top-left shoulder, straight sides, no
+     * fill. It replaces the 📁 emoji that sat in the space header
+     * until v21: a stock emoji glyph in full colour shouted against
+     * the sidebar's own line language, so this follows the slider
+     * icon's (above): one muted stroke colour, round caps and
+     * joins, drawn on a Canvas. The button itself sits at the left
+     * end of the Clear divider, under the shelf (see buildSidebar).
+     */
+    private inner class FolderIconView : View(this) {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val x0 = w * 0.15f
+            val x1 = w * 0.85f
+            val tabTop = h * 0.24f
+            val shoulder = h * 0.40f
+            val bottom = h * 0.78f
+            val path = Path().apply {
+                moveTo(x0, shoulder)
+                lineTo(x0, tabTop)
+                lineTo(w * 0.40f, tabTop)
+                lineTo(w * 0.50f, shoulder)
+                lineTo(x1, shoulder)
+                lineTo(x1, bottom)
+                lineTo(x0, bottom)
+                close()
+            }
+            canvas.drawPath(path, stroke)
         }
     }
 
@@ -1183,36 +1240,12 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(2), dp(2), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        // New-folder entry (v20): an icon button directly left of
-        // the chevron, in the header row where the eye starts. It
-        // replaces the text row that used to sit at the very bottom
-        // of the tab list ("＋ フォルダを作成") — the list's footer
-        // is gone, and folder creation lives here as a picture, not
-        // a sentence. Its own click listener keeps the tap from
-        // falling through to the header's space chooser.
-        val folderButton = TextView(this).apply {
-            text = "📁"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(2), dp(2), dp(8))
-            contentDescription = "フォルダを作成"
-            setOnClickListener { promptNewFolder() }
-        }
-        spaceHeaderBox.addView(folderButton)
-        // The glyph's own box is a small target; widen the hit
-        // area without moving anything on screen (v21). The
-        // delegate rect is in the header's coordinates, so it is
-        // (re)installed once the button has been laid out. It
-        // reaches further up/down/left than right, where the
-        // chevron's share of the header tap (the space chooser)
-        // begins.
-        folderButton.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val hit = Rect(
-                v.left - dp(10), v.top - dp(14),
-                v.right + dp(4), v.bottom + dp(14)
-            )
-            spaceHeaderBox.touchDelegate = TouchDelegate(hit, v)
-        }
+        // Folder creation is NOT here (v22): it began as a text
+        // row at the list's end, moved here in v20 as a 📁 emoji
+        // button left of the chevron, and left again when the user
+        // found the emoji blatant and named its new home — the
+        // left end of the Clear divider under the shelf, where
+        // the button is built (see buildSidebar / FolderIconView).
         spaceHeaderBox.addView(TextView(this).apply {
             text = "⌄"
             textSize = 16f
@@ -1714,8 +1747,9 @@ class MainActivity : Activity() {
     //   left = archive) does not map onto ItemTouchHelper's dismiss
     //   model, so the rows keep a slim custom horizontal handler for
     //   that, as before.
-    // - Dropping a dragged row on the grid registers a tile, and on
-    //   the shelf stocks the tab: the verdicts are hit-tested from
+    // - Dropping a dragged row on the grid moves it there as a
+    //   tile (v22), and on the shelf stocks the tab: the verdicts
+    //   are hit-tested from
     //   the finger during the helper's draw passes, latched at
     //   finger-release, and carried out in clearView.
     // - What the user SEES being carried is not the row but a
@@ -2377,9 +2411,9 @@ class MainActivity : Activity() {
 
     /** Drop handling for a tab-list drag. Over the grid — judged by
      *  the verdict latched at finger-release, not by where the
-     *  settle animation left the row (v11) — the tab is registered
-     *  as a tile and the drag's reordering is discarded (the v8
-     *  rule). Over the shelf (v16, likewise latched) the tab is
+     *  settle animation left the row (v11) — the tab MOVES onto
+     *  the grid as a tile (moveTabToGrid, v22) and the drag's
+     *  reordering is discarded. Over the shelf (v16, likewise latched) the tab is
      *  stocked. Anywhere else, the adapter's final
      *  visual order becomes the tab order; the dragged tab alone
      *  changes folders, taking the folder of whatever ended up
@@ -2403,12 +2437,7 @@ class MainActivity : Activity() {
         if (dragged == null) return
         val tab = dragged.tab
         if (overFav) {
-            if (space.favorites.none { it.url == tab.url }) {
-                val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
-            }
-            saveState()
-            refreshSidebarDynamic()
+            moveTabToGrid(tab)
             return
         }
         if (overShelf) {
@@ -2615,15 +2644,17 @@ class MainActivity : Activity() {
     // long-press route). Flow rows keep the helper's long-press,
     // which is what their scrolling can coexist with.
     // Drop paths for a tab (ghost drags start from the shelf):
-    // on the grid (register a tile; the tab stays), on another row
-    // (reorder to that spot, taking that row's side and folder —
-    // crossing between the shelf and the flow moves the tab across),
-    // on a folder's header or body (un-stock, into it, at its end),
-    // on the flow area (un-stock, at the end).
+    // on the grid (MOVES: the tab leaves and lives on as a tile,
+    // v22), on another row (reorder to that spot, taking that
+    // row's side and folder — crossing between the shelf and the
+    // flow moves the tab across), on a folder's header or body
+    // (un-stock, into it, at its end), on the flow area
+    // (un-stock, at the end).
     // Drop paths for a tile: on another tile (reorder within the
-    // grid, v16), on the shelf (stocked: the tile is consumed and
-    // lives on as a stocked tab), on the flow (MOVES: the tile
-    // leaves the grid and opens as a new tab, v11).
+    // grid, v16), on an empty grid cell (to the grid's end, v22),
+    // on the shelf (stocked: the tile is consumed and lives on
+    // as a stocked tab), on the flow (MOVES: the tile leaves the
+    // grid and opens as a new tab, v11).
     // Nothing is drawn on the drop target (v19): the carried
     // element's morph and its landing flight into the exact slot
     // are the whole expression.
@@ -2755,7 +2786,7 @@ class MainActivity : Activity() {
     /** The grid cell a tile at [index] occupies, in screen coords.
      *  Computed from the grid's own geometry (two per row, 11dp
      *  gaps, 64dp tiles), so it also names cells past the current
-     *  last row — where a newly registered tile lands before the
+     *  last row — where a newly arrived tile lands before the
      *  rebuild grows the grid to hold it. */
     private fun gridSlotRect(index: Int): Rect? {
         if (!::favBox.isInitialized || favBox.width == 0) return null
@@ -3078,7 +3109,9 @@ class MainActivity : Activity() {
     /** Drop zones for a tile drag (v16): the other tiles (dropping
      *  on one reorders within the grid — this path did not exist
      *  before v16, so a tile could be picked up but had nowhere to
-     *  land inside its own grid), the shelf (dropping there stocks
+     *  land inside its own grid) and the grid's empty cells
+     *  (dropping on one moves the tile to the end, v22), the shelf
+     *  (dropping there stocks
      *  the tile), then the flow: its rows and folders are targets
      *  in their own right (v20 — a tile dropped into the flow takes
      *  the position it is dropped at, like every other drag; only
@@ -3094,8 +3127,16 @@ class MainActivity : Activity() {
             val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
             for (j in 0 until rowBox.childCount) {
                 val v = rowBox.getChildAt(j)
-                val f = v.tag as? FavoriteData ?: continue
+                val f = v.tag as? FavoriteData
                 if (f === dragged) continue
+                // An occupied cell (favItem set) reorders beside
+                // that tile; an EMPTY cell (favItem null — the
+                // grid pads itself to at least 2x2) is the grid's
+                // end: dropping there moves the tile to the last
+                // place (v22). Until v21 an empty cell had no zone
+                // at all, so a tile carried onto one flew home —
+                // and a reorder whose target cell was empty read
+                // as the reorder not working.
                 zones += DropZone(screenRect(v), zoneTile, null, null, v, f)
             }
         }
@@ -3202,7 +3243,8 @@ class MainActivity : Activity() {
 
     private fun buildTabZones(tab: TabData): List<DropZone> {
         val zones = mutableListOf<DropZone>()
-        // Grid first: dropping a tab here registers it as a tile.
+        // Grid first: dropping a tab here moves it onto the grid
+        // as a tile (v22).
         zones += DropZone(screenRect(favBox), zoneFav, null, null, favBox)
         // Rows before folders, so a folder's own child rows resolve
         // to a position inside that folder rather than its end. Both
@@ -3391,7 +3433,10 @@ class MainActivity : Activity() {
         zoneTile -> {
             val anchor = zone.favItem
             if (anchor == null) {
-                null
+                // Empty cell: the tile lands in the grid's last
+                // cell — the place it occupies once the move to
+                // the end has run (v22).
+                gridSlotRect(space.favorites.size - 1)?.let { it to 1f }
             } else {
                 // Simulate the reorder to name the final cell.
                 val order = space.favorites.toMutableList()
@@ -3460,15 +3505,24 @@ class MainActivity : Activity() {
                     executeTileReorder(fav, anchor, rawX, zone.rect)
                 }
             }
+            fav != null && zone != null && zone.kind == zoneTile -> {
+                // Dropped on an empty grid cell: the tile takes
+                // the grid's last place (v22, see buildFavZones).
+                landThen(favDropSlot(fav, zone, rawX, rawY)) {
+                    executeTileToEnd(fav)
+                }
+            }
             fav != null && zone != null -> {
                 // Dropping a tile on the flow MOVES it (v11): the
                 // favorite is consumed and lives on as a tab —
                 // "put it back", the same shape as reopening an
                 // archive entry. (It used to be copied, so the tile
-                // stayed behind.) The reverse drop (tab → grid, in
-                // executeTabDrop) stays a copy: there the tab is
-                // being put away, not moved, so the asymmetry is
-                // intended. The tab takes the position the tile was
+                // stayed behind.) The reverse drop (tab → grid) is
+                // a move too since v22: the tab leaves and lives on
+                // as a tile. (Until v21 the tab stayed behind as a
+                // registration — the drag system's one asymmetry,
+                // removed when the user reversed that rule.) The
+                // tab takes the position the tile was
                 // dropped at (v20): on a row, beside that row; on a
                 // folder, at its end; on the bare list area, at the
                 // flow's end. The ghost lands in that exact slot
@@ -3496,14 +3550,7 @@ class MainActivity : Activity() {
 
     private fun executeTabDrop(tab: TabData, zone: DropZone, rawY: Float) {
         when (zone.kind) {
-            zoneFav -> {
-                if (space.favorites.none { it.url == tab.url }) {
-                    val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                    space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
-                }
-                saveState()
-                refreshSidebarDynamic()
-            }
+            zoneFav -> moveTabToGrid(tab)
             zoneFolder -> {
                 val folder = zone.folder ?: return
                 val sp = space
@@ -3566,6 +3613,19 @@ class MainActivity : Activity() {
             if (rawX >= anchorRect.centerX()) insert += 1
             sp.favorites.add(insert, fav)
         }
+        saveState()
+        refreshSidebarDynamic()
+    }
+
+    /** Move a tile to the end of the grid (v22): the drop an
+     *  empty grid cell names. The padding cells are drawn places
+     *  in the grid's geometry, so a tile carried onto one lands
+     *  there — the last place — instead of flying home for want
+     *  of a zone, as it did until v21. */
+    private fun executeTileToEnd(fav: FavoriteData) {
+        val sp = space
+        if (!sp.favorites.remove(fav)) return
+        sp.favorites += fav
         saveState()
         refreshSidebarDynamic()
     }
@@ -4082,6 +4142,30 @@ class MainActivity : Activity() {
      *  is kept on the history page, from which it can be reopened. */
     private fun archiveTab(tab: TabData) {
         state.addArchive(tab.title.ifBlank { tab.url }, tab.url, System.currentTimeMillis())
+        removeTab(tab)
+    }
+
+    /** Move a tab onto the grid (v22): the tab leaves the flow /
+     *  the shelf and lives on as a tile. Until v21 this drop was a
+     *  registration — the tile appeared and the tab stayed behind —
+     *  but a drag carries the thing itself: what the hand moves
+     *  must leave the place it was picked up from, the same rule
+     *  the reverse trips (tile → flow, tile → shelf) have always
+     *  had. The user reversed the registration rule; the ★ swipe
+     *  BUTTON keeps its toggle semantics (toggleFavorite), being a
+     *  button — a decided outcome is a button's nature, not a
+     *  drag's. A tab whose URL already has a tile simply leaves:
+     *  it merges into that tile. The removal itself — and the
+     *  active tab's inheritance — is removeTab's, shared with
+     *  close and archive. Both drag paths land here: the list
+     *  drag in finishTabListDrag, the shelf drag in
+     *  executeTabDrop. */
+    private fun moveTabToGrid(tab: TabData) {
+        val sp = space
+        if (sp.favorites.none { it.url == tab.url }) {
+            val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+            sp.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
+        }
         removeTab(tab)
     }
 
