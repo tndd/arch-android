@@ -3792,40 +3792,107 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Back / forward through the WebView's own history (v9): the
-     * incoming page slides a short distance in the direction of
-     * travel — back brings the previous page in from the left (a
-     * rightward move), forward brings the next page in from the
-     * right — with a light fade over the same 200ms as the fade
-     * above, so the two read as one family. A partial slide only:
-     * a full-width one would drag a wide strip of the empty window
-     * background along with it. One WebView means the swap itself
-     * happens in place under the slide; a cached destination (the
-     * common case for back) paints fast enough to ride it.
+     * Safari-style back / forward transition: captures the outgoing
+     * page into a temporary ImageView snapshot so the two layers
+     * slide independently with a parallax reveal and soft edge shadow
+     * instead of translating a single fading WebView.
+     * - back: the snapshot slides out to the right while the WebView
+     *   (destination) slides in from slightly left (-28%) underneath.
+     * - forward: the snapshot slides slightly left (-28%) underneath
+     *   while the WebView (destination) slides in from the right.
      */
-    private fun animateNavSlide(backward: Boolean) {
-        val dist = pageWidth() * 0.35f
+    private var navSnapshotView: android.widget.ImageView? = null
+
+    private fun captureWebViewSnapshot(): android.graphics.Bitmap? {
+        val w = webView.width
+        val h = webView.height
+        if (w <= 0 || h <= 0) return null
+        return try {
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            webView.draw(canvas)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun animateNavSlide(backward: Boolean, snapshot: android.graphics.Bitmap?) {
+        val w = pageWidth().toFloat()
         webView.animate().cancel()
-        webView.translationX = if (backward) -dist else dist
-        webView.alpha = 0.55f
-        webView.animate().translationX(0f).alpha(1f).setDuration(200)
-            .withEndAction {
-                webView.translationX = 0f
-                webView.alpha = 1f
-            }
-            .start()
+        navSnapshotView?.let { old ->
+            old.animate().cancel()
+            root.removeView(old)
+            navSnapshotView = null
+        }
+        if (snapshot == null) {
+            val dist = w * 0.35f
+            webView.translationX = if (backward) -dist else dist
+            webView.alpha = 0.55f
+            webView.animate().translationX(0f).alpha(1f).setDuration(220)
+                .withEndAction {
+                    webView.translationX = 0f
+                    webView.alpha = 1f
+                }
+                .start()
+            return
+        }
+        val overlay = android.widget.ImageView(this).apply {
+            setImageBitmap(snapshot)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            elevation = if (backward) dpF(6) else 0f
+            isClickable = false
+        }
+        navSnapshotView = overlay
+        val webIndex = root.indexOfChild(webView).coerceAtLeast(0)
+        // Back: snapshot ABOVE webView so outgoing page slides off to reveal destination.
+        // Forward: snapshot BELOW webView so incoming page slides over the outgoing page.
+        val insertIndex = if (backward) webIndex + 1 else webIndex
+        root.addView(overlay, insertIndex, FrameLayout.LayoutParams(-1, -1))
+
+        val parallax = w * 0.28f
+        val duration = 260L
+        val interp = android.view.animation.DecelerateInterpolator()
+
+        if (backward) {
+            overlay.translationX = 0f
+            webView.translationX = -parallax
+            webView.alpha = 1f
+            overlay.animate().translationX(w).setDuration(duration).setInterpolator(interp).start()
+            webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+                .withEndAction {
+                    root.removeView(overlay)
+                    if (navSnapshotView === overlay) navSnapshotView = null
+                    snapshot.recycle()
+                }
+                .start()
+        } else {
+            overlay.translationX = 0f
+            webView.translationX = w
+            webView.alpha = 1f
+            overlay.animate().translationX(-parallax).setDuration(duration).setInterpolator(interp).start()
+            webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+                .withEndAction {
+                    root.removeView(overlay)
+                    if (navSnapshotView === overlay) navSnapshotView = null
+                    snapshot.recycle()
+                }
+                .start()
+        }
     }
 
     private fun goBackAnimated() {
         if (!webView.canGoBack()) return
+        val snap = captureWebViewSnapshot()
         webView.goBack()
-        animateNavSlide(backward = true)
+        animateNavSlide(backward = true, snapshot = snap)
     }
 
     private fun goForwardAnimated() {
         if (!webView.canGoForward()) return
+        val snap = captureWebViewSnapshot()
         webView.goForward()
-        animateNavSlide(backward = false)
+        animateNavSlide(backward = false, snapshot = snap)
     }
 
     /** Load a page as a consequence of tab management (a switch, a
