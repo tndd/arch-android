@@ -966,7 +966,7 @@ class MainActivity : Activity() {
             val card = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.argb(235, 0x13, 0x16, 0x2E), 16, line, strokeDp = 1)
+                background = rounded(Color.argb(242, 0x11, 0x13, 0x24), 20, Color.rgb(0x34, 0x39, 0x5E), strokeDp = 1)
                 setPadding(dp(18), dp(14), dp(18), dp(14))
                 elevation = dpF(14)
                 addView(SearchIconView(muted), LinearLayout.LayoutParams(dp(20), dp(20)).apply {
@@ -6223,11 +6223,11 @@ class MainActivity : Activity() {
         }
         commandBarCard = card
 
-        // Top input row (darker inset well for clear contrast against the card)
+        // Top input row (transparent inside the darker command bar card)
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(10), dp(10))
+            setPadding(dp(16), dp(12), dp(12), dp(12))
         }
         commandBarInputRow = inputRow
         inputRow.addView(SearchIconView(accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
@@ -6292,16 +6292,11 @@ class MainActivity : Activity() {
         }
         commandBarClearBtn = clearBtn
         inputRow.addView(clearBtn)
-        card.addView(inputRow, LinearLayout.LayoutParams(-1, -2).apply {
-            leftMargin = dp(8)
-            rightMargin = dp(8)
-            topMargin = dp(8)
-            bottomMargin = dp(6)
-        })
+        card.addView(inputRow, LinearLayout.LayoutParams(-1, -2))
 
         // Subtle divider between input and results
         card.addView(View(this).apply {
-            setBackgroundColor(Color.argb(55, 0xA3, 0xA8, 0xC2))
+            setBackgroundColor(Color.argb(65, 0xA3, 0xA8, 0xC2))
             layoutParams = LinearLayout.LayoutParams(-1, dp(1))
         })
 
@@ -6339,13 +6334,11 @@ class MainActivity : Activity() {
         commandBarOverlay.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topBg, botBg)
         )
-        val cardColor = blendColors(Color.rgb(0x23, 0x27, 0x4B), space.color, 0.07f)
-        val borderColor = blendColors(line, space.color, 0.25f)
+        val cardColor = blendColors(Color.rgb(0x11, 0x13, 0x24), space.color, 0.04f)
+        val borderColor = blendColors(Color.rgb(0x34, 0x39, 0x5E), space.color, 0.18f)
         commandBarCard.background = rounded(cardColor, 20, borderColor, strokeDp = 1)
         if (::commandBarInputRow.isInitialized) {
-            val inputBg = blendColors(Color.rgb(0x13, 0x16, 0x2E), space.color, 0.04f)
-            val inputBorder = blendColors(Color.rgb(0x2F, 0x35, 0x5C), space.color, 0.16f)
-            commandBarInputRow.background = rounded(inputBg, 14, inputBorder, strokeDp = 1)
+            commandBarInputRow.background = null
         }
     }
 
