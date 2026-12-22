@@ -229,18 +229,21 @@ class MainActivity : Activity() {
     private lateinit var sidebar: LinearLayout
     private lateinit var addressEdit: EditText
     private lateinit var favBox: LinearLayout
+    private lateinit var spaceContentBox: LinearLayout
     private lateinit var spaceHeaderBox: LinearLayout
     private lateinit var pinnedBox: LinearLayout
+    private lateinit var spaceIndicatorBox: LinearLayout
     private lateinit var tabRecycler: RecyclerView
     private lateinit var tabAdapter: TabListAdapter
     private lateinit var adSwitch: Switch
     private lateinit var darkSwitch: Switch
-    private lateinit var fab: TextView
     private lateinit var settingsPage: LinearLayout
     private lateinit var historyPage: LinearLayout
     private lateinit var historyListBox: LinearLayout
+    private lateinit var historySearchEdit: EditText
     private lateinit var histTabHistory: TextView
     private lateinit var histTabArchive: TextView
+    private var historyQuery = ""
     private var historyMode = 0 // 0 = history, 1 = archive
     private lateinit var tabScrollWrap: FrameLayout
     private var openSwipeView: View? = null
@@ -646,25 +649,12 @@ class MainActivity : Activity() {
             )
             setPadding(dp(16), dp(16), dp(16), dp(12))
             elevation = dpF(10)
-            // Leftward swipe on the sidebar itself closes it. The listener
-            // must consume the touch (return true): it only runs when no
-            // child took the DOWN (background, padding, gaps between
-            // tiles), and returning false there both lets the tap fall
-            // through to the scrim underneath — tapping the sidebar's own
-            // background closed it — and means the UP of a swipe-close
-            // gesture is never delivered here at all.
-            var dX = 0f; var dY = 0f
-            setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { dX = ev.x; dY = ev.y }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = ev.x - dX; val dy = ev.y - dY
-                        if (dx < -dpF(60) && abs(dx) > abs(dy) * 1.5f) closeSidebar()
-                    }
-                }
-                true
-            }
         }
+        // Axis-A horizontal swipe on the sidebar background itself:
+        // [History/Archive] <-> [Space 0] <-> [Space 1] ... <-> [Close].
+        // consumeDown = true keeps taps on empty sidebar background from
+        // falling through to the scrim behind it.
+        installSidebarHorizontalSwipe(bar, consumeDown = true)
 
         // Nav row: back / forward / reload / sidebar-close
         val nav = LinearLayout(this).apply {
@@ -695,7 +685,7 @@ class MainActivity : Activity() {
             textSize = 15f
             setTextColor(textMain)
             setHintTextColor(muted)
-            hint = "URL or host"
+            hint = "Search or enter URL..."
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_GO
             background = null
@@ -731,16 +721,26 @@ class MainActivity : Activity() {
         }
         bar.addView(favBox)
 
+        // Space content container: header + shelf + Clear + New Tab + flow.
+        // Sits below the fixed address pill and favorites grid so switching
+        // spaces slides only the space content, matching desktop Arc.
+        bar.clipChildren = false
+        spaceContentBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+
         // Space header (rebuilt from state)
         spaceHeaderBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        bar.addView(spaceHeaderBox)
+        spaceContentBox.addView(spaceHeaderBox)
 
         // Pinned rows (rebuilt from state)
         pinnedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bar.addView(pinnedBox)
+        spaceContentBox.addView(pinnedBox)
 
         // Divider with "Clear"
         val divider = LinearLayout(this).apply {
@@ -759,18 +759,31 @@ class MainActivity : Activity() {
             setPadding(dp(10), 0, 0, 0)
             setOnClickListener { clearUnpinnedTabs() }
         })
-        bar.addView(divider)
+        spaceContentBox.addView(divider)
 
-        // Tab list (v10: a RecyclerView, so a dragged row gets the
-        // framework's make-room animation and edge auto-scroll via
-        // ItemTouchHelper). The list area is wrapped in a FrameLayout
-        // so the "new tab" pill can float over its bottom end: it
-        // stays fixed while the list scrolls and overlaps the last
-        // visible row. (v5: the pill moved here from the page's bottom
-        // end, at the user's request.) Clipping is off up the chain so
-        // a dragged row can be drawn over the favorites grid above —
-        // dropping it there registers the favorite.
-        bar.clipChildren = false
+        // Desktop Arc-style "+ New Tab" row directly under the Clear divider,
+        // replacing the old floating blue button.
+        val newTabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setOnClickListener { addTab() }
+        }
+        newTabRow.addView(TextView(this).apply {
+            text = "+"
+            textSize = 20f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        })
+        newTabRow.addView(TextView(this).apply {
+            text = "New Tab"
+            textSize = 15f
+            setTextColor(muted)
+            setPadding(dp(11), 0, 0, 0)
+        })
+        spaceContentBox.addView(newTabRow)
+
         tabRecycler = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -784,25 +797,50 @@ class MainActivity : Activity() {
             clipChildren = false
             addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
         }
-        fab = TextView(this).apply {
-            text = "＋ 新しいタブ"
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = rounded(accent, 26)
-            elevation = dpF(6)
-            setPadding(dp(20), dp(13), dp(20), dp(13))
-            setOnClickListener { addTab() }
+        spaceContentBox.addView(tabScrollWrap)
+        bar.addView(spaceContentBox)
+
+        // Attach the same Axis-A horizontal swipe to empty areas inside
+        // the list, divider, new-tab row, and footer so swiping any empty
+        // space on the sidebar drives [History <-> Spaces <-> Close].
+        installSidebarHorizontalSwipe(tabRecycler, consumeDown = false)
+        installSidebarHorizontalSwipe(divider, consumeDown = false)
+        installSidebarHorizontalSwipe(newTabRow, consumeDown = false)
+
+        // Minimal desktop-Arc sidebar footer:
+        // left = archive box, center = space indicators (hidden when only 1 space),
+        // right = "+" to add a new space.
+        val footer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply {
+                topMargin = dp(4)
+            }
         }
-        tabScrollWrap.addView(fab, FrameLayout.LayoutParams(-2, -2).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            rightMargin = dp(2)
-            bottomMargin = dp(10)
+        installSidebarHorizontalSwipe(footer, consumeDown = false)
+        footer.addView(ArchiveBoxIconView().apply {
+            contentDescription = "履歴とアーカイブ"
+            setOnClickListener { openHistoryPageAnimated() }
+        }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         })
-        bar.addView(tabScrollWrap)
-        // No usage-hint text under the list (v8): screens carry no
-        // maker-voice explanations, per the user's standing rule.
+        spaceIndicatorBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.CENTER
+        })
+        footer.addView(TextView(this).apply {
+            text = "+"
+            textSize = 22f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            contentDescription = "スペースを追加"
+            setOnClickListener { promptNewSpace() }
+        }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        })
+        bar.addView(footer)
         return bar
     }
 
@@ -948,7 +986,7 @@ class MainActivity : Activity() {
     private fun rebuildFavorites() {
         if (!uiReady) return
         favBox.removeAllViews()
-        val favs = space.favorites
+        val favs = state.favorites
         // At least the 2x2 grid of the mock; extra favorites wrap to more rows.
         val slots = if (favs.size <= 4) 4 else favs.size + (favs.size % 2)
         var i = 0
@@ -1059,7 +1097,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(fav.name)
             .setItems(arrayOf("グリッドから外す")) { _, _ ->
-                space.favorites.remove(fav)
+                state.favorites.remove(fav)
                 saveState()
                 rebuildFavorites()
             }
@@ -1198,6 +1236,126 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Desktop-Arc style archive box icon (lid + box + handle slit). */
+    private inner class ArchiveBoxIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val lidW = dpF(16)
+            val lidH = dpF(4)
+            val bodyW = dpF(14)
+            val bodyH = dpF(10)
+            val r = dpF(2)
+            // Top lid
+            canvas.drawRoundRect(
+                cx - lidW / 2f, cy - dpF(7),
+                cx + lidW / 2f, cy - dpF(7) + lidH,
+                r, r, paint
+            )
+            // Box body
+            canvas.drawRoundRect(
+                cx - bodyW / 2f, cy - dpF(3),
+                cx + bodyW / 2f, cy - dpF(3) + bodyH,
+                r, r, paint
+            )
+            // Center slit
+            canvas.drawLine(cx - dpF(3), cy + dpF(1), cx + dpF(3), cy + dpF(1), paint)
+        }
+    }
+
+    private fun blendColors(base: Int, tint: Int, ratio: Float): Int {
+        val r = ((Color.red(base) * (1f - ratio)) + (Color.red(tint) * ratio)).toInt().coerceIn(0, 255)
+        val g = ((Color.green(base) * (1f - ratio)) + (Color.green(tint) * ratio)).toInt().coerceIn(0, 255)
+        val b = ((Color.blue(base) * (1f - ratio)) + (Color.blue(tint) * ratio)).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun applySpaceThemeBackground() {
+        if (!::sidebar.isInitialized) return
+        val top = blendColors(sbBg, space.color, 0.14f)
+        val bottom = blendColors(sbBg2, space.color, 0.08f)
+        sidebar.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)
+        )
+    }
+
+    private fun rebuildSpaceIndicators() {
+        if (!::spaceIndicatorBox.isInitialized) return
+        spaceIndicatorBox.removeAllViews()
+        if (state.spaces.size <= 1) {
+            spaceIndicatorBox.visibility = View.GONE
+            return
+        }
+        spaceIndicatorBox.visibility = View.VISIBLE
+        val curId = state.currentSpaceId
+        val curIdx = state.spaces.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+        state.spaces.forEachIndexed { idx, sp ->
+            val active = sp.id == curId
+            val pill = View(this).apply {
+                background = rounded(
+                    if (active) Color.argb(0xDC, 0xEC, 0xEE, 0xF6)
+                    else Color.argb(0x55, 0xA3, 0xA8, 0xC2),
+                    4
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    if (active) dp(22) else dp(7),
+                    dp(7)
+                ).apply {
+                    leftMargin = dp(4)
+                    rightMargin = dp(4)
+                }
+                contentDescription = sp.name
+                setOnClickListener {
+                    if (sp.id != state.currentSpaceId) {
+                        val dir = if (idx > curIdx) 1 else -1
+                        switchSpaceAnimated(sp, dir)
+                    }
+                }
+            }
+            spaceIndicatorBox.addView(pill)
+        }
+    }
+
+    private fun switchSpaceAnimated(target: SpaceData, direction: Int) {
+        if (target.id == state.currentSpaceId) return
+        val w = (if (::spaceContentBox.isInitialized && spaceContentBox.width > 0) {
+            spaceContentBox.width
+        } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
+        val outX = if (direction >= 0) -w * 0.35f else w * 0.35f
+        val inX = if (direction >= 0) w * 0.35f else -w * 0.35f
+        spaceContentBox.animate().cancel()
+        spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
+            .withEndAction {
+                state.currentSpaceId = target.id
+                target.activeTab()?.let { loadUrlQuietly(it.url) }
+                saveState()
+                refreshSidebarDynamic()
+                spaceContentBox.translationX = inX
+                spaceContentBox.alpha = 0f
+                spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(170).start()
+            }
+            .start()
+    }
+
+    private fun openHistoryPageAnimated() {
+        historyPage.animate().cancel()
+        refreshHistoryPage()
+        historyPage.visibility = View.VISIBLE
+        hideKeyboard()
+        historyPage.translationX = -historyPageWidth()
+        historyOpen = true
+        historyPage.animate().translationX(0f).setDuration(200).start()
+    }
+
     // ---- Space header -------------------------------------------------------
     private fun rebuildSpaceHeader() {
         if (!uiReady) return
@@ -1205,7 +1363,7 @@ class MainActivity : Activity() {
         spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
         spaceHeaderBox.setOnClickListener { toggleStockSection() }
         spaceHeaderBox.setOnLongClickListener {
-            showSpaceChooser()
+            showSpaceManageMenu()
             true
         }
         spaceHeaderBox.addView(View(this).apply {
@@ -1239,6 +1397,69 @@ class MainActivity : Activity() {
         }
         spaceChevronView = chevron
         spaceHeaderBox.addView(chevron)
+    }
+
+    private fun showSpaceManageMenu() {
+        val current = space
+        val items = mutableListOf("スペース名を変更")
+        if (state.spaces.size > 1) items += "このスペースを削除"
+        AlertDialog.Builder(this)
+            .setTitle(current.name)
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "スペース名を変更" -> promptRenameSpace(current)
+                    "このスペースを削除" -> confirmDeleteCurrentSpace(current)
+                }
+            }
+            .show()
+    }
+
+    private fun promptRenameSpace(target: SpaceData) {
+        val input = EditText(this).apply {
+            setText(target.name)
+            setSelection(target.name.length)
+            hint = "スペース名"
+            isSingleLine = true
+            setTextColor(textMain)
+            setHintTextColor(muted)
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("スペース名を変更")
+            .setView(wrap)
+            .setPositiveButton("保存") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    target.name = name
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun confirmDeleteCurrentSpace(target: SpaceData) {
+        if (state.spaces.size <= 1) return
+        AlertDialog.Builder(this)
+            .setTitle("スペースを削除")
+            .setMessage("「${target.name}」を削除しますか？")
+            .setPositiveButton("削除") { _, _ ->
+                val idx = state.spaces.indexOf(target)
+                if (idx >= 0 && state.spaces.size > 1) {
+                    state.spaces.removeAt(idx)
+                    val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
+                    state.currentSpaceId = next.id
+                    next.activeTab()?.let { loadUrlQuietly(it.url) }
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun showSpaceChooser() {
@@ -1396,15 +1617,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4 + indent * 14), 0, dp(4), 0)
-            background = if (isActive) rounded(tileSel, 10) else rounded(rowFace, 10)
+            background = if (isActive) rounded(tileSel, 10) else null
+            tag = tab
             translationX = 0f
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
             }
-            // installRowSwipe arms the drag from the framework
-            // long-press listener (v11): the press turns into a drag
-            // once the finger moves, or the menu on a stationary
-            // release.
         }
         row.addView(faviconDot(tab.url))
         row.addView(TextView(this).apply {
@@ -1427,23 +1645,16 @@ class MainActivity : Activity() {
             })
         }
 
-        // The wrap itself carries the flat face color (no filler view)
-        // and a fixed height of tabRowH; the archive button, the action
-        // layer, and the row face all take that same height, so the
-        // under-layers exist only within the row's own band and can
-        // never spill past it, whatever the parent measures.
         val wrap = FrameLayout(this).apply {
-            setBackgroundColor(rowFace)
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
         }
         if (!tab.pinned) {
-            // Archive button under the row's right end, revealed by a
-            // left swipe. A plain labeled button of the same height;
-            // tapping it archives the tab (see archiveTab).
             val archiveBtn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = rounded(archiveSlate, 10)
+                visibility = View.INVISIBLE
                 setOnClickListener { archiveTab(tab) }
             }
             archiveBtn.addView(TextView(this).apply {
@@ -1458,9 +1669,10 @@ class MainActivity : Activity() {
                 gravity = Gravity.END
             })
         }
-        val isFav = space.favorites.any { it.url == tab.url }
+        val isFav = state.favorites.any { it.url == tab.url }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            visibility = View.INVISIBLE
             addView(swipeActionButton("📌", if (tab.pinned) "外す" else "ストック", tileSel) {
                 togglePin(tab)
             })
@@ -1501,8 +1713,39 @@ class MainActivity : Activity() {
         return box
     }
 
+    private fun rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
+
+    private fun isFaceActiveTab(face: View): Boolean {
+        val tab = (face.tag as? TabData)
+            ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
+        return tab != null && space.activeTab()?.id == tab.id
+    }
+
+    /** Show/hide the swipe action layers behind [face]. Keeping them
+     *  INVISIBLE while closed lets inactive rows stay completely
+     *  transparent so no dark box shows against the themed sidebar. */
+    private fun setRowSwipeLayersVisible(face: View, visible: Boolean) {
+        val wrap = face.parent as? ViewGroup
+        if (wrap != null) {
+            for (i in 0 until wrap.childCount) {
+                val child = wrap.getChildAt(i)
+                if (child !== face) {
+                    child.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                }
+            }
+        }
+        val active = isFaceActiveTab(face)
+        face.background = when {
+            active -> rounded(tileSel, 10)
+            visible -> rounded(rowOpaqueSwipeColor(), 10)
+            else -> null
+        }
+    }
+
     private fun closeSwipeRow(v: View) {
-        v.animate().translationX(0f).setDuration(160).start()
+        v.animate().translationX(0f).setDuration(160)
+            .withEndAction { setRowSwipeLayersVisible(v, false) }
+            .start()
         if (openSwipeView === v) openSwipeView = null
     }
 
@@ -1585,6 +1828,7 @@ class MainActivity : Activity() {
                             v.cancelLongPress()
                             if (v.translationX != 0f) {
                                 v.translationX = 0f
+                                setRowSwipeLayersVisible(v, false)
                                 if (openSwipeView === v) openSwipeView = null
                             }
                             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -1598,6 +1842,7 @@ class MainActivity : Activity() {
                                     decided = true; horizontal = true
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    setRowSwipeLayersVisible(v, true)
                                 }
                             }
                             if (horizontal) {
@@ -1848,14 +2093,15 @@ class MainActivity : Activity() {
             if (openSwipeView === face) openSwipeView = null
             face.translationX = 0f
             val isActive = space.activeTab()?.id == t.id
-            face.background = if (isActive) rounded(tileSel, 10) else rounded(rowFace, 10)
+            face.background = if (isActive) rounded(tileSel, 10) else null
+            setRowSwipeLayersVisible(face, false)
             face.setPadding(dp(4 + indent * 14), 0, dp(4), 0)
             titleText.text = t.title.ifBlank { t.url }
             titleText.setTextColor(if (isActive) textMain else muted)
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favLabel.text =
-                if (space.favorites.any { it.url == t.url }) "外す" else "グリッド"
+                if (state.favorites.any { it.url == t.url }) "外す" else "グリッド"
         }
     }
 
@@ -1865,7 +2111,7 @@ class MainActivity : Activity() {
      *  through the wrap's tag, so recycling needs no rewiring. */
     private fun createTabRowView(): FrameLayout {
         val wrap = FrameLayout(this).apply {
-            setBackgroundColor(rowFace)
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
         }
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
@@ -1874,6 +2120,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = rounded(archiveSlate, 10)
+            visibility = View.INVISIBLE
             setOnClickListener { holder()?.tab?.let { archiveTab(it) } }
         }
         archiveBtn.addView(TextView(this).apply {
@@ -1890,6 +2137,7 @@ class MainActivity : Activity() {
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            visibility = View.INVISIBLE
             addView(swipeActionButton("📌", "ストック", tileSel) {
                 holder()?.tab?.let { togglePin(it) }
             })
@@ -2020,6 +2268,7 @@ class MainActivity : Activity() {
                                 decided = true; horizontal = true
                                 v.cancelLongPress()
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
+                                setRowSwipeLayersVisible(v, true)
                             }
                             if (horizontal) {
                                 v.translationX =
@@ -2315,11 +2564,11 @@ class MainActivity : Activity() {
         if (overFav) {
             val insertAt = favInsertIdx
             resetAllDisplacements()
-            if (space.favorites.none { it.url == tab.url }) {
+            if (state.favorites.none { it.url == tab.url }) {
                 val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
                 val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                val pos = (insertAt ?: space.favorites.size).coerceIn(0, space.favorites.size)
-                space.favorites.add(pos, entry)
+                val pos = (insertAt ?: state.favorites.size).coerceIn(0, state.favorites.size)
+                state.favorites.add(pos, entry)
             }
             saveState()
             refreshSidebarDynamic()
@@ -2435,10 +2684,12 @@ class MainActivity : Activity() {
         if (cur != null && !addressEdit.hasFocus()) {
             addressEdit.setText(Uri.parse(cur.url).host ?: cur.url)
         }
+        applySpaceThemeBackground()
         rebuildFavorites()
         rebuildSpaceHeader()
         rebuildPinned()
         rebuildTabList()
+        rebuildSpaceIndicators()
         syncSettingsSwitches()
     }
 
@@ -2455,11 +2706,11 @@ class MainActivity : Activity() {
     }
 
     private fun toggleFavorite(tab: TabData) {
-        if (space.favorites.any { it.url == tab.url }) {
-            space.favorites.removeAll { it.url == tab.url }
+        if (state.favorites.any { it.url == tab.url }) {
+            state.favorites.removeAll { it.url == tab.url }
         } else {
             val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-            space.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
+            state.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url)
         }
         saveState()
         refreshSidebarDynamic()
@@ -2467,7 +2718,7 @@ class MainActivity : Activity() {
 
     // ---- Tab long-press menu ---------------------------------------------------
     private fun showTabMenu(tab: TabData) {
-        val isFav = space.favorites.any { it.url == tab.url }
+        val isFav = state.favorites.any { it.url == tab.url }
         val items = mutableListOf<String>()
         items += if (tab.pinned) "ストックを外す" else "ストックする"
         items += if (isFav) "グリッドから外す" else "グリッドに追加"
@@ -3355,13 +3606,13 @@ class MainActivity : Activity() {
                 executeTileReorder(fav, favTargetIdx)
             }
             fav != null && zone != null && zone.kind == zoneTile && zone.favItem != null -> {
-                val anchorIdx = space.favorites.indexOf(zone.favItem)
+                val anchorIdx = state.favorites.indexOf(zone.favItem)
                 if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
             }
             fav != null && zone != null -> {
                 // Dropping a tile on the list MOVES it (v11): the
                 // favorite is consumed and lives on as the new tab.
-                space.favorites.remove(fav)
+                state.favorites.remove(fav)
                 saveState()
                 addTabWithUrl(fav.url, fav.name)
             }
@@ -3383,11 +3634,11 @@ class MainActivity : Activity() {
     ) {
         when (zone.kind) {
             zoneFav -> {
-                if (space.favorites.none { it.url == tab.url }) {
+                if (state.favorites.none { it.url == tab.url }) {
                     val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
                     val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                    val pos = (favTargetIdx ?: space.favorites.size).coerceIn(0, space.favorites.size)
-                    space.favorites.add(pos, entry)
+                    val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
+                    state.favorites.add(pos, entry)
                 }
                 saveState()
                 refreshSidebarDynamic()
@@ -3463,13 +3714,12 @@ class MainActivity : Activity() {
     /** Reorder within the grid: the dragged tile lands at the exact
      *  slot index that opened while dragging. */
     private fun executeTileReorder(fav: FavoriteData, targetIndex: Int) {
-        val sp = space
-        val from = sp.favorites.indexOf(fav)
+        val from = state.favorites.indexOf(fav)
         if (from < 0) return
-        val dest = targetIndex.coerceIn(0, sp.favorites.lastIndex)
+        val dest = targetIndex.coerceIn(0, state.favorites.lastIndex)
         if (from == dest) return
-        sp.favorites.removeAt(from)
-        sp.favorites.add(dest, fav)
+        state.favorites.removeAt(from)
+        state.favorites.add(dest, fav)
         saveState()
         refreshSidebarDynamic()
     }
@@ -3484,7 +3734,7 @@ class MainActivity : Activity() {
             existing != null -> {
                 existing.pinned = true
                 existing.folderId = null
-                sp.favorites.remove(fav)
+                state.favorites.remove(fav)
                 if (insertIndex != null) {
                     val pinnedNow = sp.tabs.filter { it.pinned && it.id != existing.id }.toMutableList()
                     pinnedNow.add(insertIndex.coerceIn(0, pinnedNow.size), existing)
@@ -3504,7 +3754,7 @@ class MainActivity : Activity() {
                 sp.tabs.addAll(pinnedNow)
                 sp.tabs.addAll(rest)
                 if (sp.activeTab() == null) sp.activeTabId = tab.id
-                sp.favorites.remove(fav)
+                state.favorites.remove(fav)
             }
         }
         saveState()
@@ -3534,6 +3784,140 @@ class MainActivity : Activity() {
     /** True once a history drag has committed (or an exit is due);
      *  guards the exit animation against double starts. */
     private var historyOpen = false
+
+    /**
+     * Unified Axis-A horizontal swipe on any empty surface of the sidebar:
+     *   [ History / Archive ]  <->  [ Space 0 ]  <->  [ Space 1 ] ...  <->  [ Close ]
+     * - Rightward from Space 0: tracks the history page in from the left.
+     * - Rightward from Space N (N > 0): tracks toward Space N-1.
+     * - Leftward from Space N (N < last): tracks toward Space N+1.
+     * - Leftward from the last space: tracks the sidebar closed.
+     */
+    private fun installSidebarHorizontalSwipe(target: View, consumeDown: Boolean) {
+        var downRawX = 0f
+        var downRawY = 0f
+        // 0 undecided, 1 history drag, 2 space prev, 3 space next, 4 close sidebar, 5 dead
+        var mode = 0
+        var activeSpaceIdx = 0
+
+        fun finishOrCancel(dx: Float) {
+            val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+            when (mode) {
+                1 -> finishHistoryDrag(dx)
+                2 -> {
+                    val threshold = minOf(w * 0.25f, dpF(80))
+                    if (dx >= threshold && activeSpaceIdx > 0) {
+                        switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
+                    } else {
+                        spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    }
+                }
+                3 -> {
+                    val threshold = minOf(w * 0.25f, dpF(80))
+                    if (-dx >= threshold && activeSpaceIdx < state.spaces.lastIndex) {
+                        switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
+                    } else {
+                        spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    }
+                }
+                4 -> {
+                    val threshold = minOf(w * 0.25f, dpF(70))
+                    if (-dx >= threshold) {
+                        closeSidebar()
+                    } else {
+                        sidebar.animate().translationX(0f).setDuration(150).start()
+                    }
+                }
+            }
+            mode = 0
+        }
+
+        target.setOnTouchListener { _, ev ->
+            if (dragInProgress) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY
+                    mode = 0
+                    activeSpaceIdx = state.spaces.indexOfFirst { it.id == state.currentSpaceId }
+                        .coerceAtLeast(0)
+                    consumeDown
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    val wasTracking = mode in 1..4
+                    if (wasTracking) finishOrCancel(0f)
+                    mode = 5
+                    wasTracking || consumeDown
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    when (mode) {
+                        0 -> when {
+                            abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
+                                if (dx > 0) {
+                                    if (activeSpaceIdx == 0) {
+                                        mode = 1
+                                        beginHistoryDrag()
+                                        applyHistoryDrag(dx)
+                                    } else {
+                                        mode = 2
+                                        spaceContentBox.animate().cancel()
+                                        spaceContentBox.translationX = dx * 0.65f
+                                    }
+                                } else {
+                                    if (activeSpaceIdx < state.spaces.lastIndex) {
+                                        mode = 3
+                                        spaceContentBox.animate().cancel()
+                                        spaceContentBox.translationX = dx * 0.65f
+                                    } else {
+                                        mode = 4
+                                        sidebar.animate().cancel()
+                                        sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                                    }
+                                }
+                                true
+                            }
+                            abs(dy) > dpF(12) -> {
+                                mode = 5
+                                consumeDown
+                            }
+                            else -> consumeDown
+                        }
+                        1 -> {
+                            applyHistoryDrag(dx)
+                            true
+                        }
+                        2 -> {
+                            spaceContentBox.translationX = dx.coerceAtLeast(0f) * 0.65f
+                            true
+                        }
+                        3 -> {
+                            spaceContentBox.translationX = dx.coerceAtMost(0f) * 0.65f
+                            true
+                        }
+                        4 -> {
+                            sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                            true
+                        }
+                        else -> consumeDown
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasTracking = mode in 1..4
+                    if (wasTracking) {
+                        val finalDx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            ev.rawX - downRawX
+                        } else 0f
+                        finishOrCancel(finalDx)
+                    } else {
+                        mode = 0
+                    }
+                    wasTracking || consumeDown
+                }
+                else -> consumeDown
+            }
+        }
+    }
 
     private fun installPillSwipe(target: View) {
         var downRawX = 0f
@@ -3628,6 +4012,62 @@ class MainActivity : Activity() {
             .start()
     }
 
+    /** Leftward finger-tracked swipe on the history page slides it back
+     *  to the left, returning seamlessly to Space 0 along Axis A. */
+    private fun installHistoryDismissSwipe(target: View, consumeDown: Boolean) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var mode = 0 // 0 undecided, 1 dismissing, 2 dead
+        target.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY; mode = 0
+                    consumeDown
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    when (mode) {
+                        0 -> when {
+                            dx < -dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
+                                mode = 1
+                                hideKeyboard()
+                                historyPage.animate().cancel()
+                                historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
+                                true
+                            }
+                            abs(dy) > dpF(12) || dx > dpF(12) -> {
+                                mode = 2
+                                consumeDown
+                            }
+                            else -> consumeDown
+                        }
+                        1 -> {
+                            historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
+                            true
+                        }
+                        else -> consumeDown
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasDismissing = mode == 1
+                    mode = 0
+                    if (wasDismissing) {
+                        val dx = if (ev.actionMasked == MotionEvent.ACTION_UP) ev.rawX - downRawX else 0f
+                        val threshold = minOf(historyPageWidth() * 0.25f, dpF(90))
+                        if (-dx >= threshold) {
+                            slideHistoryOut()
+                        } else {
+                            historyPage.animate().translationX(0f).setDuration(150).start()
+                        }
+                        true
+                    } else consumeDown
+                }
+                else -> consumeDown
+            }
+        }
+    }
+
     private fun buildHistoryPage(): LinearLayout {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3637,41 +4077,82 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(12))
             elevation = dpF(12)
             visibility = View.GONE
-            // Consume every touch the page's own controls do not take
-            // (same lesson as the settings page in v7).
-            setOnTouchListener { _, _ -> true }
         }
+        // Consume touches on background and allow left-swipe back to sidebar.
+        installHistoryDismissSwipe(page, consumeDown = true)
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(12))
         }
-        header.addView(navButton("‹") { hideHistoryPage() })
         header.addView(TextView(this).apply {
-            text = "履歴"
-            textSize = 17f
+            text = "ライブラリ"
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
-            setPadding(dp(6), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
+        header.addView(navButton("›") { hideHistoryPage() })
         page.addView(header)
 
+        // Inline search pill matching the sidebar address pill
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(tile, 12)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        }
+        historySearchEdit = EditText(this).apply {
+            hint = "履歴・アーカイブを検索..."
+            textSize = 14.5f
+            setTextColor(textMain)
+            setHintTextColor(muted)
+            isSingleLine = true
+            background = null
+            setPadding(dp(14), dp(10), dp(6), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    historyQuery = s?.toString()?.trim() ?: ""
+                    refreshHistoryPage()
+                }
+            })
+        }
+        searchRow.addView(historySearchEdit)
+        searchRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            setOnClickListener {
+                historySearchEdit.setText("")
+                hideKeyboard()
+            }
+        })
+        page.addView(searchRow)
+
+        // Segmented pill switcher (履歴 | アーカイブ)
         val switchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
+            background = rounded(Color.argb(0x66, 0x10, 0x13, 0x28), 12)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
         }
         histTabHistory = TextView(this).apply {
             text = "履歴"
-            textSize = 14f
+            textSize = 13.5f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener { historyMode = 0; refreshHistoryPage() }
         }
         histTabArchive = TextView(this).apply {
             text = "アーカイブ"
-            textSize = 14f
+            textSize = 13.5f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(8))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -3682,7 +4163,11 @@ class MainActivity : Activity() {
         page.addView(switchRow)
 
         historyListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { addView(historyListBox) }
+        val scroll = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(historyListBox)
+        }
+        installHistoryDismissSwipe(scroll, consumeDown = false)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
@@ -3702,55 +4187,131 @@ class MainActivity : Activity() {
     private fun isHistoryPageShown(): Boolean =
         ::historyPage.isInitialized && historyPage.visibility == View.VISIBLE
 
+    private fun dateBucketLabel(millis: Long): String {
+        if (millis <= 0L) return "以前"
+        val now = java.util.Calendar.getInstance()
+        val then = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+        val sameYear = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR)
+        val diff = now.get(java.util.Calendar.DAY_OF_YEAR) - then.get(java.util.Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && diff == 0 -> "今日"
+            sameYear && diff == 1 -> "昨日"
+            else -> "以前"
+        }
+    }
+
+    private fun sectionHeaderView(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.argb(0xB3, 0xA3, 0xA8, 0xC2))
+        setPadding(dp(6), dp(12), dp(6), dp(6))
+    }
+
     private fun refreshHistoryPage() {
         if (!::historyListBox.isInitialized) return
-        val selBg = rounded(tileSel, 10)
-        val plainBg = rounded(Color.argb(0x40, 0x36, 0x3C, 0x5F), 10)
-        histTabHistory.background = if (historyMode == 0) selBg else plainBg
-        histTabArchive.background = if (historyMode == 1) selBg else plainBg
+        val selBg = rounded(tileSel, 9)
+        histTabHistory.background = if (historyMode == 0) selBg else null
+        histTabArchive.background = if (historyMode == 1) selBg else null
         histTabHistory.setTextColor(if (historyMode == 0) textMain else muted)
         histTabArchive.setTextColor(if (historyMode == 1) textMain else muted)
+        histTabHistory.typeface = if (historyMode == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        histTabArchive.typeface = if (historyMode == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         historyListBox.removeAllViews()
+
+        val q = historyQuery.lowercase()
+        var lastBucket: String? = null
+        var shownCount = 0
+
         if (historyMode == 0) {
             for (h in state.history) {
-                historyListBox.addView(recordRow(h.title, h.url, h.time) {
+                if (q.isNotEmpty() && !h.title.lowercase().contains(q) && !h.url.lowercase().contains(q)) {
+                    continue
+                }
+                val bucket = dateBucketLabel(h.time)
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    historyListBox.addView(sectionHeaderView(bucket))
+                }
+                historyListBox.addView(recordRow(h.title, h.url, h.time, onDelete = null) {
                     addTabWithUrl(h.url, h.title)
                 })
+                shownCount++
             }
         } else {
             for (a in state.archive) {
-                historyListBox.addView(recordRow(a.title, a.url, a.time) {
-                    // Reopening consumes the archive entry: it lives
-                    // as a tab again.
+                if (q.isNotEmpty() && !a.title.lowercase().contains(q) && !a.url.lowercase().contains(q)) {
+                    continue
+                }
+                val bucket = dateBucketLabel(a.time)
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    historyListBox.addView(sectionHeaderView(bucket))
+                }
+                historyListBox.addView(recordRow(
+                    a.title, a.url, a.time,
+                    onDelete = {
+                        state.archive.remove(a)
+                        saveState()
+                        refreshHistoryPage()
+                    }
+                ) {
+                    // Reopening consumes the archive entry: it lives as a tab again.
                     state.archive.remove(a)
                     saveState()
                     addTabWithUrl(a.url, a.title)
                 })
+                shownCount++
             }
+        }
+
+        if (shownCount == 0) {
+            historyListBox.addView(TextView(this).apply {
+                text = when {
+                    q.isNotEmpty() -> "一致する項目がありません"
+                    historyMode == 0 -> "履歴はまだありません"
+                    else -> "アーカイブされたタブはありません"
+                }
+                textSize = 14f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(48), 0, dp(24))
+            })
         }
     }
 
-    private fun recordRow(title: String, url: String, time: Long, onClick: () -> Unit): View {
+    private fun recordRow(
+        title: String,
+        url: String,
+        time: Long,
+        onDelete: (() -> Unit)?,
+        onClick: () -> Unit
+    ): View {
+        val host = Uri.parse(url).host?.ifBlank { null } ?: url
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(9), dp(6), dp(9))
+            background = rounded(Color.argb(0x38, 0x36, 0x3C, 0x5F), 11)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
             setOnClickListener { onClick() }
         }
+        row.addView(faviconDot(url))
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         texts.addView(TextView(this).apply {
-            text = title.ifBlank { url }
+            text = title.ifBlank { host }
             textSize = 14.5f
             setTextColor(textMain)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         texts.addView(TextView(this).apply {
-            text = url
-            textSize = 11.5f
+            text = host
+            textSize = 12f
             setTextColor(muted)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -3761,8 +4322,18 @@ class MainActivity : Activity() {
             text = formatRecordTime(time)
             textSize = 11.5f
             setTextColor(muted)
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(4), 0, if (onDelete != null) dp(4) else 0, 0)
         })
+        if (onDelete != null) {
+            row.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 12f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                setOnClickListener { onDelete() }
+            })
+        }
         return row
     }
 

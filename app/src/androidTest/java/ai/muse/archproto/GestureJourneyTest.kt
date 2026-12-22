@@ -150,7 +150,7 @@ class GestureJourneyTest {
     }
 
     private fun favoriteUrls(state: JSONObject): List<String> {
-        val favs = space(state).getJSONArray("favorites")
+        val favs = state.optJSONArray("favorites") ?: space(state).getJSONArray("favorites")
         return (0 until favs.length()).map { favs.getJSONObject(it).getString("url") }
     }
 
