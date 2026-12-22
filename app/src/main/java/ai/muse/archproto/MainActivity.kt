@@ -784,21 +784,6 @@ class MainActivity : Activity() {
             clipChildren = false
             addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
         }
-        tabTouchHelper.attachToRecyclerView(tabRecycler)
-        // Observation only, never consumes: the list drag's ghost is
-        // anchored to the finger's raw coordinates (see
-        // positionListGhost). The row faces record the stream on its
-        // way down (installTabRowTouch); once the RecyclerView has
-        // intercepted the stream for the helper, it arrives here.
-        tabRecycler.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN ||
-                e.actionMasked == MotionEvent.ACTION_MOVE
-            ) {
-                lastTouchRawX = e.rawX
-                lastTouchRawY = e.rawY
-            }
-            false
-        }
         fab = TextView(this).apply {
             text = "＋ 新しいタブ"
             textSize = 15f
@@ -1592,9 +1577,9 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        // Vertical travel starts the drag on the
-                        // movement threshold alone (v16).
-                        !decided && abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f -> {
+                        // Vertical travel starts the drag on the same 6dp
+                        // movement threshold across shelf, flow, and grid.
+                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
                             decided = true
                             dragging = true
                             v.cancelLongPress()
@@ -1609,12 +1594,10 @@ class MainActivity : Activity() {
                         }
                         else -> {
                             if (!decided) {
-                                if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
+                                if (abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
                                     decided = true; horizontal = true
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                                } else if (abs(dy) > dpF(10)) {
-                                    decided = true
                                 }
                             }
                             if (horizontal) {
@@ -1976,6 +1959,7 @@ class MainActivity : Activity() {
         var startTx = 0f
         var decided = false
         var horizontal = false
+        var dragging = false
 
         fun swipeEnd() {
             val tx = face.translationX
@@ -1999,56 +1983,80 @@ class MainActivity : Activity() {
                     downRawX = ev.rawX; downRawY = ev.rawY
                     lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     startTx = v.translationX
-                    decided = false; horizontal = false
+                    decided = false; horizontal = false; dragging = false
+                    // Claim the touch stream from RecyclerView up front so
+                    // vertical drags never lose the race to RecyclerView's
+                    // 8dp scroll touchSlop on a fast move step.
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (!decided) {
-                        if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
-                            decided = true; horizontal = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        } else if (abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f) {
-                            decided = true
-                            // Same press-and-move threshold (10dp) as shelf
-                            // and grid: hand the stream directly to
-                            // ItemTouchHelper with no long-press wait.
-                            val holder = (v.parent as? View)?.tag as? TabRowHolder
-                            if (holder != null) {
-                                v.parent?.requestDisallowInterceptTouchEvent(false)
-                                lastTouchRawX = ev.rawX
-                                lastTouchRawY = ev.rawY
-                                tabTouchHelper.startDrag(holder)
-                            }
-                            return@setOnTouchListener false
+                    when {
+                        dragging -> {
+                            dragMove(ev.rawX, ev.rawY)
+                            true
                         }
-                    }
-                    if (horizontal) {
-                        v.translationX =
-                            (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                        true
-                    } else {
-                        false
+                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                            val tab = ((v.parent as? View)?.tag as? TabRowHolder)?.tab
+                            if (tab != null) {
+                                decided = true
+                                dragging = true
+                                v.cancelLongPress()
+                                if (v.translationX != 0f) {
+                                    v.translationX = 0f
+                                    if (openSwipeView === v) openSwipeView = null
+                                }
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                beginTabDrag(v, tab, downRawX, downRawY)
+                                dragMove(ev.rawX, ev.rawY)
+                                true
+                            } else false
+                        }
+                        else -> {
+                            if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
+                                decided = true; horizontal = true
+                                v.cancelLongPress()
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            if (horizontal) {
+                                v.translationX =
+                                    (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
+                                true
+                            } else {
+                                false
+                            }
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (horizontal) {
-                        swipeEnd()
-                        true
-                    } else {
-                        false
+                    when {
+                        dragging -> {
+                            dragging = false
+                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                            true
+                        }
+                        horizontal -> {
+                            swipeEnd()
+                            true
+                        }
+                        else -> false
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    // The framework's drag (or the scroll) took the
-                    // stream over; just settle the swipe state.
-                    if (horizontal) {
-                        swipeEnd()
-                        true
-                    } else {
-                        false
+                    when {
+                        dragging -> {
+                            dragging = false
+                            cancelDrag()
+                            true
+                        }
+                        horizontal -> {
+                            swipeEnd()
+                            true
+                        }
+                        else -> false
                     }
                 }
                 else -> false
@@ -2592,6 +2600,7 @@ class MainActivity : Activity() {
     private var flowSlotViews: List<View> = emptyList()
     private var flowSlotRects: List<Rect> = emptyList()
     private var flowSlotTabs: List<TabData> = emptyList()
+    private var flowFromIdx: Int? = null
     private var flowInsertIdx: Int? = null
 
     private fun captureFavSlots(dragged: FavoriteData?) {
@@ -2636,10 +2645,11 @@ class MainActivity : Activity() {
         shelfInsertIdx = null
     }
 
-    private fun captureFlowSlots() {
+    private fun captureFlowSlots(dragged: TabData? = null) {
         val views = mutableListOf<View>()
         val rects = mutableListOf<Rect>()
         val tabs = mutableListOf<TabData>()
+        var from: Int? = null
         if (::tabRecycler.isInitialized) {
             val pairs = mutableListOf<Triple<View, Rect, TabData>>()
             for (i in 0 until tabRecycler.childCount) {
@@ -2650,6 +2660,7 @@ class MainActivity : Activity() {
             }
             pairs.sortBy { it.second.top }
             for ((v, r, t) in pairs) {
+                if (dragged != null && t.id == dragged.id) from = views.size
                 views += v
                 rects += r
                 tabs += t
@@ -2658,6 +2669,7 @@ class MainActivity : Activity() {
         flowSlotViews = views
         flowSlotRects = rects
         flowSlotTabs = tabs
+        flowFromIdx = from
         flowInsertIdx = null
     }
 
@@ -2743,7 +2755,7 @@ class MainActivity : Activity() {
         shelfSlotViews = emptyList(); shelfSlotRects = emptyList()
         shelfFromIdx = null; shelfInsertIdx = null
         flowSlotViews = emptyList(); flowSlotRects = emptyList()
-        flowSlotTabs = emptyList(); flowInsertIdx = null
+        flowSlotTabs = emptyList(); flowFromIdx = null; flowInsertIdx = null
     }
 
     private fun favInsertIndexAt(rawX: Float, rawY: Float): Int? {
@@ -2760,16 +2772,22 @@ class MainActivity : Activity() {
     }
 
     private fun shelfInsertIndexAt(rawX: Float, rawY: Float): Int? {
-        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return null
+        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) return null
         val r = screenRect(pinnedBox)
         if (r.height() == 0) r.bottom = r.top + tabRowH
         if (!r.contains(rawX.toInt(), rawY.toInt())) return null
         val n = shelfSlotRects.size
         if (n == 0) return 0
+        if (shelfFromIdx != null) {
+            for (i in 0 until n) {
+                if (rawY < shelfSlotRects[i].bottom) return i
+            }
+            return n - 1
+        }
         for (i in 0 until n) {
             if (rawY < shelfSlotRects[i].centerY()) return i
         }
-        return if (shelfFromIdx != null) n - 1 else n
+        return n
     }
 
     private fun flowInsertIndexAt(rawX: Float, rawY: Float): Int? {
@@ -2777,6 +2795,12 @@ class MainActivity : Activity() {
         if (!screenRect(tabScrollWrap).contains(rawX.toInt(), rawY.toInt())) return null
         val n = flowSlotRects.size
         if (n == 0) return 0
+        if (flowFromIdx != null) {
+            for (i in 0 until n) {
+                if (rawY < flowSlotRects[i].bottom) return i
+            }
+            return n - 1
+        }
         for (i in 0 until n) {
             if (rawY < flowSlotRects[i].centerY()) return i
         }
@@ -2798,7 +2822,7 @@ class MainActivity : Activity() {
             val nextFlow = flowInsertIndexAt(rawX, rawY)
             if (nextFlow != flowInsertIdx) {
                 flowInsertIdx = nextFlow
-                applySlotDisplacement(flowSlotViews, flowSlotRects, null, nextFlow, gridColumns = null)
+                applySlotDisplacement(flowSlotViews, flowSlotRects, flowFromIdx, nextFlow, gridColumns = null)
             }
         }
     }
@@ -3009,8 +3033,8 @@ class MainActivity : Activity() {
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
         captureFavSlots(null)
-        captureShelfSlots(tab)
-        captureFlowSlots()
+        captureShelfSlots(if (tab.pinned) tab else null)
+        captureFlowSlots(if (!tab.pinned) tab else null)
         positionDragGhost(downRawX, downRawY)
         wrap.alpha = 0.0f
         dragSource = wrap
@@ -3102,7 +3126,7 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        abs(dx) > dpF(10) || abs(dy) > dpF(10) -> {
+                        abs(dx) > dpF(6) || abs(dy) > dpF(6) -> {
                             dragging = true
                             dragFromPress = armed
                             tile.cancelLongPress()
@@ -3154,6 +3178,12 @@ class MainActivity : Activity() {
         val zones = mutableListOf<DropZone>()
         // Grid first: dropping a tab here registers it as a tile.
         zones += DropZone(screenRect(favBox), zoneFav, null, null, favBox)
+        // Shelf container (for dropping a flow tab onto an empty or occupied shelf).
+        if (::pinnedBox.isInitialized && pinnedBox.visibility == View.VISIBLE) {
+            val shelfRect = screenRect(pinnedBox)
+            if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
+            zones += DropZone(shelfRect, zoneShelf, null, null, pinnedBox)
+        }
         // Rows before folders, so a folder's own child rows resolve
         // to a position inside that folder rather than its end. Both
         // areas' rows are targets (v16): a stocked tab dropped on a
@@ -3294,13 +3324,25 @@ class MainActivity : Activity() {
         val favTargetIdx = favInsertIdx
         val shelfTargetIdx = shelfInsertIdx
         val flowTargetIdx = flowInsertIdx
-        val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSlotTabs.indices) {
-            flowSlotTabs[flowTargetIdx]
+        val flowSnapshot = flowSlotTabs.toList()
+        val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSnapshot.indices) {
+            flowSnapshot[flowTargetIdx]
         } else null
         val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
         cleanupDragViews()
         when {
-            tab != null && zone != null -> executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetAnchor)
+            tab != null && favTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneFav, null, null, favBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && shelfTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneShelf, null, null, pinnedBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && zone != null -> {
+                executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && flowTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneList, null, null, tabScrollWrap), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
             fav != null && shelfTargetIdx != null -> {
                 // Dropped on the shelf: the tile is stocked at the opened slot (v16).
                 executeTileToShelf(fav, shelfTargetIdx)
@@ -3335,6 +3377,8 @@ class MainActivity : Activity() {
         rawY: Float,
         favTargetIdx: Int? = null,
         shelfTargetIdx: Int? = null,
+        flowTargetIdx: Int? = null,
+        flowSnapshot: List<TabData> = emptyList(),
         flowTargetAnchor: TabData? = null
     ) {
         when (zone.kind) {
@@ -3345,6 +3389,20 @@ class MainActivity : Activity() {
                     val pos = (favTargetIdx ?: space.favorites.size).coerceIn(0, space.favorites.size)
                     space.favorites.add(pos, entry)
                 }
+                saveState()
+                refreshSidebarDynamic()
+            }
+            zoneShelf -> {
+                val sp = space
+                tab.pinned = true
+                tab.folderId = null
+                val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
+                val pos = (shelfTargetIdx ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+                pinnedNow.add(pos, tab)
+                val rest = sp.tabs.filter { !it.pinned && it.id != tab.id }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedNow)
+                sp.tabs.addAll(rest)
                 saveState()
                 refreshSidebarDynamic()
             }
@@ -3359,39 +3417,37 @@ class MainActivity : Activity() {
                 saveState()
                 refreshSidebarDynamic()
             }
-            zoneRow -> {
-                val anchor = zone.rowTab ?: return
+            zoneRow, zoneList -> {
                 val sp = space
-                if (tab.pinned && anchor.pinned && shelfTargetIdx != null) {
-                    val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
-                    val pos = shelfTargetIdx.coerceIn(0, pinnedNow.size)
-                    pinnedNow.add(pos, tab)
-                    val rest = sp.tabs.filter { !it.pinned }
+                if (flowTargetIdx != null) {
+                    val remaining = flowSnapshot.filter { it.id != tab.id }.toMutableList()
+                    val pos = flowTargetIdx.coerceIn(0, remaining.size)
+                    tab.pinned = false
+                    tab.folderId = remaining.getOrNull(pos - 1)?.folderId
+                        ?: remaining.getOrNull(pos)?.folderId
+                    remaining.add(pos, tab)
+                    val inFlow = remaining.map { it.id }.toHashSet()
+                    val newTabs = mutableListOf<TabData>()
+                    newTabs += sp.tabs.filter { it.pinned && it.id != tab.id }
+                    newTabs += remaining
+                    newTabs += sp.tabs.filter { !it.pinned && it.id !in inFlow && it.id != tab.id }
                     sp.tabs.clear()
-                    sp.tabs.addAll(pinnedNow)
-                    sp.tabs.addAll(rest)
+                    sp.tabs.addAll(newTabs)
                     saveState()
                     refreshSidebarDynamic()
                     return
                 }
-                val before = rawY < zone.rect.centerY()
-                sp.tabs.remove(tab)
-                // Crossing between the shelf and the list (v16): the
-                // dragged tab takes the anchor row's side. Within the
-                // shelf it stays stocked; landing on a list row
-                // un-stocks it and it takes that row's folder.
-                if (!anchor.pinned) tab.pinned = false
-                if (!tab.pinned) tab.folderId = anchor.folderId
-                val idx = sp.tabs.indexOf(anchor)
-                if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
-                saveState()
-                refreshSidebarDynamic()
-            }
-            zoneList -> {
-                // Dropped on the list area (e.g. past the last row or
-                // between rows): insert at the opened flow slot.
-                if (tab.pinned) {
-                    val sp = space
+                if (zone.kind == zoneRow) {
+                    val anchor = zone.rowTab ?: return
+                    val before = rawY < zone.rect.centerY()
+                    sp.tabs.remove(tab)
+                    if (!anchor.pinned) tab.pinned = false
+                    if (!tab.pinned) tab.folderId = anchor.folderId
+                    val idx = sp.tabs.indexOf(anchor)
+                    if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
+                    saveState()
+                    refreshSidebarDynamic()
+                } else if (tab.pinned) {
                     sp.tabs.remove(tab)
                     tab.pinned = false
                     tab.folderId = flowTargetAnchor?.folderId
