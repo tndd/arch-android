@@ -17,8 +17,12 @@ class TabData(
     var title: String,
     var pinned: Boolean = false,
     var folderId: Long? = null,
-    var lastActiveTime: Long = 0L
-)
+    var lastActiveTime: Long = 0L,
+    var customTitle: String? = null
+) {
+    val displayTitle: String
+        get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
+}
 
 class FolderData(
     val id: Long,
@@ -62,7 +66,10 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
-    var autoArchive: Boolean = true,
+    var autoArchiveHours: Int = 24,
+    var textZoom: Int = 100,
+    var searchEngine: String = "google",
+    var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),
@@ -96,7 +103,10 @@ class BrowserState(
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
-        root.put("autoArchive", autoArchive)
+        root.put("autoArchiveHours", autoArchiveHours)
+        root.put("textZoom", textZoom)
+        root.put("searchEngine", searchEngine)
+        root.put("desktopMode", desktopMode)
         root.put("idSeq", idSeq)
         val histArr = JSONArray()
         for (h in history) {
@@ -141,6 +151,7 @@ class BrowserState(
                 if (t.folderId != null) to.put("folderId", t.folderId!!)
                 else to.put("folderId", JSONObject.NULL)
                 if (t.lastActiveTime > 0L) to.put("lastActiveTime", t.lastActiveTime)
+                if (!t.customTitle.isNullOrBlank()) to.put("customTitle", t.customTitle!!)
                 tabsArr.put(to)
             }
             so.put("tabs", tabsArr)
@@ -204,7 +215,8 @@ class BrowserState(
                             title = to.optString("title", ""),
                             pinned = to.optBoolean("pinned", false),
                             folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
-                            lastActiveTime = to.optLong("lastActiveTime", 0L)
+                            lastActiveTime = to.optLong("lastActiveTime", 0L),
+                            customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() }
                         )
                     }
                     val foldersArr = so.optJSONArray("folders") ?: JSONArray()
@@ -261,12 +273,20 @@ class BrowserState(
                 } else {
                     legacyFavorites
                 }
+                val archiveHours = if (root.has("autoArchiveHours")) {
+                    root.optInt("autoArchiveHours", 24)
+                } else {
+                    if (root.optBoolean("autoArchive", true)) 24 else 0
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
-                    autoArchive = root.optBoolean("autoArchive", true),
+                    autoArchiveHours = archiveHours,
+                    textZoom = root.optInt("textZoom", 100).coerceIn(80, 150),
+                    searchEngine = root.optString("searchEngine", "google"),
+                    desktopMode = root.optBoolean("desktopMode", false),
                     favorites = favorites,
                     history = history,
                     archive = archive,
