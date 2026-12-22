@@ -523,7 +523,7 @@ class MainActivity : Activity() {
                 lp.topMargin = topInset
                 pageProgressBar.layoutParams = lp
             }
-            sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
             historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
             if (::settingsSheetCard.isInitialized) {
                 settingsSheetCard.setPadding(dp(18), dp(10), dp(18), dp(18) + bottomInset)
