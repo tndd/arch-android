@@ -1081,11 +1081,148 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private var spaceChevronView: ChevronIconView? = null
+    private var stockExpanded = true
+
+    /** Rounded chevron icon drawn on Canvas; rotates 0° (down) to 90° (left). */
+    private inner class ChevronIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val dx = dpF(5)
+            val dy = dpF(3)
+            val path = android.graphics.Path().apply {
+                moveTo(cx - dx, cy - dy * 0.6f)
+                lineTo(cx, cy + dy)
+                lineTo(cx + dx, cy - dy * 0.6f)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    /** Compact (+folder) capsule button placed beside the space chevron. */
+    private inner class AddFolderIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cy = height / 2f
+            // Plus mark on the left
+            val px = dpF(11)
+            val pr = dpF(3)
+            canvas.drawLine(px - pr, cy, px + pr, cy, paint)
+            canvas.drawLine(px, cy - pr, px, cy + pr, paint)
+            // Folder outline on the right
+            val left = dpF(19)
+            val right = dpF(32)
+            val top = cy - dpF(4)
+            val bottom = cy + dpF(5)
+            val path = android.graphics.Path().apply {
+                moveTo(left, top - dpF(1))
+                lineTo(left + dpF(4), top - dpF(1))
+                lineTo(left + dpF(6), top + dpF(1))
+                lineTo(right, top + dpF(1))
+                lineTo(right, bottom)
+                lineTo(left, bottom)
+                close()
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun toggleStockSection() {
+        stockExpanded = !stockExpanded
+        spaceChevronView?.animate()
+            ?.rotation(if (stockExpanded) 0f else 90f)
+            ?.setDuration(180)
+            ?.start()
+        if (!::pinnedBox.isInitialized) return
+        pinnedBox.animate().cancel()
+        if (stockExpanded) {
+            pinnedBox.visibility = View.VISIBLE
+            pinnedBox.alpha = 0f
+            pinnedBox.measure(
+                View.MeasureSpec.makeMeasureSpec(
+                    (pinnedBox.parent as? View)?.width ?: resources.displayMetrics.widthPixels,
+                    View.MeasureSpec.AT_MOST
+                ),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val targetH = pinnedBox.measuredHeight
+            val lp = pinnedBox.layoutParams
+            lp.height = 0
+            pinnedBox.layoutParams = lp
+            android.animation.ValueAnimator.ofInt(0, targetH).apply {
+                duration = 180
+                addUpdateListener { anim ->
+                    val p = pinnedBox.layoutParams
+                    p.height = anim.animatedValue as Int
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = anim.animatedFraction
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        val p = pinnedBox.layoutParams
+                        p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        pinnedBox.layoutParams = p
+                        pinnedBox.alpha = 1f
+                    }
+                })
+                start()
+            }
+        } else {
+            val startH = pinnedBox.height
+            if (startH <= 0) {
+                pinnedBox.visibility = View.GONE
+                return
+            }
+            android.animation.ValueAnimator.ofInt(startH, 0).apply {
+                duration = 180
+                addUpdateListener { anim ->
+                    val p = pinnedBox.layoutParams
+                    p.height = anim.animatedValue as Int
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = 1f - anim.animatedFraction
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        pinnedBox.visibility = View.GONE
+                        val p = pinnedBox.layoutParams
+                        p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        pinnedBox.layoutParams = p
+                        pinnedBox.alpha = 1f
+                    }
+                })
+                start()
+            }
+        }
+    }
+
     // ---- Space header -------------------------------------------------------
     private fun rebuildSpaceHeader() {
         if (!uiReady) return
         spaceHeaderBox.removeAllViews()
-        spaceHeaderBox.setOnClickListener { showSpaceChooser() }
+        spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
+        spaceHeaderBox.setOnClickListener { toggleStockSection() }
+        spaceHeaderBox.setOnLongClickListener {
+            showSpaceChooser()
+            true
+        }
         spaceHeaderBox.addView(View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1098,15 +1235,25 @@ class MainActivity : Activity() {
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
-            setPadding(dp(9), dp(2), dp(2), dp(10))
+            setPadding(dp(9), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        spaceHeaderBox.addView(TextView(this).apply {
-            text = "⌄"
-            textSize = 16f
-            setTextColor(muted)
-            setPadding(dp(4), 0, dp(6), dp(8))
+        // Capsule (+folder) button immediately to the left of the chevron.
+        spaceHeaderBox.addView(AddFolderIconView().apply {
+            background = rounded(Color.argb(0x66, 0x36, 0x3C, 0x5F), 14, Color.argb(0x40, 0xA3, 0xA8, 0xC2), 1)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(26)).apply {
+                rightMargin = dp(6)
+            }
+            contentDescription = "フォルダを作成"
+            setOnClickListener { promptNewFolder() }
         })
+        val chevron = ChevronIconView().apply {
+            rotation = if (stockExpanded) 0f else 90f
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            contentDescription = if (stockExpanded) "ストックを閉じる" else "ストックを開く"
+        }
+        spaceChevronView = chevron
+        spaceHeaderBox.addView(chevron)
     }
 
     private fun showSpaceChooser() {
@@ -1549,6 +1696,7 @@ class MainActivity : Activity() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
         space.tabs.filter { it.pinned }.forEach { pinnedBox.addView(tabRow(it)) }
+        pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
     }
 
     /** The tab list's data is the adapter's flattened item list
@@ -1572,7 +1720,6 @@ class MainActivity : Activity() {
         }
         sp.tabs.filter { !it.pinned && it.folderId == null }
             .forEach { items += TabListItem.TabItem(it, indent = 0) }
-        items += TabListItem.CreateFolderItem
         return items
     }
 
