@@ -807,8 +807,9 @@ class MainActivity : Activity() {
         installSidebarHorizontalSwipe(divider, consumeDown = false)
         installSidebarHorizontalSwipe(newTabRow, consumeDown = false)
 
-        // Minimal desktop-Arc sidebar footer (no dock chrome, no bottom-right "+"):
-        // archive box icon on the left, pill/dot space indicators in the center.
+        // Minimal desktop-Arc sidebar footer:
+        // left = archive box, center = space indicators (hidden when only 1 space),
+        // right = "+" to add a new space.
         val footer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply {
                 topMargin = dp(4)
@@ -825,13 +826,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(6), dp(8), dp(6))
-            setOnLongClickListener {
-                showSpaceChooser()
-                true
-            }
         }
         footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-2, -2).apply {
             gravity = Gravity.CENTER
+        })
+        footer.addView(TextView(this).apply {
+            text = "+"
+            textSize = 22f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            contentDescription = "スペースを追加"
+            setOnClickListener { promptNewSpace() }
+        }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         })
         bar.addView(footer)
         return bar
@@ -1284,6 +1291,11 @@ class MainActivity : Activity() {
     private fun rebuildSpaceIndicators() {
         if (!::spaceIndicatorBox.isInitialized) return
         spaceIndicatorBox.removeAllViews()
+        if (state.spaces.size <= 1) {
+            spaceIndicatorBox.visibility = View.GONE
+            return
+        }
+        spaceIndicatorBox.visibility = View.VISIBLE
         val curId = state.currentSpaceId
         val curIdx = state.spaces.indexOfFirst { it.id == curId }.coerceAtLeast(0)
         state.spaces.forEachIndexed { idx, sp ->
@@ -1306,13 +1318,7 @@ class MainActivity : Activity() {
                     if (sp.id != state.currentSpaceId) {
                         val dir = if (idx > curIdx) 1 else -1
                         switchSpaceAnimated(sp, dir)
-                    } else {
-                        showSpaceChooser()
                     }
-                }
-                setOnLongClickListener {
-                    showSpaceChooser()
-                    true
                 }
             }
             spaceIndicatorBox.addView(pill)
@@ -1357,7 +1363,7 @@ class MainActivity : Activity() {
         spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
         spaceHeaderBox.setOnClickListener { toggleStockSection() }
         spaceHeaderBox.setOnLongClickListener {
-            showSpaceChooser()
+            showSpaceManageMenu()
             true
         }
         spaceHeaderBox.addView(View(this).apply {
@@ -1391,6 +1397,69 @@ class MainActivity : Activity() {
         }
         spaceChevronView = chevron
         spaceHeaderBox.addView(chevron)
+    }
+
+    private fun showSpaceManageMenu() {
+        val current = space
+        val items = mutableListOf("スペース名を変更")
+        if (state.spaces.size > 1) items += "このスペースを削除"
+        AlertDialog.Builder(this)
+            .setTitle(current.name)
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "スペース名を変更" -> promptRenameSpace(current)
+                    "このスペースを削除" -> confirmDeleteCurrentSpace(current)
+                }
+            }
+            .show()
+    }
+
+    private fun promptRenameSpace(target: SpaceData) {
+        val input = EditText(this).apply {
+            setText(target.name)
+            setSelection(target.name.length)
+            hint = "スペース名"
+            isSingleLine = true
+            setTextColor(textMain)
+            setHintTextColor(muted)
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("スペース名を変更")
+            .setView(wrap)
+            .setPositiveButton("保存") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    target.name = name
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun confirmDeleteCurrentSpace(target: SpaceData) {
+        if (state.spaces.size <= 1) return
+        AlertDialog.Builder(this)
+            .setTitle("スペースを削除")
+            .setMessage("「${target.name}」を削除しますか？")
+            .setPositiveButton("削除") { _, _ ->
+                val idx = state.spaces.indexOf(target)
+                if (idx >= 0 && state.spaces.size > 1) {
+                    state.spaces.removeAt(idx)
+                    val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
+                    state.currentSpaceId = next.id
+                    next.activeTab()?.let { loadUrlQuietly(it.url) }
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun showSpaceChooser() {
@@ -1548,15 +1617,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4 + indent * 14), 0, dp(4), 0)
-            background = if (isActive) rounded(tileSel, 10) else rounded(rowFace, 10)
+            background = if (isActive) rounded(tileSel, 10) else null
+            tag = tab
             translationX = 0f
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
             }
-            // installRowSwipe arms the drag from the framework
-            // long-press listener (v11): the press turns into a drag
-            // once the finger moves, or the menu on a stationary
-            // release.
         }
         row.addView(faviconDot(tab.url))
         row.addView(TextView(this).apply {
@@ -1579,23 +1645,16 @@ class MainActivity : Activity() {
             })
         }
 
-        // The wrap itself carries the flat face color (no filler view)
-        // and a fixed height of tabRowH; the archive button, the action
-        // layer, and the row face all take that same height, so the
-        // under-layers exist only within the row's own band and can
-        // never spill past it, whatever the parent measures.
         val wrap = FrameLayout(this).apply {
-            setBackgroundColor(rowFace)
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
         }
         if (!tab.pinned) {
-            // Archive button under the row's right end, revealed by a
-            // left swipe. A plain labeled button of the same height;
-            // tapping it archives the tab (see archiveTab).
             val archiveBtn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = rounded(archiveSlate, 10)
+                visibility = View.INVISIBLE
                 setOnClickListener { archiveTab(tab) }
             }
             archiveBtn.addView(TextView(this).apply {
@@ -1613,6 +1672,7 @@ class MainActivity : Activity() {
         val isFav = space.favorites.any { it.url == tab.url }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            visibility = View.INVISIBLE
             addView(swipeActionButton("📌", if (tab.pinned) "外す" else "ストック", tileSel) {
                 togglePin(tab)
             })
@@ -1653,8 +1713,39 @@ class MainActivity : Activity() {
         return box
     }
 
+    private fun rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
+
+    private fun isFaceActiveTab(face: View): Boolean {
+        val tab = (face.tag as? TabData)
+            ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
+        return tab != null && space.activeTab()?.id == tab.id
+    }
+
+    /** Show/hide the swipe action layers behind [face]. Keeping them
+     *  INVISIBLE while closed lets inactive rows stay completely
+     *  transparent so no dark box shows against the themed sidebar. */
+    private fun setRowSwipeLayersVisible(face: View, visible: Boolean) {
+        val wrap = face.parent as? ViewGroup
+        if (wrap != null) {
+            for (i in 0 until wrap.childCount) {
+                val child = wrap.getChildAt(i)
+                if (child !== face) {
+                    child.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+                }
+            }
+        }
+        val active = isFaceActiveTab(face)
+        face.background = when {
+            active -> rounded(tileSel, 10)
+            visible -> rounded(rowOpaqueSwipeColor(), 10)
+            else -> null
+        }
+    }
+
     private fun closeSwipeRow(v: View) {
-        v.animate().translationX(0f).setDuration(160).start()
+        v.animate().translationX(0f).setDuration(160)
+            .withEndAction { setRowSwipeLayersVisible(v, false) }
+            .start()
         if (openSwipeView === v) openSwipeView = null
     }
 
@@ -1737,6 +1828,7 @@ class MainActivity : Activity() {
                             v.cancelLongPress()
                             if (v.translationX != 0f) {
                                 v.translationX = 0f
+                                setRowSwipeLayersVisible(v, false)
                                 if (openSwipeView === v) openSwipeView = null
                             }
                             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -1750,6 +1842,7 @@ class MainActivity : Activity() {
                                     decided = true; horizontal = true
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    setRowSwipeLayersVisible(v, true)
                                 }
                             }
                             if (horizontal) {
@@ -2000,7 +2093,8 @@ class MainActivity : Activity() {
             if (openSwipeView === face) openSwipeView = null
             face.translationX = 0f
             val isActive = space.activeTab()?.id == t.id
-            face.background = if (isActive) rounded(tileSel, 10) else rounded(rowFace, 10)
+            face.background = if (isActive) rounded(tileSel, 10) else null
+            setRowSwipeLayersVisible(face, false)
             face.setPadding(dp(4 + indent * 14), 0, dp(4), 0)
             titleText.text = t.title.ifBlank { t.url }
             titleText.setTextColor(if (isActive) textMain else muted)
@@ -2017,7 +2111,7 @@ class MainActivity : Activity() {
      *  through the wrap's tag, so recycling needs no rewiring. */
     private fun createTabRowView(): FrameLayout {
         val wrap = FrameLayout(this).apply {
-            setBackgroundColor(rowFace)
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
         }
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
@@ -2026,6 +2120,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = rounded(archiveSlate, 10)
+            visibility = View.INVISIBLE
             setOnClickListener { holder()?.tab?.let { archiveTab(it) } }
         }
         archiveBtn.addView(TextView(this).apply {
@@ -2042,6 +2137,7 @@ class MainActivity : Activity() {
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            visibility = View.INVISIBLE
             addView(swipeActionButton("📌", "ストック", tileSel) {
                 holder()?.tab?.let { togglePin(it) }
             })
@@ -2172,6 +2268,7 @@ class MainActivity : Activity() {
                                 decided = true; horizontal = true
                                 v.cancelLongPress()
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
+                                setRowSwipeLayersVisible(v, true)
                             }
                             if (horizontal) {
                                 v.translationX =
