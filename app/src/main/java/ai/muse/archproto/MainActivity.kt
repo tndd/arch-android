@@ -2010,22 +2010,19 @@ class MainActivity : Activity() {
                         if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
                             decided = true; horizontal = true
                             v.parent?.requestDisallowInterceptTouchEvent(true)
-                        } else if (abs(dy) > dpF(10)) {
+                        } else if (abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f) {
                             decided = true
-                            // When the list does not need to scroll, start
-                            // drag immediately on vertical press-and-move so
-                            // flow matches grid and shelf. When scrollable,
-                            // leave vertical movement to scrolling and let
-                            // ItemTouchHelper's long-press drag handle reorder.
-                            val canScroll = tabRecycler.canScrollVertically(1) ||
-                                tabRecycler.canScrollVertically(-1)
-                            if (!canScroll && abs(dy) > abs(dx) * 1.5f) {
-                                val holder = (v.parent as? View)?.tag as? TabRowHolder
-                                if (holder != null) {
-                                    tabTouchHelper.startDrag(holder)
-                                    return@setOnTouchListener true
-                                }
+                            // Same press-and-move threshold (10dp) as shelf
+                            // and grid: hand the stream directly to
+                            // ItemTouchHelper with no long-press wait.
+                            val holder = (v.parent as? View)?.tag as? TabRowHolder
+                            if (holder != null) {
+                                v.parent?.requestDisallowInterceptTouchEvent(false)
+                                lastTouchRawX = ev.rawX
+                                lastTouchRawY = ev.rawY
+                                tabTouchHelper.startDrag(holder)
                             }
+                            return@setOnTouchListener false
                         }
                     }
                     if (horizontal) {
@@ -2114,12 +2111,10 @@ class MainActivity : Activity() {
             return makeMovementFlags(drag, 0)
         }
 
-        // The framework's own long-press starts the drag (v11): its
-        // detection sits in the RecyclerView's touch interception,
-        // ahead of the scroll decision, so the press cannot be
-        // cancelled by early drift the way the rows' own timer was.
-        // Swiping stays the rows' own business.
-        override fun isLongPressDragEnabled(): Boolean = true
+        // Unified press-and-move drag: flow starts on the same 10dp
+        // movement threshold as shelf and grid (see installTabRowTouch),
+        // never on a long-press wait.
+        override fun isLongPressDragEnabled(): Boolean = false
         override fun isItemViewSwipeEnabled(): Boolean = false
 
         override fun onMove(
