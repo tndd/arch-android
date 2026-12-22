@@ -379,24 +379,6 @@ class MainActivity : Activity() {
         historyPage = buildHistoryPage()
         root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
 
-        // Fallback summon button (bottom start). The "new tab" pill used
-        // to float here at bottom end; since v5 it floats inside the
-        // sidebar instead (see buildSidebar).
-        val summon = TextView(this).apply {
-            text = "☰"
-            textSize = 18f
-            setTextColor(textMain)
-            gravity = Gravity.CENTER
-            background = rounded(sbBg, 22)
-            alpha = 0.92f
-            setOnClickListener { openSidebar() }
-        }
-        root.addView(summon, FrameLayout.LayoutParams(dp(48), dp(48)).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            leftMargin = dp(14)
-            bottomMargin = dp(18)
-        })
-
         setContentView(root)
         uiReady = true
         applyDarkMode()
@@ -730,7 +712,9 @@ class MainActivity : Activity() {
         }
         addressRow.addView(addressEdit)
         addressRow.addView(SliderIconView().apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                rightMargin = dp(8)
+            }
             setOnClickListener { showSettingsPage() }
         })
         bar.addView(addressRow)
@@ -800,21 +784,6 @@ class MainActivity : Activity() {
             clipChildren = false
             addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
         }
-        tabTouchHelper.attachToRecyclerView(tabRecycler)
-        // Observation only, never consumes: the list drag's ghost is
-        // anchored to the finger's raw coordinates (see
-        // positionListGhost). The row faces record the stream on its
-        // way down (installTabRowTouch); once the RecyclerView has
-        // intercepted the stream for the helper, it arrives here.
-        tabRecycler.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN ||
-                e.actionMasked == MotionEvent.ACTION_MOVE
-            ) {
-                lastTouchRawX = e.rawX
-                lastTouchRawY = e.rawY
-            }
-            false
-        }
         fab = TextView(this).apply {
             text = "＋ 新しいタブ"
             textSize = 15f
@@ -864,9 +833,9 @@ class MainActivity : Activity() {
      */
     private inner class SliderIconView : View(this) {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
+            color = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
+            strokeWidth = 1.25f * resources.displayMetrics.density
             strokeCap = Paint.Cap.ROUND
         }
         private val knobFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -878,13 +847,12 @@ class MainActivity : Activity() {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            // Glyph at roughly two-thirds of the v6 size (v8: inside
-            // the pill it read as too large against the URL text).
-            val x0 = w * 0.24f
-            val x1 = w * 0.76f
-            val ys = floatArrayOf(h * 0.33f, h * 0.50f, h * 0.67f)
-            val knobXs = floatArrayOf(w * 0.60f, w * 0.40f, w * 0.53f)
-            val r = 2.9f * resources.displayMetrics.density
+            // Subtle Arc-style slider glyph tucked inside the pill.
+            val x0 = w * 0.25f
+            val x1 = w * 0.75f
+            val ys = floatArrayOf(h * 0.35f, h * 0.50f, h * 0.65f)
+            val knobXs = floatArrayOf(w * 0.58f, w * 0.42f, w * 0.52f)
+            val r = 2.0f * resources.displayMetrics.density
             for (i in ys.indices) {
                 canvas.drawLine(x0, ys[i], x1, ys[i], linePaint)
                 canvas.drawCircle(knobXs[i], ys[i], r, knobFill)
@@ -1098,11 +1066,148 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private var spaceChevronView: ChevronIconView? = null
+    private var stockExpanded = true
+
+    /** Rounded chevron icon drawn on Canvas; rotates 0° (down) to 90° (left). */
+    private inner class ChevronIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val dx = dpF(5)
+            val dy = dpF(3)
+            val path = android.graphics.Path().apply {
+                moveTo(cx - dx, cy - dy * 0.6f)
+                lineTo(cx, cy + dy)
+                lineTo(cx + dx, cy - dy * 0.6f)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    /** Compact (+folder) capsule button placed beside the space chevron. */
+    private inner class AddFolderIconView : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = muted
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cy = height / 2f
+            // Plus mark on the left
+            val px = dpF(11)
+            val pr = dpF(3)
+            canvas.drawLine(px - pr, cy, px + pr, cy, paint)
+            canvas.drawLine(px, cy - pr, px, cy + pr, paint)
+            // Folder outline on the right
+            val left = dpF(19)
+            val right = dpF(32)
+            val top = cy - dpF(4)
+            val bottom = cy + dpF(5)
+            val path = android.graphics.Path().apply {
+                moveTo(left, top - dpF(1))
+                lineTo(left + dpF(4), top - dpF(1))
+                lineTo(left + dpF(6), top + dpF(1))
+                lineTo(right, top + dpF(1))
+                lineTo(right, bottom)
+                lineTo(left, bottom)
+                close()
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun toggleStockSection() {
+        stockExpanded = !stockExpanded
+        spaceChevronView?.animate()
+            ?.rotation(if (stockExpanded) 0f else 90f)
+            ?.setDuration(180)
+            ?.start()
+        if (!::pinnedBox.isInitialized) return
+        pinnedBox.animate().cancel()
+        if (stockExpanded) {
+            pinnedBox.visibility = View.VISIBLE
+            pinnedBox.alpha = 0f
+            pinnedBox.measure(
+                View.MeasureSpec.makeMeasureSpec(
+                    (pinnedBox.parent as? View)?.width ?: resources.displayMetrics.widthPixels,
+                    View.MeasureSpec.AT_MOST
+                ),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val targetH = pinnedBox.measuredHeight
+            val lp = pinnedBox.layoutParams
+            lp.height = 0
+            pinnedBox.layoutParams = lp
+            android.animation.ValueAnimator.ofInt(0, targetH).apply {
+                duration = 180
+                addUpdateListener { anim ->
+                    val p = pinnedBox.layoutParams
+                    p.height = anim.animatedValue as Int
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = anim.animatedFraction
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        val p = pinnedBox.layoutParams
+                        p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        pinnedBox.layoutParams = p
+                        pinnedBox.alpha = 1f
+                    }
+                })
+                start()
+            }
+        } else {
+            val startH = pinnedBox.height
+            if (startH <= 0) {
+                pinnedBox.visibility = View.GONE
+                return
+            }
+            android.animation.ValueAnimator.ofInt(startH, 0).apply {
+                duration = 180
+                addUpdateListener { anim ->
+                    val p = pinnedBox.layoutParams
+                    p.height = anim.animatedValue as Int
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = 1f - anim.animatedFraction
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        pinnedBox.visibility = View.GONE
+                        val p = pinnedBox.layoutParams
+                        p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        pinnedBox.layoutParams = p
+                        pinnedBox.alpha = 1f
+                    }
+                })
+                start()
+            }
+        }
+    }
+
     // ---- Space header -------------------------------------------------------
     private fun rebuildSpaceHeader() {
         if (!uiReady) return
         spaceHeaderBox.removeAllViews()
-        spaceHeaderBox.setOnClickListener { showSpaceChooser() }
+        spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
+        spaceHeaderBox.setOnClickListener { toggleStockSection() }
+        spaceHeaderBox.setOnLongClickListener {
+            showSpaceChooser()
+            true
+        }
         spaceHeaderBox.addView(View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1115,15 +1220,25 @@ class MainActivity : Activity() {
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
-            setPadding(dp(9), dp(2), dp(2), dp(10))
+            setPadding(dp(9), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        spaceHeaderBox.addView(TextView(this).apply {
-            text = "⌄"
-            textSize = 16f
-            setTextColor(muted)
-            setPadding(dp(4), 0, dp(6), dp(8))
+        // Capsule (+folder) button immediately to the left of the chevron.
+        spaceHeaderBox.addView(AddFolderIconView().apply {
+            background = rounded(Color.argb(0x66, 0x36, 0x3C, 0x5F), 14, Color.argb(0x40, 0xA3, 0xA8, 0xC2), 1)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(26)).apply {
+                rightMargin = dp(6)
+            }
+            contentDescription = "フォルダを作成"
+            setOnClickListener { promptNewFolder() }
         })
+        val chevron = ChevronIconView().apply {
+            rotation = if (stockExpanded) 0f else 90f
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            contentDescription = if (stockExpanded) "ストックを閉じる" else "ストックを開く"
+        }
+        spaceChevronView = chevron
+        spaceHeaderBox.addView(chevron)
     }
 
     private fun showSpaceChooser() {
@@ -1436,18 +1551,6 @@ class MainActivity : Activity() {
             }
         }
 
-        content.setOnLongClickListener { v ->
-            if (horizontal) return@setOnLongClickListener false
-            armed = true
-            // Picking a row up closes it first if it was swiped open.
-            if (v.translationX != 0f) {
-                v.translationX = 0f
-                if (openSwipeView === v) openSwipeView = null
-            }
-            (v.parent as? View)?.let { it.scaleX = 1.03f; it.scaleY = 1.03f }
-            true
-        }
-
         content.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1474,14 +1577,9 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        // Vertical travel starts the drag on the
-                        // movement threshold alone (v16): the shelf
-                        // sits in no scroll container, and the
-                        // long-press is no longer a gate for picking
-                        // a stocked tab up — press and move, and it
-                        // follows. Horizontal travel stays the
-                        // swipe-reveal's (the else branch below).
-                        !decided && abs(dy) > dpF(10) && abs(dy) > abs(dx) * 1.5f -> {
+                        // Vertical travel starts the drag on the same 6dp
+                        // movement threshold across shelf, flow, and grid.
+                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
                             decided = true
                             dragging = true
                             v.cancelLongPress()
@@ -1496,18 +1594,10 @@ class MainActivity : Activity() {
                         }
                         else -> {
                             if (!decided) {
-                                if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
+                                if (abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
                                     decided = true; horizontal = true
                                     v.cancelLongPress()
                                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                                } else if (abs(dy) > dpF(10)) {
-                                    // Vertical drift is not a swipe,
-                                    // and there is no scroll container
-                                    // here to hand it to. The press is
-                                    // left to the framework's own
-                                    // long-press tolerance (v11): no
-                                    // hand-rolled cancel kills it.
-                                    decided = true
                                 }
                             }
                             if (horizontal) {
@@ -1529,7 +1619,6 @@ class MainActivity : Activity() {
                         }
                         armed -> {
                             disarm()
-                            showTabMenu(tab)
                             true
                         }
                         horizontal -> {
@@ -1566,6 +1655,7 @@ class MainActivity : Activity() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
         space.tabs.filter { it.pinned }.forEach { pinnedBox.addView(tabRow(it)) }
+        pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
     }
 
     /** The tab list's data is the adapter's flattened item list
@@ -1589,7 +1679,6 @@ class MainActivity : Activity() {
         }
         sp.tabs.filter { !it.pinned && it.folderId == null }
             .forEach { items += TabListItem.TabItem(it, indent = 0) }
-        items += TabListItem.CreateFolderItem
         return items
     }
 
@@ -1870,6 +1959,7 @@ class MainActivity : Activity() {
         var startTx = 0f
         var decided = false
         var horizontal = false
+        var dragging = false
 
         fun swipeEnd() {
             val tx = face.translationX
@@ -1893,45 +1983,80 @@ class MainActivity : Activity() {
                     downRawX = ev.rawX; downRawY = ev.rawY
                     lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     startTx = v.translationX
-                    decided = false; horizontal = false
+                    decided = false; horizontal = false; dragging = false
+                    // Claim the touch stream from RecyclerView up front so
+                    // vertical drags never lose the race to RecyclerView's
+                    // 8dp scroll touchSlop on a fast move step.
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (!decided) {
-                        if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
-                            decided = true; horizontal = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        } else if (abs(dy) > dpF(10)) {
-                            decided = true // vertical: the list scrolls
+                    when {
+                        dragging -> {
+                            dragMove(ev.rawX, ev.rawY)
+                            true
                         }
-                    }
-                    if (horizontal) {
-                        v.translationX =
-                            (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                        true
-                    } else {
-                        false
+                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                            val tab = ((v.parent as? View)?.tag as? TabRowHolder)?.tab
+                            if (tab != null) {
+                                decided = true
+                                dragging = true
+                                v.cancelLongPress()
+                                if (v.translationX != 0f) {
+                                    v.translationX = 0f
+                                    if (openSwipeView === v) openSwipeView = null
+                                }
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                beginTabDrag(v, tab, downRawX, downRawY)
+                                dragMove(ev.rawX, ev.rawY)
+                                true
+                            } else false
+                        }
+                        else -> {
+                            if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
+                                decided = true; horizontal = true
+                                v.cancelLongPress()
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            if (horizontal) {
+                                v.translationX =
+                                    (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
+                                true
+                            } else {
+                                false
+                            }
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (horizontal) {
-                        swipeEnd()
-                        true
-                    } else {
-                        false
+                    when {
+                        dragging -> {
+                            dragging = false
+                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                            true
+                        }
+                        horizontal -> {
+                            swipeEnd()
+                            true
+                        }
+                        else -> false
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    // The framework's drag (or the scroll) took the
-                    // stream over; just settle the swipe state.
-                    if (horizontal) {
-                        swipeEnd()
-                        true
-                    } else {
-                        false
+                    when {
+                        dragging -> {
+                            dragging = false
+                            cancelDrag()
+                            true
+                        }
+                        horizontal -> {
+                            swipeEnd()
+                            true
+                        }
+                        else -> false
                     }
                 }
                 else -> false
@@ -1994,12 +2119,10 @@ class MainActivity : Activity() {
             return makeMovementFlags(drag, 0)
         }
 
-        // The framework's own long-press starts the drag (v11): its
-        // detection sits in the RecyclerView's touch interception,
-        // ahead of the scroll decision, so the press cannot be
-        // cancelled by early drift the way the rows' own timer was.
-        // Swiping stays the rows' own business.
-        override fun isLongPressDragEnabled(): Boolean = true
+        // Unified press-and-move drag: flow starts on the same 10dp
+        // movement threshold as shelf and grid (see installTabRowTouch),
+        // never on a long-press wait.
+        override fun isLongPressDragEnabled(): Boolean = false
         override fun isItemViewSwipeEnabled(): Boolean = false
 
         override fun onMove(
@@ -2477,6 +2600,7 @@ class MainActivity : Activity() {
     private var flowSlotViews: List<View> = emptyList()
     private var flowSlotRects: List<Rect> = emptyList()
     private var flowSlotTabs: List<TabData> = emptyList()
+    private var flowFromIdx: Int? = null
     private var flowInsertIdx: Int? = null
 
     private fun captureFavSlots(dragged: FavoriteData?) {
@@ -2521,10 +2645,11 @@ class MainActivity : Activity() {
         shelfInsertIdx = null
     }
 
-    private fun captureFlowSlots() {
+    private fun captureFlowSlots(dragged: TabData? = null) {
         val views = mutableListOf<View>()
         val rects = mutableListOf<Rect>()
         val tabs = mutableListOf<TabData>()
+        var from: Int? = null
         if (::tabRecycler.isInitialized) {
             val pairs = mutableListOf<Triple<View, Rect, TabData>>()
             for (i in 0 until tabRecycler.childCount) {
@@ -2535,6 +2660,7 @@ class MainActivity : Activity() {
             }
             pairs.sortBy { it.second.top }
             for ((v, r, t) in pairs) {
+                if (dragged != null && t.id == dragged.id) from = views.size
                 views += v
                 rects += r
                 tabs += t
@@ -2543,6 +2669,7 @@ class MainActivity : Activity() {
         flowSlotViews = views
         flowSlotRects = rects
         flowSlotTabs = tabs
+        flowFromIdx = from
         flowInsertIdx = null
     }
 
@@ -2628,7 +2755,7 @@ class MainActivity : Activity() {
         shelfSlotViews = emptyList(); shelfSlotRects = emptyList()
         shelfFromIdx = null; shelfInsertIdx = null
         flowSlotViews = emptyList(); flowSlotRects = emptyList()
-        flowSlotTabs = emptyList(); flowInsertIdx = null
+        flowSlotTabs = emptyList(); flowFromIdx = null; flowInsertIdx = null
     }
 
     private fun favInsertIndexAt(rawX: Float, rawY: Float): Int? {
@@ -2645,16 +2772,22 @@ class MainActivity : Activity() {
     }
 
     private fun shelfInsertIndexAt(rawX: Float, rawY: Float): Int? {
-        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return null
+        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) return null
         val r = screenRect(pinnedBox)
         if (r.height() == 0) r.bottom = r.top + tabRowH
         if (!r.contains(rawX.toInt(), rawY.toInt())) return null
         val n = shelfSlotRects.size
         if (n == 0) return 0
+        if (shelfFromIdx != null) {
+            for (i in 0 until n) {
+                if (rawY < shelfSlotRects[i].bottom) return i
+            }
+            return n - 1
+        }
         for (i in 0 until n) {
             if (rawY < shelfSlotRects[i].centerY()) return i
         }
-        return if (shelfFromIdx != null) n - 1 else n
+        return n
     }
 
     private fun flowInsertIndexAt(rawX: Float, rawY: Float): Int? {
@@ -2662,6 +2795,12 @@ class MainActivity : Activity() {
         if (!screenRect(tabScrollWrap).contains(rawX.toInt(), rawY.toInt())) return null
         val n = flowSlotRects.size
         if (n == 0) return 0
+        if (flowFromIdx != null) {
+            for (i in 0 until n) {
+                if (rawY < flowSlotRects[i].bottom) return i
+            }
+            return n - 1
+        }
         for (i in 0 until n) {
             if (rawY < flowSlotRects[i].centerY()) return i
         }
@@ -2683,7 +2822,7 @@ class MainActivity : Activity() {
             val nextFlow = flowInsertIndexAt(rawX, rawY)
             if (nextFlow != flowInsertIdx) {
                 flowInsertIdx = nextFlow
-                applySlotDisplacement(flowSlotViews, flowSlotRects, null, nextFlow, gridColumns = null)
+                applySlotDisplacement(flowSlotViews, flowSlotRects, flowFromIdx, nextFlow, gridColumns = null)
             }
         }
     }
@@ -2894,8 +3033,8 @@ class MainActivity : Activity() {
         dragGhost = ghost
         root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
         captureFavSlots(null)
-        captureShelfSlots(tab)
-        captureFlowSlots()
+        captureShelfSlots(if (tab.pinned) tab else null)
+        captureFlowSlots(if (!tab.pinned) tab else null)
         positionDragGhost(downRawX, downRawY)
         wrap.alpha = 0.0f
         dragSource = wrap
@@ -2972,11 +3111,6 @@ class MainActivity : Activity() {
         var dragging = false
         var dragFromPress = false
 
-        tile.setOnLongClickListener {
-            armed = true
-            tile.scaleX = 1.03f; tile.scaleY = 1.03f
-            true
-        }
         tile.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -2992,7 +3126,7 @@ class MainActivity : Activity() {
                             dragMove(ev.rawX, ev.rawY)
                             true
                         }
-                        abs(dx) > dpF(10) || abs(dy) > dpF(10) -> {
+                        abs(dx) > dpF(6) || abs(dy) > dpF(6) -> {
                             dragging = true
                             dragFromPress = armed
                             tile.cancelLongPress()
@@ -3021,7 +3155,6 @@ class MainActivity : Activity() {
                         armed -> {
                             armed = false
                             tile.scaleX = 1f; tile.scaleY = 1f
-                            showFavoriteMenu(fav)
                             true
                         }
                         else -> false
@@ -3045,6 +3178,12 @@ class MainActivity : Activity() {
         val zones = mutableListOf<DropZone>()
         // Grid first: dropping a tab here registers it as a tile.
         zones += DropZone(screenRect(favBox), zoneFav, null, null, favBox)
+        // Shelf container (for dropping a flow tab onto an empty or occupied shelf).
+        if (::pinnedBox.isInitialized && pinnedBox.visibility == View.VISIBLE) {
+            val shelfRect = screenRect(pinnedBox)
+            if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
+            zones += DropZone(shelfRect, zoneShelf, null, null, pinnedBox)
+        }
         // Rows before folders, so a folder's own child rows resolve
         // to a position inside that folder rather than its end. Both
         // areas' rows are targets (v16): a stocked tab dropped on a
@@ -3185,13 +3324,25 @@ class MainActivity : Activity() {
         val favTargetIdx = favInsertIdx
         val shelfTargetIdx = shelfInsertIdx
         val flowTargetIdx = flowInsertIdx
-        val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSlotTabs.indices) {
-            flowSlotTabs[flowTargetIdx]
+        val flowSnapshot = flowSlotTabs.toList()
+        val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSnapshot.indices) {
+            flowSnapshot[flowTargetIdx]
         } else null
         val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
         cleanupDragViews()
         when {
-            tab != null && zone != null -> executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetAnchor)
+            tab != null && favTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneFav, null, null, favBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && shelfTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneShelf, null, null, pinnedBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && zone != null -> {
+                executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
+            tab != null && flowTargetIdx != null -> {
+                executeTabDrop(tab, DropZone(Rect(), zoneList, null, null, tabScrollWrap), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            }
             fav != null && shelfTargetIdx != null -> {
                 // Dropped on the shelf: the tile is stocked at the opened slot (v16).
                 executeTileToShelf(fav, shelfTargetIdx)
@@ -3214,10 +3365,9 @@ class MainActivity : Activity() {
                 saveState()
                 addTabWithUrl(fav.url, fav.name)
             }
-            // Released (nearly) in place after a long-press: the menu
-            // the long-press used to open directly.
-            tab != null && !moved -> showTabMenu(tab)
-            fav != null && !moved -> showFavoriteMenu(fav)
+            // No long-press popup menus: releasing without moving does nothing.
+            tab != null && !moved -> Unit
+            fav != null && !moved -> Unit
         }
     }
 
@@ -3227,6 +3377,8 @@ class MainActivity : Activity() {
         rawY: Float,
         favTargetIdx: Int? = null,
         shelfTargetIdx: Int? = null,
+        flowTargetIdx: Int? = null,
+        flowSnapshot: List<TabData> = emptyList(),
         flowTargetAnchor: TabData? = null
     ) {
         when (zone.kind) {
@@ -3237,6 +3389,20 @@ class MainActivity : Activity() {
                     val pos = (favTargetIdx ?: space.favorites.size).coerceIn(0, space.favorites.size)
                     space.favorites.add(pos, entry)
                 }
+                saveState()
+                refreshSidebarDynamic()
+            }
+            zoneShelf -> {
+                val sp = space
+                tab.pinned = true
+                tab.folderId = null
+                val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
+                val pos = (shelfTargetIdx ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+                pinnedNow.add(pos, tab)
+                val rest = sp.tabs.filter { !it.pinned && it.id != tab.id }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedNow)
+                sp.tabs.addAll(rest)
                 saveState()
                 refreshSidebarDynamic()
             }
@@ -3251,39 +3417,37 @@ class MainActivity : Activity() {
                 saveState()
                 refreshSidebarDynamic()
             }
-            zoneRow -> {
-                val anchor = zone.rowTab ?: return
+            zoneRow, zoneList -> {
                 val sp = space
-                if (tab.pinned && anchor.pinned && shelfTargetIdx != null) {
-                    val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
-                    val pos = shelfTargetIdx.coerceIn(0, pinnedNow.size)
-                    pinnedNow.add(pos, tab)
-                    val rest = sp.tabs.filter { !it.pinned }
+                if (flowTargetIdx != null) {
+                    val remaining = flowSnapshot.filter { it.id != tab.id }.toMutableList()
+                    val pos = flowTargetIdx.coerceIn(0, remaining.size)
+                    tab.pinned = false
+                    tab.folderId = remaining.getOrNull(pos - 1)?.folderId
+                        ?: remaining.getOrNull(pos)?.folderId
+                    remaining.add(pos, tab)
+                    val inFlow = remaining.map { it.id }.toHashSet()
+                    val newTabs = mutableListOf<TabData>()
+                    newTabs += sp.tabs.filter { it.pinned && it.id != tab.id }
+                    newTabs += remaining
+                    newTabs += sp.tabs.filter { !it.pinned && it.id !in inFlow && it.id != tab.id }
                     sp.tabs.clear()
-                    sp.tabs.addAll(pinnedNow)
-                    sp.tabs.addAll(rest)
+                    sp.tabs.addAll(newTabs)
                     saveState()
                     refreshSidebarDynamic()
                     return
                 }
-                val before = rawY < zone.rect.centerY()
-                sp.tabs.remove(tab)
-                // Crossing between the shelf and the list (v16): the
-                // dragged tab takes the anchor row's side. Within the
-                // shelf it stays stocked; landing on a list row
-                // un-stocks it and it takes that row's folder.
-                if (!anchor.pinned) tab.pinned = false
-                if (!tab.pinned) tab.folderId = anchor.folderId
-                val idx = sp.tabs.indexOf(anchor)
-                if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
-                saveState()
-                refreshSidebarDynamic()
-            }
-            zoneList -> {
-                // Dropped on the list area (e.g. past the last row or
-                // between rows): insert at the opened flow slot.
-                if (tab.pinned) {
-                    val sp = space
+                if (zone.kind == zoneRow) {
+                    val anchor = zone.rowTab ?: return
+                    val before = rawY < zone.rect.centerY()
+                    sp.tabs.remove(tab)
+                    if (!anchor.pinned) tab.pinned = false
+                    if (!tab.pinned) tab.folderId = anchor.folderId
+                    val idx = sp.tabs.indexOf(anchor)
+                    if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
+                    saveState()
+                    refreshSidebarDynamic()
+                } else if (tab.pinned) {
                     sp.tabs.remove(tab)
                     tab.pinned = false
                     tab.folderId = flowTargetAnchor?.folderId
@@ -3662,40 +3826,107 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Back / forward through the WebView's own history (v9): the
-     * incoming page slides a short distance in the direction of
-     * travel — back brings the previous page in from the left (a
-     * rightward move), forward brings the next page in from the
-     * right — with a light fade over the same 200ms as the fade
-     * above, so the two read as one family. A partial slide only:
-     * a full-width one would drag a wide strip of the empty window
-     * background along with it. One WebView means the swap itself
-     * happens in place under the slide; a cached destination (the
-     * common case for back) paints fast enough to ride it.
+     * Safari-style back / forward transition: captures the outgoing
+     * page into a temporary ImageView snapshot so the two layers
+     * slide independently with a parallax reveal and soft edge shadow
+     * instead of translating a single fading WebView.
+     * - back: the snapshot slides out to the right while the WebView
+     *   (destination) slides in from slightly left (-28%) underneath.
+     * - forward: the snapshot slides slightly left (-28%) underneath
+     *   while the WebView (destination) slides in from the right.
      */
-    private fun animateNavSlide(backward: Boolean) {
-        val dist = pageWidth() * 0.35f
+    private var navSnapshotView: android.widget.ImageView? = null
+
+    private fun captureWebViewSnapshot(): android.graphics.Bitmap? {
+        val w = webView.width
+        val h = webView.height
+        if (w <= 0 || h <= 0) return null
+        return try {
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            webView.draw(canvas)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun animateNavSlide(backward: Boolean, snapshot: android.graphics.Bitmap?) {
+        val w = pageWidth().toFloat()
         webView.animate().cancel()
-        webView.translationX = if (backward) -dist else dist
-        webView.alpha = 0.55f
-        webView.animate().translationX(0f).alpha(1f).setDuration(200)
-            .withEndAction {
-                webView.translationX = 0f
-                webView.alpha = 1f
-            }
-            .start()
+        navSnapshotView?.let { old ->
+            old.animate().cancel()
+            root.removeView(old)
+            navSnapshotView = null
+        }
+        if (snapshot == null) {
+            val dist = w * 0.35f
+            webView.translationX = if (backward) -dist else dist
+            webView.alpha = 0.55f
+            webView.animate().translationX(0f).alpha(1f).setDuration(220)
+                .withEndAction {
+                    webView.translationX = 0f
+                    webView.alpha = 1f
+                }
+                .start()
+            return
+        }
+        val overlay = android.widget.ImageView(this).apply {
+            setImageBitmap(snapshot)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            elevation = if (backward) dpF(6) else 0f
+            isClickable = false
+        }
+        navSnapshotView = overlay
+        val webIndex = root.indexOfChild(webView).coerceAtLeast(0)
+        // Back: snapshot ABOVE webView so outgoing page slides off to reveal destination.
+        // Forward: snapshot BELOW webView so incoming page slides over the outgoing page.
+        val insertIndex = if (backward) webIndex + 1 else webIndex
+        root.addView(overlay, insertIndex, FrameLayout.LayoutParams(-1, -1))
+
+        val parallax = w * 0.28f
+        val duration = 260L
+        val interp = android.view.animation.DecelerateInterpolator()
+
+        if (backward) {
+            overlay.translationX = 0f
+            webView.translationX = -parallax
+            webView.alpha = 1f
+            overlay.animate().translationX(w).setDuration(duration).setInterpolator(interp).start()
+            webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+                .withEndAction {
+                    root.removeView(overlay)
+                    if (navSnapshotView === overlay) navSnapshotView = null
+                    snapshot.recycle()
+                }
+                .start()
+        } else {
+            overlay.translationX = 0f
+            webView.translationX = w
+            webView.alpha = 1f
+            overlay.animate().translationX(-parallax).setDuration(duration).setInterpolator(interp).start()
+            webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+                .withEndAction {
+                    root.removeView(overlay)
+                    if (navSnapshotView === overlay) navSnapshotView = null
+                    snapshot.recycle()
+                }
+                .start()
+        }
     }
 
     private fun goBackAnimated() {
         if (!webView.canGoBack()) return
+        val snap = captureWebViewSnapshot()
         webView.goBack()
-        animateNavSlide(backward = true)
+        animateNavSlide(backward = true, snapshot = snap)
     }
 
     private fun goForwardAnimated() {
         if (!webView.canGoForward()) return
+        val snap = captureWebViewSnapshot()
         webView.goForward()
-        animateNavSlide(backward = false)
+        animateNavSlide(backward = false, snapshot = snap)
     }
 
     /** Load a page as a consequence of tab management (a switch, a
