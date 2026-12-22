@@ -1467,7 +1467,7 @@ class MainActivity : Activity() {
     }
 
     private fun quickActionTile(
-        glyph: String,
+        icon: View,
         label: String,
         highlighted: Boolean = false,
         onClick: () -> Unit
@@ -1480,14 +1480,11 @@ class MainActivity : Activity() {
             } else {
                 rounded(Color.argb(0x52, 0x36, 0x3C, 0x5F), 12)
             }
-            setPadding(dp(4), dp(10), dp(4), dp(9))
+            setPadding(dp(4), dp(11), dp(4), dp(9))
             setOnClickListener { onClick() }
         }
-        tileBox.addView(TextView(this).apply {
-            text = glyph
-            textSize = 17f
-            setTextColor(if (highlighted) textMain else Color.argb(0xDC, 0xEC, 0xEE, 0xF6))
-            gravity = Gravity.CENTER
+        tileBox.addView(icon, LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+            bottomMargin = dp(4)
         })
         tileBox.addView(TextView(this).apply {
             text = label
@@ -1540,14 +1537,24 @@ class MainActivity : Activity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        siteTexts.addView(TextView(this).apply {
-            text = if (isHttps) "🔒 $curHost" else curHost
+        val hostRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, 0)
+        }
+        if (isHttps) {
+            hostRow.addView(LockIconView(muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+                rightMargin = dp(4)
+            })
+        }
+        hostRow.addView(TextView(this).apply {
+            text = curHost
             textSize = 12f
             setTextColor(muted)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(2), 0, 0)
         })
+        siteTexts.addView(hostRow)
         siteRow.addView(siteTexts)
         heroCard.addView(siteRow)
 
@@ -1557,19 +1564,24 @@ class MainActivity : Activity() {
                 if (!isLast) rightMargin = dp(8)
             }
         }
-        quickRow.addView(quickActionTile("⟳", "再読込") {
+        val iconTint = Color.argb(0xDC, 0xEC, 0xEE, 0xF6)
+        quickRow.addView(quickActionTile(ReloadIconView(iconTint), "再読込") {
             webView.reload()
             hideSettingsPage()
         }, quickLp(false))
-        quickRow.addView(quickActionTile("❐", "コピー") {
+        quickRow.addView(quickActionTile(CopyIconView(iconTint), "コピー") {
             if (curUrl.isNotBlank()) copyTextToClipboard("URL", curUrl)
             hideSettingsPage()
         }, quickLp(false))
-        quickRow.addView(quickActionTile("↗", "共有") {
+        quickRow.addView(quickActionTile(ShareIconView(iconTint), "共有") {
             if (curUrl.isNotBlank()) shareUrl(curUrl, cur?.title)
             hideSettingsPage()
         }, quickLp(false))
-        quickRow.addView(quickActionTile("🖥", "PC版", highlighted = state.desktopMode) {
+        quickRow.addView(quickActionTile(
+            DesktopIconView(if (state.desktopMode) textMain else iconTint),
+            "PC版",
+            highlighted = state.desktopMode
+        ) {
             state.desktopMode = !state.desktopMode
             saveState()
             applyDesktopMode()
@@ -2070,6 +2082,156 @@ class MainActivity : Activity() {
                 })
                 start()
             }
+        }
+    }
+
+    /** Vector lock icon for HTTPS host badge in Site Control Center. */
+    private inner class LockIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.35f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val s = resources.displayMetrics.density
+            // Shackle arch
+            val archRect = android.graphics.RectF(cx - 2.6f * s, cy - 5f * s, cx + 2.6f * s, cy + 0.2f * s)
+            canvas.drawArc(archRect, 180f, 180f, false, paint)
+            canvas.drawLine(cx - 2.6f * s, cy - 2.4f * s, cx - 2.6f * s, cy - 0.5f * s, paint)
+            canvas.drawLine(cx + 2.6f * s, cy - 2.4f * s, cx + 2.6f * s, cy - 0.5f * s, paint)
+            // Body
+            canvas.drawRoundRect(
+                cx - 4.1f * s, cy - 0.5f * s,
+                cx + 4.1f * s, cy + 5f * s,
+                1.4f * s, 1.4f * s, paint
+            )
+        }
+    }
+
+    /** Vector circular arrow icon for Reload action. */
+    private inner class ReloadIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.55f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = dpF(7)
+            val rect = android.graphics.RectF(cx - r, cy - r, cx + r, cy + r)
+            canvas.drawArc(rect, -55f, 290f, false, paint)
+            val s = resources.displayMetrics.density
+            val ax = cx + (Math.cos(Math.toRadians(-55.0)) * r).toFloat()
+            val ay = cy + (Math.sin(Math.toRadians(-55.0)) * r).toFloat()
+            canvas.drawLine(ax, ay, ax - 4.2f * s, ay - 0.4f * s, paint)
+            canvas.drawLine(ax, ay, ax + 0.4f * s, ay - 4.2f * s, paint)
+        }
+    }
+
+    /** Vector overlapping squares icon for Copy action. */
+    private inner class CopyIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val s = resources.displayMetrics.density
+            val r = 1.8f * s
+            // Back rectangle (top-left L-shape)
+            val backPath = android.graphics.Path().apply {
+                moveTo(cx - 6.8f * s, cy + 2.2f * s)
+                lineTo(cx - 6.8f * s, cy - 5.2f * s)
+                quadTo(cx - 6.8f * s, cy - 6.8f * s, cx - 5.2f * s, cy - 6.8f * s)
+                lineTo(cx + 2.2f * s, cy - 6.8f * s)
+            }
+            canvas.drawPath(backPath, paint)
+            // Front rectangle
+            canvas.drawRoundRect(
+                cx - 3.2f * s, cy - 3.2f * s,
+                cx + 6.8f * s, cy + 6.8f * s,
+                r, r, paint
+            )
+        }
+    }
+
+    /** Vector iOS-style share icon (box with upward arrow). */
+    private inner class ShareIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.55f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val s = resources.displayMetrics.density
+            // Open tray
+            val tray = android.graphics.Path().apply {
+                moveTo(cx - 3f * s, cy - 1.5f * s)
+                lineTo(cx - 5.5f * s, cy - 1.5f * s)
+                quadTo(cx - 6.8f * s, cy - 1.5f * s, cx - 6.8f * s, cy - 0.2f * s)
+                lineTo(cx - 6.8f * s, cy + 5.8f * s)
+                quadTo(cx - 6.8f * s, cy + 7.2f * s, cx - 5.4f * s, cy + 7.2f * s)
+                lineTo(cx + 5.4f * s, cy + 7.2f * s)
+                quadTo(cx + 6.8f * s, cy + 7.2f * s, cx + 6.8f * s, cy + 5.8f * s)
+                lineTo(cx + 6.8f * s, cy - 0.2f * s)
+                quadTo(cx + 6.8f * s, cy - 1.5f * s, cx + 5.5f * s, cy - 1.5f * s)
+                lineTo(cx + 3f * s, cy - 1.5f * s)
+            }
+            canvas.drawPath(tray, paint)
+            // Upward arrow
+            canvas.drawLine(cx, cy + 3f * s, cx, cy - 6.8f * s, paint)
+            canvas.drawLine(cx - 3.4f * s, cy - 3.5f * s, cx, cy - 6.8f * s, paint)
+            canvas.drawLine(cx + 3.4f * s, cy - 3.5f * s, cx, cy - 6.8f * s, paint)
+        }
+    }
+
+    /** Vector desktop monitor icon for Desktop Site toggle. */
+    private inner class DesktopIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.55f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val s = resources.displayMetrics.density
+            // Screen frame
+            canvas.drawRoundRect(
+                cx - 7.5f * s, cy - 6.2f * s,
+                cx + 7.5f * s, cy + 3.4f * s,
+                1.8f * s, 1.8f * s, paint
+            )
+            // Stand neck + base
+            canvas.drawLine(cx, cy + 3.4f * s, cx, cy + 6.6f * s, paint)
+            canvas.drawLine(cx - 4f * s, cy + 6.6f * s, cx + 4f * s, cy + 6.6f * s, paint)
         }
     }
 
