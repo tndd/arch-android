@@ -547,3 +547,122 @@ internal class GlobeIconView(
         canvas.drawLine(cx - r, cy, cx + r, cy, paint)
     }
 }
+
+/** Minimalist gear icon for opening Detailed Settings. */
+internal class SettingsGearIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val innerR = 2.6f * s
+        val outerR = 5.6f * s
+        val toothOuter = 7.4f * s
+        canvas.drawCircle(cx, cy, innerR, paint)
+        canvas.drawCircle(cx, cy, outerR, paint)
+        for (i in 0 until 8) {
+            val angle = Math.toRadians(i * 45.0)
+            val cos = Math.cos(angle).toFloat()
+            val sin = Math.sin(angle).toFloat()
+            canvas.drawLine(
+                cx + cos * outerR, cy + sin * outerR,
+                cx + cos * toothOuter, cy + sin * toothOuter,
+                paint
+            )
+        }
+    }
+}
+
+/** Crisp shield icon for Ad Blocker quick toggle chip. */
+internal class ShieldIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val path = Path().apply {
+            moveTo(cx, cy - 7.2f * s)
+            lineTo(cx + 6.0f * s, cy - 4.6f * s)
+            lineTo(cx + 6.0f * s, cy + 0.4f * s)
+            quadTo(cx + 5.6f * s, cy + 5.2f * s, cx, cy + 7.4f * s)
+            quadTo(cx - 5.6f * s, cy + 5.2f * s, cx - 6.0f * s, cy + 0.4f * s)
+            lineTo(cx - 6.0f * s, cy - 4.6f * s)
+            close()
+        }
+        canvas.drawPath(path, paint)
+    }
+}
+
+/** Crescent moon icon for Dark Mode quick toggle chip. */
+internal class MoonIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val r = 6.4f * s
+        val outer = RectF(cx - r, cy - r, cx + r, cy + r)
+        val path = Path().apply {
+            arcTo(outer, 52f, 224f, true)
+            quadTo(cx - 1.2f * s, cy + 1.2f * s, cx + r * Math.cos(Math.toRadians(52.0)).toFloat(), cy + r * Math.sin(Math.toRadians(52.0)).toFloat())
+        }
+        canvas.drawPath(path, paint)
+    }
+}
+
+/** Left arrow icon for full-screen Detailed Settings back button. */
+internal class BackArrowIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.85f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        canvas.drawLine(cx - 6f * s, cy, cx + 6f * s, cy, paint)
+        canvas.drawLine(cx - 6f * s, cy, cx - 0.8f * s, cy - 5.2f * s, paint)
+        canvas.drawLine(cx - 6f * s, cy, cx - 0.8f * s, cy + 5.2f * s, paint)
+    }
+}

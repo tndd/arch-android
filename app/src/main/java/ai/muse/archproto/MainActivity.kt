@@ -225,10 +225,7 @@ class MainActivity : Activity() {
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
-    internal lateinit var settingsPage: FrameLayout
-    internal lateinit var settingsSheetCard: LinearLayout
-    internal lateinit var settingsSheetBody: LinearLayout
-    internal var settingsOpen = false
+    internal lateinit var settingsController: SettingsController
     internal lateinit var historyPage: LinearLayout
     internal lateinit var historyListBox: LinearLayout
     internal lateinit var historySearchEdit: EditText
@@ -265,8 +262,7 @@ class MainActivity : Activity() {
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
     internal fun isFindBarInitialized(): Boolean = ::findBar.isInitialized
-    internal fun isSettingsPageInitialized(): Boolean = ::settingsPage.isInitialized
-    internal fun isSettingsSheetBodyInitialized(): Boolean = ::settingsSheetBody.isInitialized
+    internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
     internal fun isHistoryPageInitialized(): Boolean = ::historyPage.isInitialized
     internal fun isHistoryListBoxInitialized(): Boolean = ::historyListBox.isInitialized
     internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
@@ -442,8 +438,8 @@ class MainActivity : Activity() {
         // Settings are a standalone full-screen page (v6), opened from
         // the slider button built into the address pill. Added last so
         // it covers everything, sidebar included, while shown.
-        settingsPage = buildSettingsPage()
-        root.addView(settingsPage, FrameLayout.LayoutParams(-1, -1))
+        settingsController = SettingsController(this)
+        settingsController.attachTo(root)
 
         // History / archive page, also standalone full-screen (v8),
         // opened by swiping the address pill left-to-right.
@@ -722,14 +718,14 @@ class MainActivity : Activity() {
             }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
             historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
-            if (::settingsSheetCard.isInitialized) {
-                settingsSheetCard.setPadding(dp(18), dp(10), dp(18), dp(18) + bottomInset)
+            if (isSettingsControllerInitialized()) {
+                settingsController.applyInsets(topInset, bottomInset)
             }
             if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
             } else {
                 activeSheetOverlay?.setPadding(0, 0, 0, 0)
-                activeSheetCard?.setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(bottomInset, imeInset))
+                activeSheetCard?.setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(bottomInset, imeInset))
             }
             insets
         }
@@ -763,7 +759,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun findTabById(tabId: Long): TabData? {
+    internal fun findTabById(tabId: Long): TabData? {
         for (s in state.spaces) {
             s.tabs.firstOrNull { it.id == tabId }?.let { return it }
         }
@@ -784,7 +780,7 @@ class MainActivity : Activity() {
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = false
-            settings.textZoom = state.textZoom
+            settings.textZoom = state.effectiveTextZoomForUrl(findTabById(tabId)?.url)
             if (state.desktopMode) {
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
@@ -859,6 +855,7 @@ class MainActivity : Activity() {
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    applyTextZoomForWebView(view, url)
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
                     }
@@ -869,6 +866,7 @@ class MainActivity : Activity() {
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
+                    applyTextZoomForWebView(view, url)
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
                     }
@@ -879,6 +877,7 @@ class MainActivity : Activity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     if (isNewTabUrl(url)) return
+                    applyTextZoomForWebView(view, url)
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
                     }
@@ -1061,6 +1060,7 @@ class MainActivity : Activity() {
         target.onResume()
         target.translationX = 0f
         target.alpha = 1f
+        applyTextZoomForWebView(target, target.url?.takeIf { it.isNotBlank() } ?: tab.url)
         if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
             if (quietInitialLoad) suppressHistoryTabs += tab.id
             target.loadUrl(tab.url)
@@ -1830,8 +1830,8 @@ class MainActivity : Activity() {
         if (::pageProgressBar.isInitialized) {
             pageProgressBar.setBackgroundColor(palette.progressBarColor)
         }
-        if (::settingsSheetCard.isInitialized) {
-            settingsSheetCard.background = sheetCardBackground()
+        if (isSettingsControllerInitialized()) {
+            settingsController.applyTheme()
         }
         applyCommandBarTheme()
     }

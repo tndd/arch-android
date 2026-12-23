@@ -121,4 +121,72 @@ class BrowserStateTest {
         assertTrue(state.isFavoriteUrl("https://www.youtube.com/watch?v=123"))
         assertFalse(state.isFavoriteUrl("https://www.moonofalabama.org/"))
     }
+
+    @Test
+    fun normalizeZoomDomain_extractsHttpHostAndIgnoresInternalUrls() {
+        assertEquals("example.com", normalizeZoomDomain("https://www.Example.COM/article?id=1"))
+        assertEquals("example.com", normalizeZoomDomain("http://example.com:8080/path"))
+        assertEquals("docs.github.com", normalizeZoomDomain("https://docs.github.com/en/get-started"))
+        assertEquals("example.com", normalizeZoomDomain("https://www.example.com/search?q=hello world"))
+        assertEquals(null, normalizeZoomDomain(NEW_TAB_URL))
+        assertEquals(null, normalizeZoomDomain("about:blank"))
+        assertEquals(null, normalizeZoomDomain("data:text/html,<h1>Hi</h1>"))
+        assertEquals(null, normalizeZoomDomain(""))
+        assertEquals(null, normalizeZoomDomain(null))
+    }
+
+    @Test
+    fun domainTextZoom_resolvesPersistsAndResetsCleanly() {
+        val state = BrowserState.defaults()
+        state.setDefaultTextZoom(100)
+
+        val ghUrl = "https://github.com/tndd/arch-android/issues/14"
+        val ghWwwUrl = "https://www.github.com/tndd/arch-android"
+        val otherUrl = "https://news.ycombinator.com/news"
+
+        // Defaults to global textZoom when no domain override exists.
+        assertEquals(100, state.effectiveTextZoomForUrl(ghUrl))
+        assertFalse(state.hasCustomDomainZoom(ghUrl))
+
+        // Setting per-domain zoom affects www/non-www on same host, not other hosts.
+        assertTrue(state.setDomainTextZoom(ghUrl, 120))
+        assertEquals(120, state.effectiveTextZoomForUrl(ghUrl))
+        assertEquals(120, state.effectiveTextZoomForUrl(ghWwwUrl))
+        assertEquals(100, state.effectiveTextZoomForUrl(otherUrl))
+        assertTrue(state.hasCustomDomainZoom(ghWwwUrl))
+        assertFalse(state.hasCustomDomainZoom(otherUrl))
+
+        // Non-HTTP URLs cannot store a domain override and fall back to default.
+        assertFalse(state.setDomainTextZoom(NEW_TAB_URL, 130))
+        assertEquals(100, state.effectiveTextZoomForUrl(NEW_TAB_URL))
+
+        // Setting domain zoom back to default prunes the map entry.
+        assertTrue(state.setDomainTextZoom(ghWwwUrl, 100))
+        assertFalse(state.hasCustomDomainZoom(ghUrl))
+        assertEquals(0, state.domainTextZooms.size)
+
+        // JSON round-trip preserves both default and per-domain zoom overrides.
+        state.setDefaultTextZoom(110)
+        state.setDomainTextZoom(ghUrl, 90)
+        state.setDomainTextZoom(otherUrl, 130)
+        val restored = BrowserState.fromJson(state.toJson())
+        assertNotNull(restored)
+        restored!!
+        assertEquals(110, restored.textZoom)
+        assertEquals(90, restored.effectiveTextZoomForUrl(ghUrl))
+        assertEquals(130, restored.effectiveTextZoomForUrl(otherUrl))
+        assertEquals(110, restored.effectiveTextZoomForUrl("https://example.org/"))
+        assertEquals(2, restored.domainTextZooms.size)
+
+        // Updating default zoom to match an override prunes that redundant override.
+        restored.setDefaultTextZoom(90)
+        assertFalse(restored.hasCustomDomainZoom(ghUrl))
+        assertTrue(restored.hasCustomDomainZoom(otherUrl))
+        assertEquals(1, restored.domainTextZooms.size)
+
+        // Clear all domain overrides.
+        assertEquals(1, restored.clearAllDomainTextZooms())
+        assertEquals(0, restored.domainTextZooms.size)
+        assertEquals(90, restored.effectiveTextZoomForUrl(otherUrl))
+    }
 }
