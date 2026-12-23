@@ -467,3 +467,64 @@ internal fun MainActivity.promptDeleteSpace() {
         refreshSidebarDynamic()
     }
 }
+
+// ---- Floating Undo Snackbar ------------------------------------------------
+
+internal fun MainActivity.dismissUndoSnackbar() {
+    undoSnackbarRunnable?.let { root.removeCallbacks(it) }
+    undoSnackbarRunnable = null
+    val view = undoSnackbarView ?: return
+    undoSnackbarView = null
+    view.animate().cancel()
+    view.animate().alpha(0f).translationY(dpF(24)).setDuration(150)
+        .withEndAction { root.removeView(view) }
+        .start()
+}
+
+internal fun MainActivity.showUndoSnackbar(message: String, actionLabel: String = "元に戻す", onUndo: () -> Unit) {
+    dismissUndoSnackbar()
+    val bar = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(Color.rgb(0x16, 0x19, 0x33), 14, Color.argb(0x55, 0xA3, 0xA8, 0xC2), strokeDp = 1)
+        elevation = dpF(26)
+        setPadding(dp(16), dp(12), dp(12), dp(12))
+        alpha = 0f
+        translationY = dpF(24)
+    }
+    bar.addView(TextView(this).apply {
+        text = message
+        textSize = 13.5f
+        setTextColor(textMain)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) }
+    })
+    bar.addView(TextView(this).apply {
+        text = actionLabel
+        textSize = 13.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(accent)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        background = rounded(Color.argb(0x28, 0x5B, 0x8C, 0xFF), 8)
+        setOnClickListener {
+            hapticTick(this)
+            dismissUndoSnackbar()
+            onUndo()
+        }
+    })
+    val lp = FrameLayout.LayoutParams(-1, -2).apply {
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        leftMargin = dp(16)
+        rightMargin = dp(16)
+        bottomMargin = maxOf(lastBottomInset, dp(12)) + dp(14)
+    }
+    root.addView(bar, lp)
+    undoSnackbarView = bar
+    bar.animate().alpha(1f).translationY(0f).setDuration(180)
+        .setInterpolator(DecelerateInterpolator())
+        .start()
+    val dismissTask = Runnable { dismissUndoSnackbar() }
+    undoSnackbarRunnable = dismissTask
+    root.postDelayed(dismissTask, 4_000L)
+}
