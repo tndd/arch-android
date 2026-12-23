@@ -18,6 +18,16 @@ Android のシステム WebView の殻に載せた試作ブラウザ。
 署名は CI が Secrets から復元する共有 debug 鍵で行うため、
 手動ビルドの APK と上書きインストール互換がある。
 
+## 配布・インストール
+
+`main` への push ごとに起動スモークテストを通過した APK が
+GitHub Releases の `latest` プレリリースに `arch-proto-debug.apk`
+として自動アップロードされる（`v*` タグの push ではそのタグの
+リリースを作成する）。
+
+- **直接インストール**: Releases ページの `latest` から `arch-proto-debug.apk` を開いてインストールする（ZIP 解凍不要）。
+- **自動更新通知（任意）**: Android アプリ [Obtainium](https://github.com/ImranR98/Obtainium) にこのリポジトリを登録すると、新しいビルドを通知・ワンタップ更新できる。
+
 通常環境のローカルでは:
 
     ./gradlew assembleDebug

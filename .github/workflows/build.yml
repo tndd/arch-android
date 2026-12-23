@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -191,3 +192,45 @@ jobs:
           name: gesture-test-reports
           path: /tmp/gt/
           if-no-files-found: ignore
+
+  # Publish the verified debug APK directly to GitHub Releases so phones
+  # can download and overwrite-install it without unzipping a CI artifact.
+  # - Push to main / manual dispatch updates the rolling `latest` prerelease.
+  # - Push of a `v*` tag creates or updates a release for that tag.
+  release:
+    needs: [build, smoke]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch-proto-debug-apk
+          path: apk
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+        run: |
+          cp apk/app-debug.apk apk/arch-proto-debug.apk
+          SHORT_SHA="${SHA::7}"
+          NOTES="Automated debug build from commit \`${SHORT_SHA}\`."
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+            TITLE="Arch Proto ${TAG}"
+            EXTRA_FLAGS=""
+          else
+            TAG="latest"
+            TITLE="Arch Proto (latest)"
+            EXTRA_FLAGS="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" apk/arch-proto-debug.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" $EXTRA_FLAGS
+          else
+            gh release create "$TAG" apk/arch-proto-debug.apk --title "$TITLE" --notes "$NOTES" $EXTRA_FLAGS
+          fi
