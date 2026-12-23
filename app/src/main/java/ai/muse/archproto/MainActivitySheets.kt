@@ -338,6 +338,7 @@ internal fun MainActivity.showFolderConfigDialog(
     initialColor: Int = DEFAULT_FOLDER_COLOR,
     positiveLabel: String = "作成",
     negativeLabel: String = "キャンセル",
+    onDelete: (() -> Unit)? = null,
     onPositive: (name: String, color: Int) -> Unit
 ) {
     var selectedColor = initialColor
@@ -420,15 +421,32 @@ internal fun MainActivity.showFolderConfigDialog(
 
     val btnRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.END
+        gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(18), 0, 0)
     }
+    if (onDelete != null) {
+        btnRow.addView(TextView(this).apply {
+            text = "削除"
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(0xFF, 0x6B, 0x73))
+            background = rounded(Color.argb(0x28, 0xD9, 0x43, 0x4E), 11)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setOnClickListener {
+                dismissActiveSheet()
+                onDelete()
+            }
+        })
+    }
+    btnRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+    val cancelPadH = if (onDelete != null) dp(12) else dp(16)
+    val positivePadH = if (onDelete != null) dp(16) else dp(20)
     btnRow.addView(TextView(this).apply {
         text = negativeLabel
         textSize = 14.5f
         setTextColor(muted)
         background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
-        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setPadding(cancelPadH, dp(10), cancelPadH, dp(10))
         setOnClickListener { dismissActiveSheet() }
     })
     btnRow.addView(TextView(this).apply {
@@ -437,8 +455,8 @@ internal fun MainActivity.showFolderConfigDialog(
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
         background = rounded(themePalette.accentColor, 11)
-        setPadding(dp(20), dp(10), dp(20), dp(10))
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
+        setPadding(positivePadH, dp(10), positivePadH, dp(10))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
         setOnClickListener { submit() }
     })
     box.addView(btnRow)

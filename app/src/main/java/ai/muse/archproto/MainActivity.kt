@@ -2495,45 +2495,24 @@ class MainActivity : Activity() {
     }
 
     private fun showFolderMenu(folder: FolderData) {
-        val moveLabel = if (folder.pinned) "フローへ移動" else "ストックへ移動"
-        val items = listOf(
-            "このフォルダに新しいタブ",
-            "名前と色を変更",
-            moveLabel,
-            "フォルダを削除（タブは外に出ます）"
-        )
-        showDarkMenuDialog(folder.name, items) { which ->
-            when (which) {
-                0 -> addTab(folder.id)
-                1 -> {
-                    val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
-                    showFolderConfigDialog(
-                        title = "フォルダを編集",
-                        placeholderName = placeholder,
-                        initialName = folder.name,
-                        initialColor = folder.color,
-                        positiveLabel = "保存"
-                    ) { name, color ->
-                        folder.name = name
-                        folder.color = color
-                        saveState()
-                        refreshSidebarDynamic()
-                    }
-                }
-                2 -> {
-                    val nextPinned = !folder.pinned
-                    folder.pinned = nextPinned
-                    space.tabs.forEach { if (it.folderId == folder.id) it.pinned = nextPinned }
-                    saveState()
-                    refreshSidebarDynamic()
-                }
-                3 -> {
-                    space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
-                    space.folders.remove(folder)
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
+        showFolderConfigDialog(
+            title = "フォルダを編集",
+            placeholderName = placeholder,
+            initialName = folder.name,
+            initialColor = folder.color,
+            positiveLabel = "保存",
+            onDelete = {
+                space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
+                space.folders.remove(folder)
+                saveState()
+                refreshSidebarDynamic()
             }
+        ) { name, color ->
+            folder.name = name
+            folder.color = color
+            saveState()
+            refreshSidebarDynamic()
         }
     }
 
