@@ -6214,9 +6214,10 @@ class MainActivity : Activity() {
             webView.onPause()
         }
         webView = wv
+        wv.animate().cancel()
         wv.visibility = View.VISIBLE
         wv.onResume()
-        wv.translationX = 0f
+        wv.translationX = -pageWidth().toFloat()
         wv.alpha = 1f
     }
 
@@ -6224,7 +6225,8 @@ class MainActivity : Activity() {
         pageAnimBusy = true
         val w = pageWidth().toFloat()
         hideKeyboard()
-        commandBarOverlay.animate().translationX(w).setDuration(180)
+        webViewPool[originTab.id]?.animate()?.translationX(0f)?.setDuration(160)?.start()
+        commandBarOverlay.animate().translationX(w).setDuration(160)
             .withEndAction {
                 val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != originTab.id }
                 val currentSpace = space
@@ -6249,10 +6251,18 @@ class MainActivity : Activity() {
             .start()
     }
 
-    private fun cancelDismissCommandBarToOrigin() {
+    private fun cancelDismissCommandBarToOrigin(originTab: TabData?) {
         pageAnimBusy = true
+        val w = pageWidth().toFloat()
+        val originWv = originTab?.let { webViewPool[it.id] }
+        originWv?.animate()?.translationX(-w)?.setDuration(160)?.start()
         commandBarOverlay.animate().translationX(0f).setDuration(160)
             .withEndAction {
+                originWv?.let {
+                    it.translationX = 0f
+                    it.visibility = View.GONE
+                    it.onPause()
+                }
                 pageAnimBusy = false
             }
             .start()
@@ -6297,7 +6307,10 @@ class MainActivity : Activity() {
                                         cancel.action = MotionEvent.ACTION_CANCEL
                                         super.dispatchTouchEvent(cancel)
                                         cancel.recycle()
-                                        translationX = dx.coerceAtLeast(0f)
+                                        val w = pageWidth().toFloat()
+                                        val m = dx.coerceIn(0f, w)
+                                        translationX = m
+                                        webViewPool[target.second.id]?.translationX = m - w
                                         return true
                                     } else {
                                         gestureMode = 3
@@ -6307,7 +6320,10 @@ class MainActivity : Activity() {
                                 }
                             }
                             1 -> {
-                                translationX = dx.coerceAtLeast(0f)
+                                val w = pageWidth().toFloat()
+                                val m = dx.coerceIn(0f, w)
+                                translationX = m
+                                originTarget?.second?.id?.let { webViewPool[it]?.translationX = m - w }
                                 return true
                             }
                             3 -> {
@@ -6331,7 +6347,7 @@ class MainActivity : Activity() {
                             if (target != null && ev.actionMasked == MotionEvent.ACTION_UP && dx >= threshold) {
                                 commitDismissCommandBarToOrigin(target.first, target.second)
                             } else {
-                                cancelDismissCommandBarToOrigin()
+                                cancelDismissCommandBarToOrigin(target?.second)
                             }
                             return true
                         }
