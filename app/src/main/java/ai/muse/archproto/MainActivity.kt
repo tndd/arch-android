@@ -280,6 +280,8 @@ class MainActivity : Activity() {
     private var commandBarSuggestRunnable: Runnable? = null
     private val commandBarSuggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var commandBarVisible = false
+    private var commandBarOriginSpaceId: Long = -1L
+    private var commandBarOriginTabId: Long = -1L
 
     // Row / folder-header view registries for drag & drop hit-testing,
     // refreshed as the sidebar lists are rebuilt.
@@ -999,9 +1001,13 @@ class MainActivity : Activity() {
                 // Swap under the already-visible command bar: create the tab
                 // for real only now, point the active state at it, and focus
                 // the input without rebuilding a different screen.
+                val originSpaceId = space.id
+                val originTabId = space.activeTab()?.id ?: -1L
                 val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 space.tabs += tab
                 space.activeTabId = tab.id
+                commandBarOriginSpaceId = originSpaceId
+                commandBarOriginTabId = originTabId
                 swipeGuardId = tab.id
                 swipeGuardUrl = tab.url
                 webView.translationX = 0f
@@ -6178,38 +6184,169 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun findCommandBarOriginTab(): Pair<SpaceData, TabData>? {
+        val activeId = space.activeTab()?.id
+        if (commandBarOriginSpaceId != -1L && commandBarOriginTabId != -1L) {
+            val sp = state.spaces.firstOrNull { it.id == commandBarOriginSpaceId }
+            val tb = sp?.tabs?.firstOrNull {
+                it.id == commandBarOriginTabId && it.id != activeId && !isNewTabUrl(it.url)
+            }
+            if (sp != null && tb != null) return sp to tb
+        }
+        // Fallback: most recently active non-new-tab in current space, then any space.
+        val sameSpaceTab = space.tabs
+            .filter { it.id != activeId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
+            .maxByOrNull { it.lastActiveTime }
+        if (sameSpaceTab != null) return space to sameSpaceTab
+        for (sp in state.spaces) {
+            val tb = sp.tabs
+                .filter { it.id != activeId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
+                .maxByOrNull { it.lastActiveTime }
+            if (tb != null) return sp to tb
+        }
+        return null
+    }
+
+    private fun prepareOriginWebViewUnderCommandBar(originTab: TabData) {
+        val wv = webViewPool[originTab.id] ?: return
+        if (::webView.isInitialized && webView !== wv) {
+            webView.visibility = View.GONE
+            webView.onPause()
+        }
+        webView = wv
+        wv.visibility = View.VISIBLE
+        wv.onResume()
+        wv.translationX = 0f
+        wv.alpha = 1f
+    }
+
+    private fun commitDismissCommandBarToOrigin(originSpace: SpaceData, originTab: TabData) {
+        pageAnimBusy = true
+        val w = pageWidth().toFloat()
+        hideKeyboard()
+        commandBarOverlay.animate().translationX(w).setDuration(180)
+            .withEndAction {
+                val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != originTab.id }
+                val currentSpace = space
+                if (emptyNewTab != null) {
+                    currentSpace.tabs.remove(emptyNewTab)
+                    destroyTabWebView(emptyNewTab.id)
+                    if (swipeGuardId == emptyNewTab.id) {
+                        swipeGuardId = -1L
+                        swipeGuardUrl = null
+                    }
+                }
+                state.currentSpaceId = originSpace.id
+                originSpace.activeTabId = originTab.id
+                commandBarOriginSpaceId = -1L
+                commandBarOriginTabId = -1L
+                hideCommandBar()
+                showTabWebView(originTab, quietInitialLoad = true)
+                saveState()
+                refreshSidebarDynamic()
+                pageAnimBusy = false
+            }
+            .start()
+    }
+
+    private fun cancelDismissCommandBarToOrigin() {
+        pageAnimBusy = true
+        commandBarOverlay.animate().translationX(0f).setDuration(160)
+            .withEndAction {
+                pageAnimBusy = false
+            }
+            .start()
+    }
+
     private fun buildCommandBarOverlay(): FrameLayout {
-        val overlay = FrameLayout(this).apply {
+        // On the command bar (search screen), swiping left-to-right anywhere
+        // returns to the previous tab instead of opening the sidebar.
+        // If there is no previous tab to return to, it falls back to opening the sidebar.
+        val overlay = object : FrameLayout(this) {
+            private var downX = 0f
+            private var downY = 0f
+            private var gestureMode = 0 // 0=undecided, 1=dismiss-drag, 2=ignored/vertical, 3=sidebar-fallback
+            private var originTarget: Pair<SpaceData, TabData>? = null
+            private var sidebarFired = false
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (sidebarOpen || pageAnimBusy || newPagePreview != null || activeSheetOverlay != null) {
+                    return super.dispatchTouchEvent(ev)
+                }
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = ev.rawX
+                        downY = ev.rawY
+                        gestureMode = 0
+                        originTarget = findCommandBarOriginTab()
+                        sidebarFired = false
+                        return super.dispatchTouchEvent(ev)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downX
+                        val dy = ev.rawY - downY
+                        when (gestureMode) {
+                            0 -> {
+                                if (dx > dpF(14) && dx > abs(dy) * 1.5f) {
+                                    val target = originTarget
+                                    if (target != null) {
+                                        gestureMode = 1
+                                        hideKeyboard()
+                                        prepareOriginWebViewUnderCommandBar(target.second)
+                                        val cancel = MotionEvent.obtain(ev)
+                                        cancel.action = MotionEvent.ACTION_CANCEL
+                                        super.dispatchTouchEvent(cancel)
+                                        cancel.recycle()
+                                        translationX = dx.coerceAtLeast(0f)
+                                        return true
+                                    } else {
+                                        gestureMode = 3
+                                    }
+                                } else if (abs(dy) > dpF(10) || dx < -dpF(14)) {
+                                    gestureMode = 2
+                                }
+                            }
+                            1 -> {
+                                translationX = dx.coerceAtLeast(0f)
+                                return true
+                            }
+                            3 -> {
+                                if (!sidebarFired && dx > dpF(64) && dx > abs(dy) * 1.5f) {
+                                    sidebarFired = true
+                                    hideKeyboard()
+                                    openSidebar()
+                                    return true
+                                }
+                            }
+                        }
+                        return super.dispatchTouchEvent(ev)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (gestureMode == 1) {
+                            val dx = ev.rawX - downX
+                            val target = originTarget
+                            val threshold = minOf(pageWidth() * 0.30f, dpF(200))
+                            gestureMode = 0
+                            originTarget = null
+                            if (target != null && ev.actionMasked == MotionEvent.ACTION_UP && dx >= threshold) {
+                                commitDismissCommandBarToOrigin(target.first, target.second)
+                            } else {
+                                cancelDismissCommandBarToOrigin()
+                            }
+                            return true
+                        }
+                        gestureMode = 0
+                        originTarget = null
+                        return super.dispatchTouchEvent(ev)
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             visibility = View.GONE
             isClickable = true
             isFocusable = true
             setPadding(dp(16), dp(20) + lastTopInset, dp(16), maxOf(lastBottomInset, lastImeInset) + dp(16))
-        }
-
-        // Right-swipe anywhere on the empty backdrop opens the sidebar.
-        var downX = 0f
-        var downY = 0f
-        var swipeFired = false
-        overlay.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    swipeFired = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!swipeFired && !sidebarOpen) {
-                        val dx = ev.rawX - downX
-                        val dy = ev.rawY - downY
-                        if (dx > dpF(64) && dx > abs(dy) * 1.5f) {
-                            swipeFired = true
-                            hideKeyboard()
-                            openSidebar()
-                        }
-                    }
-                }
-            }
-            false
         }
 
         val card = LinearLayout(this).apply {
