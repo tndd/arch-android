@@ -373,7 +373,7 @@ class GestureJourneyTest {
 
         // The Gmail tile's label sits inside the favorites grid; the
         // dragged row's centre landing there is the drop.
-        val gmail = awaitObject("Gmail tile") { device.findObject(By.text("Gmail")) }
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
         val target = Point(gmail.visibleBounds.centerX(), gmail.visibleBounds.centerY())
 
         // Drag the Moon row (list index 1) up onto the grid.
@@ -396,7 +396,7 @@ class GestureJourneyTest {
         resetAndLaunch()
         openSidebar()
 
-        val claude = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
         val rv = tabRecycler().visibleBounds
         pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
@@ -503,9 +503,9 @@ class GestureJourneyTest {
         // to rest, not for state — the state assertions do that.
         SystemClock.sleep(700)
         if (rightward) {
-            device.click(b.left + (36 * density).toInt(), center.y)
+            device.click(b.left + (29 * density).toInt(), center.y)
         } else {
-            device.click(b.right - (42 * density).toInt(), center.y)
+            device.click(b.right - (89 * density).toInt(), center.y)
         }
     }
 
@@ -518,7 +518,7 @@ class GestureJourneyTest {
 
         // Make one real visit so the history has a row to show: tap
         // the YouTube favorite (loads in the active tab and records).
-        val youtube = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
+        val youtube = awaitObject("YouTube tile") { device.findObject(By.desc("YouTube")) }
         youtube.click()
         val visited = awaitState("visit recorded in history", 30_000) { s ->
             s.optJSONArray("history")?.length()?.let { it >= 1 } == true
@@ -585,7 +585,7 @@ class GestureJourneyTest {
         resetAndLaunch()
         openSidebar()
 
-        val gemini = awaitObject("Gemini tile") { device.findObject(By.text("Gemini")) }
+        val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }
         val src = Point(gemini.visibleBounds.centerX(), gemini.visibleBounds.centerY())
         val target = stockRowCenter()
         pressMoveDrag(src.x, src.y, target.x, target.y)
@@ -613,7 +613,7 @@ class GestureJourneyTest {
         openSidebar()
 
         val src = stockRowCenter()
-        val gmail = awaitObject("Gmail tile") { device.findObject(By.text("Gmail")) }
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
         val target = Point(src.x, gmail.visibleBounds.centerY())
         pressMoveDrag(src.x, src.y, target.x, target.y)
 
@@ -633,8 +633,8 @@ class GestureJourneyTest {
         resetAndLaunch()
         openSidebar()
 
-        val yt = awaitObject("YouTube tile") { device.findObject(By.text("YouTube")) }
-        val muse = awaitObject("Muse tile") { device.findObject(By.text("Muse")) }
+        val yt = awaitObject("YouTube tile") { device.findObject(By.desc("YouTube")) }
+        val muse = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = Point(yt.visibleBounds.centerX(), yt.visibleBounds.centerY())
         val dst = Point(muse.visibleBounds.centerX(), muse.visibleBounds.centerY())
         pressMoveDrag(src.x, src.y, dst.x, dst.y)
