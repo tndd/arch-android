@@ -1824,10 +1824,12 @@ class MainActivity : Activity() {
         )
         wrap.tag = tab
         if (folderColor != null) {
-            // Shift the tab face right so its active highlight box never collides with the folder bar.
-            (row.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            // Shift the entire swipe container right so the active highlight,
+            // swipe buttons, and sliding face never collide with the folder bar.
+            val swipeArea = wrap.getChildAt(0)
+            (swipeArea.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.leftMargin = dp(16)
-                row.layoutParams = lp
+                swipeArea.layoutParams = lp
             }
             val barCol = folderBarColor(folderColor)
             val bar = View(this).apply {
@@ -2068,12 +2070,13 @@ class MainActivity : Activity() {
 
     internal inner class TabRowHolder(val wrap: FrameLayout) :
         RecyclerView.ViewHolder(wrap) {
-        val face: LinearLayout = wrap.getChildAt(2) as LinearLayout
+        val swipeArea: FrameLayout = wrap.getChildAt(0) as FrameLayout
+        val face: LinearLayout = swipeArea.getChildAt(2) as LinearLayout
         val titleText: TextView = face.getChildAt(1) as TextView
         val favIcon: Grid2x2IconView =
-            ((wrap.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
+            ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
                 .getChildAt(0) as Grid2x2IconView
-        val folderBar: View = wrap.getChildAt(3)
+        val folderBar: View = wrap.getChildAt(1)
         var tab: TabData? = null
         var item: TabListItem.TabItem? = null
 
@@ -2090,11 +2093,11 @@ class MainActivity : Activity() {
             face.background = if (isActive) rounded(tileSel, 10) else null
             setRowSwipeLayersVisible(face, false)
             val barColor = it.folderColor
-            val faceLp = face.layoutParams as FrameLayout.LayoutParams
+            val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams
             val targetLeftMargin = if (barColor != null) dp(16) else 0
-            if (faceLp.leftMargin != targetLeftMargin) {
-                faceLp.leftMargin = targetLeftMargin
-                face.layoutParams = faceLp
+            if (swipeLp.leftMargin != targetLeftMargin) {
+                swipeLp.leftMargin = targetLeftMargin
+                swipeArea.layoutParams = swipeLp
             }
             face.setPadding(if (barColor != null) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
             titleText.text = t.displayTitle

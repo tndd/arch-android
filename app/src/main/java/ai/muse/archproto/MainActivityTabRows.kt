@@ -28,11 +28,17 @@ internal fun MainActivity.buildSwipeRowWrap(
         setBackgroundColor(Color.TRANSPARENT)
         this.layoutParams = layoutParams
     }
+    // Inner swipe container so folder indentation shifts and clips the entire
+    // swipeable row (face + action buttons) without colliding with the folder bar.
+    val swipeArea = FrameLayout(this).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        clipChildren = true
+    }
     val rightActions = buildRightSwipeActions(
         onArchive = onArchive,
         onRename = onRename
     )
-    wrap.addView(
+    swipeArea.addView(
         rightActions,
         FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.END
@@ -44,13 +50,14 @@ internal fun MainActivity.buildSwipeRowWrap(
         onPin = onPin,
         onFav = onFav
     )
-    wrap.addView(
+    swipeArea.addView(
         leftActions,
         FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.START
         }
     )
-    wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
+    swipeArea.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
+    wrap.addView(swipeArea, FrameLayout.LayoutParams(-1, tabRowH))
     installUnifiedTabRowSwipe(face, resolveTab = resolveTab, claimParentOnDown = claimParentOnDown)
     return wrap
 }
@@ -133,6 +140,7 @@ internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.
 internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
     val tab = (face.tag as? TabData)
         ?: ((face.parent as? View)?.tag as? MainActivity.TabRowHolder)?.tab
+        ?: ((face.parent?.parent as? View)?.tag as? MainActivity.TabRowHolder)?.tab
     return tab != null && space.activeTab()?.id == tab.id
 }
 
