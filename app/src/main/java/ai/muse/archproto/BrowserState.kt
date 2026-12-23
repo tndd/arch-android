@@ -61,6 +61,10 @@ class SpaceData(
         tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
 }
 
+const val MIN_TEXT_ZOOM = 70
+const val MAX_TEXT_ZOOM = 180
+const val TEXT_ZOOM_STEP = 10
+
 class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
@@ -71,6 +75,7 @@ class BrowserState(
     var startupNewTabMinutes: Int = 15,
     var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
+    val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
@@ -79,6 +84,55 @@ class BrowserState(
     private var idSeq: Long = 1000L
 ) {
     fun newId(): Long = idSeq++
+
+    /** Effective zoom for [url]: per-domain override if present, otherwise default [textZoom]. */
+    fun effectiveTextZoomForUrl(url: String?): Int {
+        val domain = normalizeZoomDomain(url) ?: return textZoom.coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+        return (domainTextZooms[domain] ?: textZoom).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+    }
+
+    /** Explicit per-domain zoom for [url], or null if using the default [textZoom]. */
+    fun domainTextZoomForUrl(url: String?): Int? {
+        val domain = normalizeZoomDomain(url) ?: return null
+        return domainTextZooms[domain]?.coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+    }
+
+    /** True when [url]'s domain has a saved custom zoom override. */
+    fun hasCustomDomainZoom(url: String?): Boolean = domainTextZoomForUrl(url) != null
+
+    /**
+     * Sets the zoom level for [url]'s domain. If the clamped value equals the
+     * default [textZoom], any domain override is removed so the map stays clean.
+     */
+    fun setDomainTextZoom(url: String?, zoom: Int): Boolean {
+        val domain = normalizeZoomDomain(url) ?: return false
+        val clamped = zoom.coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+        if (clamped == textZoom) {
+            domainTextZooms.remove(domain)
+        } else {
+            domainTextZooms[domain] = clamped
+        }
+        return true
+    }
+
+    /** Removes the per-domain zoom override for [url], reverting to [textZoom]. */
+    fun resetDomainTextZoom(url: String?): Boolean {
+        val domain = normalizeZoomDomain(url) ?: return false
+        return domainTextZooms.remove(domain) != null
+    }
+
+    /** Updates the default zoom and removes redundant per-domain overrides matching it. */
+    fun setDefaultTextZoom(zoom: Int) {
+        textZoom = zoom.coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+        domainTextZooms.entries.removeAll { it.value == textZoom }
+    }
+
+    /** Clears all per-domain zoom overrides and returns how many were removed. */
+    fun clearAllDomainTextZooms(): Int {
+        val count = domainTextZooms.size
+        domainTextZooms.clear()
+        return count
+    }
 
     /** Newest first; a reload of the newest entry just refreshes it. */
     fun addHistory(title: String, url: String, time: Long) {
@@ -141,6 +195,13 @@ class BrowserState(
         root.put("startupNewTabMinutes", startupNewTabMinutes)
         root.put("lastPausedAt", lastPausedAt)
         root.put("textZoom", textZoom)
+        if (domainTextZooms.isNotEmpty()) {
+            val zoomsObj = JSONObject()
+            for ((domain, zoom) in domainTextZooms) {
+                zoomsObj.put(domain, zoom)
+            }
+            root.put("domainTextZooms", zoomsObj)
+        }
         root.put("searchEngine", searchEngine)
         root.put("desktopMode", desktopMode)
         root.put("idSeq", idSeq)
@@ -327,6 +388,20 @@ class BrowserState(
                     root.has("autoArchiveHours") -> root.optInt("autoArchiveHours", 24)
                     else -> if (root.optBoolean("autoArchive", true)) 24 else 0
                 }
+                val defaultZoom = root.optInt("textZoom", 100).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+                val domainZooms = mutableMapOf<String, Int>()
+                val zoomsObj = root.optJSONObject("domainTextZooms")
+                if (zoomsObj != null) {
+                    val keys = zoomsObj.keys()
+                    while (keys.hasNext()) {
+                        val rawKey = keys.next()
+                        val key = rawKey.trim().lowercase().removePrefix("www.")
+                        if (key.isNotEmpty()) {
+                            val z = zoomsObj.optInt(rawKey, defaultZoom).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+                            if (z != defaultZoom) domainZooms[key] = z
+                        }
+                    }
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
@@ -336,7 +411,8 @@ class BrowserState(
                     autoCloseHours = closeHours,
                     startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15),
                     lastPausedAt = root.optLong("lastPausedAt", 0L),
-                    textZoom = root.optInt("textZoom", 100).coerceIn(80, 150),
+                    textZoom = defaultZoom,
+                    domainTextZooms = domainZooms,
                     searchEngine = root.optString("searchEngine", "google"),
                     desktopMode = root.optBoolean("desktopMode", false),
                     favorites = favorites,
@@ -372,4 +448,27 @@ fun urlMatchesFavorite(tabUrl: String, favUrl: String): Boolean {
     if (favPath.isEmpty()) return true
     val tabPath = (tabUri.path ?: "").trimEnd('/')
     return tabPath == favPath || tabPath.startsWith("$favPath/")
+}
+
+/**
+ * Extracts a normalized domain key for per-domain text zoom (lowercase host
+ * without leading `www.`). Returns null for non-HTTP(S) / internal URLs.
+ */
+fun normalizeZoomDomain(url: String?): String? {
+    if (url.isNullOrBlank() || isNewTabUrl(url)) return null
+    val trimmed = url.trim()
+    val scheme = trimmed.substringBefore("://", "").lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    val rawHost = try {
+        java.net.URI(trimmed).host
+    } catch (_: Exception) {
+        // Fallback for URLs with unencoded characters in path/query/fragment.
+        trimmed.substringAfter("://")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+            .substringAfter("@")
+            .substringBefore(":")
+    }
+    return rawHost?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
 }
