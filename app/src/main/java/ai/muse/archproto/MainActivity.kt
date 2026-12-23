@@ -226,6 +226,8 @@ class MainActivity : Activity() {
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
     internal lateinit var settingsController: SettingsController
+    internal lateinit var findInPageController: FindInPageController
+    private val overlayPanels = mutableListOf<OverlayPanel>()
     internal lateinit var historyPage: LinearLayout
     internal lateinit var historyListBox: LinearLayout
     internal lateinit var historySearchEdit: EditText
@@ -234,10 +236,6 @@ class MainActivity : Activity() {
     internal var historyQuery = ""
     internal var historyMode = HistoryTabMode.HISTORY
     internal var historyOpen = false
-    internal lateinit var findBar: LinearLayout
-    internal lateinit var findInput: EditText
-    internal lateinit var findCountText: TextView
-    internal var findInPageOpen = false
     internal lateinit var tabScrollWrap: FrameLayout
     private var openSwipeView: View? = null
 
@@ -261,7 +259,7 @@ class MainActivity : Activity() {
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
-    internal fun isFindBarInitialized(): Boolean = ::findBar.isInitialized
+    internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
     internal fun isHistoryPageInitialized(): Boolean = ::historyPage.isInitialized
     internal fun isHistoryListBoxInitialized(): Boolean = ::historyListBox.isInitialized
@@ -411,16 +409,21 @@ class MainActivity : Activity() {
         webView = acquireWebViewForTab(initialTab.id)
         webView.visibility = View.VISIBLE
 
+        overlayPanels.clear()
         commandBarOverlay = buildCommandBarOverlay()
         root.addView(commandBarOverlay, FrameLayout.LayoutParams(-1, -1))
+        overlayPanels += object : OverlayPanel {
+            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+                updateCommandBarInsets(topInset, bottomInset, imeInset)
+            }
+            override fun applyTheme(palette: ThemePalette) {
+                applyCommandBarTheme()
+            }
+        }
 
-        findBar = buildFindInPageBar()
-        root.addView(findBar, FrameLayout.LayoutParams(-1, -2).apply {
-            gravity = Gravity.TOP
-            leftMargin = dp(12)
-            rightMargin = dp(12)
-            topMargin = dp(10)
-        })
+        findInPageController = FindInPageController(this)
+        findInPageController.attachTo(root)
+        overlayPanels += findInPageController
 
         // Scrim behind the sidebar
         scrim = View(this).apply {
@@ -440,11 +443,23 @@ class MainActivity : Activity() {
         // it covers everything, sidebar included, while shown.
         settingsController = SettingsController(this)
         settingsController.attachTo(root)
+        overlayPanels += settingsController
 
         // History / archive page, also standalone full-screen (v8),
         // opened by swiping the address pill left-to-right.
         historyPage = buildHistoryPage()
         root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
+        overlayPanels += object : OverlayPanel {
+            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+                historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
+            }
+            override fun applyTheme(palette: ThemePalette) {
+                historyPage.background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(palette.sidebarTop, palette.sidebarBottom)
+                )
+            }
+        }
 
         setContentView(root)
         setupEdgeToEdge()
@@ -703,24 +718,12 @@ class MainActivity : Activity() {
             lastBottomInset = bottomInset
             lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
-            if (::commandBarOverlay.isInitialized) {
-                updateCommandBarInsets(topInset, bottomInset, imeInset)
-            }
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = topInset
                 pageProgressBar.layoutParams = lp
             }
-            if (::findBar.isInitialized) {
-                (findBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                    lp.topMargin = dp(10) + topInset
-                    findBar.layoutParams = lp
-                }
-            }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
-            historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
-            if (isSettingsControllerInitialized()) {
-                settingsController.applyInsets(topInset, bottomInset)
-            }
+            overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
             if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
             } else {
@@ -1031,7 +1034,7 @@ class MainActivity : Activity() {
     /** Switch visible WebView to [tab], keeping its loaded page, scroll
      *  position, and back/forward history intact when already pooled. */
     internal fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
-        if (findInPageOpen) hideFindInPage()
+        if (isFindInPageShown()) hideFindInPage()
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
             if (::webView.isInitialized) {
@@ -1821,19 +1824,10 @@ class MainActivity : Activity() {
                 intArrayOf(palette.sidebarTop, palette.sidebarBottom)
             )
         }
-        if (::historyPage.isInitialized) {
-            historyPage.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(palette.sidebarTop, palette.sidebarBottom)
-            )
-        }
         if (::pageProgressBar.isInitialized) {
             pageProgressBar.setBackgroundColor(palette.progressBarColor)
         }
-        if (isSettingsControllerInitialized()) {
-            settingsController.applyTheme()
-        }
-        applyCommandBarTheme()
+        overlayPanels.forEach { it.applyTheme(palette) }
     }
 
     private fun rebuildSpaceIndicators() {
