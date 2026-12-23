@@ -1720,7 +1720,7 @@ class MainActivity : Activity() {
         }
         pill.addView(GroupTriangleIconView(this, fg).apply {
             expanded = folder.expanded
-            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13))
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
         })
         pill.addView(TextView(this).apply {
             text = folder.name
@@ -1729,7 +1729,7 @@ class MainActivity : Activity() {
             setTextColor(fg)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
         // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
@@ -2018,7 +2018,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-2, dp(38))
         }
         pill.addView(GroupTriangleIconView(this, folderPillTextColor(DEFAULT_FOLDER_COLOR)).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13))
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
         })
         pill.addView(TextView(this).apply {
             textSize = 15f
@@ -2026,7 +2026,7 @@ class MainActivity : Activity() {
             setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))

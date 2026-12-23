@@ -208,18 +208,18 @@ internal class GroupTriangleIconView(
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
-        val r = 3.8f * resources.displayMetrics.density
+        val r = 4.2f * resources.displayMetrics.density
         path.reset()
         if (expanded) {
-            // Solid bottom-right corner triangle (◢), matching Edge expanded groups.
+            // Solid bottom-right corner triangle (◢), flush-balanced inside its bounds.
             path.moveTo(cx + r, cy - r)
             path.lineTo(cx + r, cy + r)
             path.lineTo(cx - r, cy + r)
         } else {
-            // Compact right-pointing triangle when collapsed.
-            path.moveTo(cx - r * 0.7f, cy - r)
-            path.lineTo(cx + r * 0.9f, cy)
-            path.lineTo(cx - r * 0.7f, cy + r)
+            // Compact right-pointing triangle, visually centered horizontally.
+            path.moveTo(cx - r * 0.85f, cy - r)
+            path.lineTo(cx + r * 0.85f, cy)
+            path.lineTo(cx - r * 0.85f, cy + r)
         }
         path.close()
         canvas.drawPath(path, paint)
