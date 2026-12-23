@@ -285,6 +285,7 @@ class MainActivity : Activity() {
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
     private var notifPermissionRequested = false
+    private var backInvokedCallback: Any? = null
 
     private inner class MediaJsBridge(private val tabId: Long) {
         @android.webkit.JavascriptInterface
@@ -361,11 +362,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
-            ) {
+            val cb = android.window.OnBackInvokedCallback {
                 if (!handleBackAction()) finish()
             }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
         }
         installCrashReporter()
         // If a previous run died on an uncaught exception, its stack
@@ -1071,6 +1075,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backInvokedCallback as? android.window.OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backInvokedCallback = null
+        }
         MediaPlaybackService.commandListener = null
         MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
@@ -1374,10 +1384,17 @@ class MainActivity : Activity() {
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (!handleBackAction()) super.onBackPressed()
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33 &&
+            keyCode == KeyEvent.KEYCODE_BACK &&
+            event.isTracking &&
+            !event.isCanceled
+        ) {
+            if (handleBackAction()) return true
+            finish()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     // ---- Sidebar construction ---------------------------------------------
