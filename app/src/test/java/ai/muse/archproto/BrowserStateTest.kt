@@ -85,4 +85,20 @@ class BrowserStateTest {
         assertNotNull(restoredBool)
         assertEquals(0, restoredBool!!.autoCloseHours)
     }
+
+    @Test
+    fun defaults_isCleanNewTab_andSeedForTest_hasTestTabs() {
+        val clean = BrowserState.defaults()
+        val cleanTabs = clean.currentSpace().tabs
+        assertEquals(1, cleanTabs.size)
+        assertEquals(NEW_TAB_URL, cleanTabs.first().url)
+        assertEquals(cleanTabs.first().id, clean.currentSpace().activeTabId)
+        assertEquals(4, clean.favorites.size)
+
+        val seed = BrowserState.seedForTest()
+        val seedTabs = seed.currentSpace().tabs
+        assertEquals(5, seedTabs.size)
+        assertTrue(seedTabs.any { it.url.contains("moonofalabama.org") })
+        assertTrue(seedTabs.any { it.pinned })
+    }
 }

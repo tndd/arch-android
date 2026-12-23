@@ -168,6 +168,7 @@ class GestureJourneyTest {
         val ctx = instrumentation.targetContext
         val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        intent.putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
         ctx.startActivity(intent)
         assertTrue(
             "app window did not appear",

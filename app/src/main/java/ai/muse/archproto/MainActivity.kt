@@ -114,7 +114,11 @@ class MainActivity : Activity() {
             // Corrupt state file: preserve it, then fall through to the seed.
             preserveCorruptState()
         }
-        return BrowserState.defaults()
+        return if (intent?.getBooleanExtra(EXTRA_SEED_FOR_TEST, false) == true) {
+            BrowserState.seedForTest()
+        } else {
+            BrowserState.defaults()
+        }
     }
 
     private fun preserveCorruptState() {
@@ -3539,6 +3543,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_SEED_FOR_TEST = "ai.muse.archproto.EXTRA_SEED_FOR_TEST"
+
         const val TAB_ROW_HEIGHT_DP = 50
         const val SWIPE_ACTION_BUTTON_WIDTH_DP = 58
         const val SWIPE_ACTION_GAP_DP = 2

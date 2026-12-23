@@ -36,7 +36,7 @@ class CommandSearchTest {
 
     @Test
     fun query_includesSearchAndMatchingOpenTab() {
-        val state = BrowserState.defaults()
+        val state = BrowserState.seedForTest()
         val results = CommandSearch.query(state, "zigzag")
         assertTrue(results.size >= 2)
         assertEquals(CommandItemKind.SEARCH, results.first().kind)

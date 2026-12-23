@@ -203,25 +203,38 @@ class BrowserState(
     }
 
     companion object {
-        /** First-run seed: the mock v1 layout (pinned GitHub, Moon of Alabama active). */
+        private fun defaultFavorites(): MutableList<FavoriteData> = mutableListOf(
+            FavoriteData("YouTube", "https://www.youtube.com/"),
+            FavoriteData("Gmail", "https://mail.google.com/"),
+            FavoriteData("Gemini", "https://gemini.google.com/"),
+            FavoriteData("Muse", "https://claude.ai/")
+        )
+
+        /** Clean first-run state for end users: opens directly onto the Arc-style Command Bar. */
         fun defaults(): BrowserState {
-            val main = SpaceData(1L, "Main", Color.rgb(0x5B, 0x8C, 0xFF))
+            val main = SpaceData(1L, "Main", 0xFF5B8CFF.toInt())
+            main.tabs += TabData(2L, NEW_TAB_URL, NEW_TAB_TITLE)
+            main.activeTabId = 2L
+            return BrowserState(
+                mutableListOf(main), 1L,
+                adBlock = true, darkMode = false,
+                favorites = defaultFavorites(), idSeq = 100L
+            )
+        }
+
+        /** Deterministic multi-tab seed used by instrumentation tests (via EXTRA_SEED_FOR_TEST). */
+        fun seedForTest(): BrowserState {
+            val main = SpaceData(1L, "Main", 0xFF5B8CFF.toInt())
             main.tabs += TabData(2L, "https://github.com/tndd/arch", "/ tndd/arch: A…", pinned = true)
             main.tabs += TabData(3L, "https://www.google.com/search?q=github+orion", "github orion -…")
             main.tabs += TabData(4L, "https://www.moonofalabama.org/", "Moon of Alaba…")
             main.tabs += TabData(5L, "https://www.google.com/", "google - Googl…")
             main.tabs += TabData(6L, "https://github.com/ZigaoWang/zigzag", "ZigaoWang/zig…")
             main.activeTabId = 4L
-            val favs = mutableListOf(
-                FavoriteData("YouTube", "https://www.youtube.com/"),
-                FavoriteData("Gmail", "https://mail.google.com/"),
-                FavoriteData("Gemini", "https://gemini.google.com/"),
-                FavoriteData("Muse", "https://claude.ai/")
-            )
             return BrowserState(
                 mutableListOf(main), 1L,
                 adBlock = true, darkMode = false,
-                favorites = favs, idSeq = 100L
+                favorites = defaultFavorites(), idSeq = 100L
             )
         }
 
