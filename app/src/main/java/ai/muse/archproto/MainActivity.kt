@@ -1692,7 +1692,7 @@ class MainActivity : Activity() {
     internal fun folderPillBackground(color: Int): GradientDrawable =
         rounded(
             ThemePaletteFactory.withAlpha(color, 0x33),
-            7,
+            9,
             ThemePaletteFactory.withAlpha(color, 0x52),
             1
         )
@@ -1708,28 +1708,28 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(4), 0, dp(4), 0)
         }
         val fg = folderPillTextColor(folder.color)
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = folderPillBackground(folder.color)
-            setPadding(dp(8), dp(3), dp(10), dp(3))
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            setPadding(dp(12), 0, dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38))
         }
         pill.addView(GroupTriangleIconView(this, fg).apply {
             expanded = folder.expanded
-            layoutParams = LinearLayout.LayoutParams(dp(11), dp(11))
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13))
         })
         pill.addView(TextView(this).apply {
             text = folder.name
-            textSize = 13.5f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(fg)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(6), 0, 0, 0)
+            setPadding(dp(8), 0, 0, 0)
         })
         row.addView(pill)
         // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
@@ -1749,7 +1749,7 @@ class MainActivity : Activity() {
     /** Creates an interactive folder header row usable inside Stock (pinnedBox). */
     private fun createPinnedFolderRowView(folder: FolderData): LinearLayout {
         val row = buildFolderPillFace(folder, showCount = true).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
             tag = folder
         }
         row.setOnClickListener {
@@ -2007,26 +2007,26 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            layoutParams = RecyclerView.LayoutParams(-1, -2)
+            setPadding(dp(4), 0, dp(4), 0)
+            layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
         }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = folderPillBackground(DEFAULT_FOLDER_COLOR)
-            setPadding(dp(8), dp(3), dp(10), dp(3))
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            setPadding(dp(12), 0, dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38))
         }
         pill.addView(GroupTriangleIconView(this, folderPillTextColor(DEFAULT_FOLDER_COLOR)).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(11), dp(11))
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13))
         })
         pill.addView(TextView(this).apply {
-            textSize = 13.5f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(6), 0, 0, 0)
+            setPadding(dp(8), 0, 0, 0)
         })
         row.addView(pill)
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
