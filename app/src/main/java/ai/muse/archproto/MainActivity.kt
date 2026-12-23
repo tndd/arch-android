@@ -265,6 +265,22 @@ class MainActivity : Activity() {
     private lateinit var tabScrollWrap: FrameLayout
     private var openSwipeView: View? = null
 
+    // Arc-style Command Bar overlay (shown for arch://newtab tabs)
+    private lateinit var commandBarOverlay: FrameLayout
+    private lateinit var commandBarCard: LinearLayout
+    private lateinit var commandBarInputRow: LinearLayout
+    private lateinit var commandBarInput: EditText
+    private lateinit var commandBarClearBtn: TextView
+    private lateinit var commandBarResultsBox: LinearLayout
+    private lateinit var commandBarScroll: ScrollView
+    private var commandBarResults: List<CommandResult> = emptyList()
+    private var commandBarSuggestions: List<String> = emptyList()
+    private var commandBarSuggestSeq = 0
+    private val commandBarSuggestHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var commandBarSuggestRunnable: Runnable? = null
+    private val commandBarSuggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var commandBarVisible = false
+
     // Row / folder-header view registries for drag & drop hit-testing,
     // refreshed as the sidebar lists are rebuilt.
     private val tabRowWraps = mutableMapOf<Long, View>()
@@ -309,12 +325,15 @@ class MainActivity : Activity() {
             elevation = dpF(4)
         }
         root.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
-        val initialTab = space.activeTab() ?: TabData(state.newId(), "https://example.com/", "Example Domain").also {
+        val initialTab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
             space.tabs += it
             space.activeTabId = it.id
         }
         webView = acquireWebViewForTab(initialTab.id)
         webView.visibility = View.VISIBLE
+
+        commandBarOverlay = buildCommandBarOverlay()
+        root.addView(commandBarOverlay, FrameLayout.LayoutParams(-1, -1))
 
         // Scrim behind the sidebar
         scrim = View(this).apply {
@@ -521,6 +540,14 @@ class MainActivity : Activity() {
             lastBottomInset = bottomInset
             lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
+            if (::commandBarOverlay.isInitialized) {
+                commandBarOverlay.setPadding(
+                    dp(16),
+                    dp(20) + topInset,
+                    dp(16),
+                    maxOf(bottomInset, imeInset) + dp(16)
+                )
+            }
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = topInset
                 pageProgressBar.layoutParams = lp
@@ -637,6 +664,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    if (isNewTabUrl(url)) return
                     findTabById(tabId)?.let { t ->
                         if (t.id == swipeGuardId && url != swipeGuardUrl) {
                             swipeGuardId = -1L
@@ -782,6 +810,15 @@ class MainActivity : Activity() {
      *  position, and back/forward history intact when already pooled. */
     private fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
         tab.lastActiveTime = System.currentTimeMillis()
+        if (isNewTabUrl(tab.url)) {
+            if (::webView.isInitialized) {
+                webView.visibility = View.GONE
+                webView.onPause()
+            }
+            showCommandBar(autoFocus = false)
+            return
+        }
+        hideCommandBar()
         val alreadyPooled = webViewPool.containsKey(tab.id)
         val prev = if (::webView.isInitialized) webView else null
         val target = acquireWebViewForTab(tab.id)
@@ -794,13 +831,15 @@ class MainActivity : Activity() {
         target.onResume()
         target.translationX = 0f
         target.alpha = 1f
-        if (!alreadyPooled || target.url.isNullOrBlank()) {
+        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
             if (quietInitialLoad) suppressHistoryTabs += tab.id
             target.loadUrl(tab.url)
         }
     }
 
     override fun onDestroy() {
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        commandBarSuggestExecutor.shutdownNow()
         for (wv in webViewPool.values) {
             webContainer.removeView(wv)
             wv.destroy()
@@ -922,23 +961,39 @@ class MainActivity : Activity() {
     private fun beginNewPageDrag() {
         webView.animate().cancel()
         webView.alpha = 1f
+        val topBg = blendColors(sbBg, space.color, 0.16f)
+        val botBg = blendColors(sbBg2, space.color, 0.08f)
         val preview = FrameLayout(this).apply {
             background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(sbBg, sbBg2)
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topBg, botBg)
             )
             // Never take touches: the stream belongs to the WebView
             // underneath, whose listener is driving this drag.
             isClickable = false
-            addView(TextView(this@MainActivity).apply {
-                text = "example.com"
-                textSize = 16f
-                setTextColor(muted)
+            val card = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(Color.argb(242, 0x11, 0x13, 0x24), 20, Color.rgb(0x34, 0x39, 0x5E), strokeDp = 1)
+                setPadding(dp(18), dp(14), dp(18), dp(14))
+                elevation = dpF(14)
+                addView(SearchIconView(muted), LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                    rightMargin = dp(12)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Search or enter URL..."
+                    textSize = 16f
+                    setTextColor(muted)
+                })
+            }
+            addView(card, FrameLayout.LayoutParams(-1, -2).apply {
                 gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
+                leftMargin = dp(24)
+                rightMargin = dp(24)
+            })
         }
         newPagePreview = preview
-        // Directly above the WebView, below scrim / sidebar / pages.
-        root.addView(preview, 1, FrameLayout.LayoutParams(-1, -1))
+        // Directly above the WebView / command bar, below scrim / sidebar / pages.
+        root.addView(preview, root.indexOfChild(scrim), FrameLayout.LayoutParams(-1, -1))
         preview.translationX = pageWidth().toFloat()
     }
 
@@ -965,14 +1020,15 @@ class MainActivity : Activity() {
                 // Swap under the fully-covering preview: create the tab
                 // for real only now, point the WebView at it, reset the
                 // transforms, then drop the preview.
-                val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
+                val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 space.tabs += tab
                 space.activeTabId = tab.id
                 swipeGuardId = tab.id
                 swipeGuardUrl = tab.url
                 webView.translationX = 0f
                 webView.alpha = 1f
-                showTabWebView(tab, quietInitialLoad = false)
+                showTabWebView(tab, quietInitialLoad = true)
+                showCommandBar(autoFocus = true)
                 saveState()
                 refreshSidebarDynamic()
                 root.removeView(preview)
@@ -1056,7 +1112,10 @@ class MainActivity : Activity() {
             isSettingsPageShown() -> hideSettingsPage()
             isHistoryPageShown() -> hideHistoryPage()
             sidebarOpen -> closeSidebar()
-            webView.canGoBack() -> goBackAnimated()
+            commandBarVisible && commandBarInput.text.isNotEmpty() -> {
+                commandBarInput.setText("")
+            }
+            !commandBarVisible && webView.canGoBack() -> goBackAnimated()
             else -> super.onBackPressed()
         }
     }
@@ -2840,7 +2899,7 @@ class MainActivity : Activity() {
             val name = input.text.toString().trim()
                 .ifEmpty { "Space ${state.spaces.size + 1}" }
             val fresh = SpaceData(state.newId(), name, chosenColor)
-            val tab = TabData(state.newId(), "https://example.com/", "Example Domain")
+            val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
             fresh.tabs += tab
             fresh.activeTabId = tab.id
             state.spaces += fresh
@@ -4126,9 +4185,14 @@ class MainActivity : Activity() {
         // an active tab.
         val cur = space.activeTab()
         if (cur != null && !addressEdit.hasFocus()) {
-            addressEdit.setText(Uri.parse(cur.url).host ?: cur.url)
+            val display = if (isNewTabUrl(cur.url)) "" else (Uri.parse(cur.url).host ?: cur.url)
+            addressEdit.setText(display)
         }
         applySpaceThemeBackground()
+        if (commandBarVisible) {
+            applyCommandBarTheme()
+            refreshCommandBarResults()
+        }
         rebuildFavorites()
         rebuildSpaceHeader()
         rebuildPinned()
@@ -5968,14 +6032,14 @@ class MainActivity : Activity() {
     }
 
     private fun addTab(folderId: Long? = null) {
-        val tab = TabData(state.newId(), "https://example.com/", "Example Domain", folderId = folderId)
+        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
-        showTabWebView(tab, quietInitialLoad = false)
+        showTabWebView(tab, quietInitialLoad = true)
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
-        animatePageFade()
+        showCommandBar(autoFocus = true)
     }
 
     /** A favorite or a history / archive entry opened as a tab (v8). */
@@ -6011,7 +6075,7 @@ class MainActivity : Activity() {
         destroyTabWebView(tab.id)
         when {
             sp.tabs.isEmpty() -> {
-                val fresh = TabData(state.newId(), "https://example.com/", "Example Domain")
+                val fresh = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 sp.tabs += fresh
                 sp.activeTabId = fresh.id
                 showTabWebView(fresh, quietInitialLoad = true)
@@ -6037,33 +6101,542 @@ class MainActivity : Activity() {
     }
 
     private fun openInActiveTab(url: String) {
-        space.activeTab()?.let {
-            it.url = url
-            webView.loadUrl(url)
+        val tab = space.activeTab()
+        if (tab != null) {
+            if (tab.id == swipeGuardId && url != swipeGuardUrl) {
+                swipeGuardId = -1L
+                swipeGuardUrl = null
+            }
+            tab.url = url
+            if (isNewTabUrl(url)) {
+                tab.title = NEW_TAB_TITLE
+                showTabWebView(tab, quietInitialLoad = true)
+            } else {
+                hideCommandBar()
+                val alreadyPooled = webViewPool.containsKey(tab.id)
+                val target = acquireWebViewForTab(tab.id)
+                if (::webView.isInitialized && webView !== target) {
+                    webView.visibility = View.GONE
+                    webView.onPause()
+                }
+                webView = target
+                target.visibility = View.VISIBLE
+                target.onResume()
+                target.translationX = 0f
+                target.alpha = 1f
+                if (!alreadyPooled || target.url != url) {
+                    target.loadUrl(url)
+                }
+            }
         }
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
     }
 
-    private fun searchUrlFor(query: String): String {
-        val q = Uri.encode(query)
-        return when (state.searchEngine) {
-            "duckduckgo" -> "https://duckduckgo.com/?q=$q"
-            "kagi" -> "https://kagi.com/search?q=$q"
-            "perplexity" -> "https://www.perplexity.ai/search?q=$q"
-            else -> "https://www.google.com/search?q=$q"
-        }
-    }
+    private fun searchUrlFor(query: String): String =
+        CommandSearch.buildSearchUrl(query, state.searchEngine)
 
     private fun navigateFromAddress() {
         val raw = addressEdit.text.toString().trim()
         if (raw.isEmpty()) return
-        val url = when {
-            raw.startsWith("http://") || raw.startsWith("https://") -> raw
-            raw.contains(" ") || !raw.contains(".") -> searchUrlFor(raw)
-            else -> "https://$raw"
+        val url = if (CommandSearch.looksLikeUrl(raw)) {
+            CommandSearch.normalizeUrl(raw)
+        } else {
+            searchUrlFor(raw)
         }
         openInActiveTab(url)
+    }
+
+    // ---- Arc-style Command Bar (New Tab page) ------------------------------
+    private inner class SearchIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val s = resources.displayMetrics.density
+            val cx = width / 2f - 1.5f * s
+            val cy = height / 2f - 1.5f * s
+            val r = minOf(width, height) * 0.27f
+            canvas.drawCircle(cx, cy, r, paint)
+            val off = r * 0.72f
+            canvas.drawLine(cx + off, cy + off, cx + off + 4.8f * s, cy + off + 4.8f * s, paint)
+        }
+    }
+
+    private inner class GlobeIconView(private val tint: Int) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(width, height) * 0.36f
+            canvas.drawCircle(cx, cy, r, paint)
+            canvas.drawOval(cx - r * 0.48f, cy - r, cx + r * 0.48f, cy + r, paint)
+            canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+        }
+    }
+
+    private fun buildCommandBarOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(16), dp(20) + lastTopInset, dp(16), maxOf(lastBottomInset, lastImeInset) + dp(16))
+        }
+
+        // Right-swipe anywhere on the empty backdrop opens the sidebar.
+        var downX = 0f
+        var downY = 0f
+        var swipeFired = false
+        overlay.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    swipeFired = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!swipeFired && !sidebarOpen) {
+                        val dx = ev.rawX - downX
+                        val dy = ev.rawY - downY
+                        if (dx > dpF(64) && dx > abs(dy) * 1.5f) {
+                            swipeFired = true
+                            hideKeyboard()
+                            openSidebar()
+                        }
+                    }
+                }
+            }
+            false
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = dpF(18)
+            clipToOutline = true
+        }
+        commandBarCard = card
+
+        // Top input row (transparent inside the darker command bar card)
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(12), dp(12))
+        }
+        commandBarInputRow = inputRow
+        inputRow.addView(SearchIconView(accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+            rightMargin = dp(12)
+        })
+        val input = EditText(this).apply {
+            hint = "Search or enter URL..."
+            textSize = 17f
+            setTextColor(textMain)
+            setHintTextColor(muted)
+            background = null
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_URI or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setPadding(0, dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setOnEditorActionListener { _, actionId, ev ->
+                val go = actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)
+                if (go) {
+                    val first = commandBarResults.firstOrNull()
+                    if (first != null) {
+                        executeCommandResult(first)
+                    } else {
+                        val raw = text.toString().trim()
+                        if (raw.isNotEmpty()) {
+                            val target = if (CommandSearch.looksLikeUrl(raw)) {
+                                CommandSearch.normalizeUrl(raw)
+                            } else {
+                                searchUrlFor(raw)
+                            }
+                            hideKeyboard()
+                            openInActiveTab(target)
+                        }
+                    }
+                    true
+                } else false
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val text = s?.toString() ?: ""
+                    commandBarClearBtn.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+                    scheduleCommandBarSuggestions(text)
+                    refreshCommandBarResults()
+                }
+            })
+        }
+        commandBarInput = input
+        inputRow.addView(input)
+
+        val clearBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 14f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            setOnClickListener { input.setText("") }
+        }
+        commandBarClearBtn = clearBtn
+        inputRow.addView(clearBtn)
+        card.addView(inputRow, LinearLayout.LayoutParams(-1, -2))
+
+        // Subtle divider between input and results
+        card.addView(View(this).apply {
+            setBackgroundColor(Color.argb(65, 0xA3, 0xA8, 0xC2))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(1))
+        })
+
+        // Scrollable suggestion list
+        val resultsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        commandBarResultsBox = resultsBox
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(resultsBox, FrameLayout.LayoutParams(-1, -2))
+        }
+        commandBarScroll = scroll
+        card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Footer hint (space pill + subtle sidebar tip)
+        val cardMaxW = dp(560)
+        val screenW = resources.displayMetrics.widthPixels
+        val lpW = if (screenW - dp(32) > cardMaxW) cardMaxW else -1
+        overlay.addView(card, FrameLayout.LayoutParams(lpW, -2).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            topMargin = dp(28)
+        })
+
+        return overlay
+    }
+
+    private fun applyCommandBarTheme() {
+        if (!::commandBarOverlay.isInitialized) return
+        val topBg = blendColors(sbBg, space.color, 0.16f)
+        val botBg = blendColors(sbBg2, space.color, 0.08f)
+        commandBarOverlay.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topBg, botBg)
+        )
+        val cardColor = blendColors(Color.rgb(0x11, 0x13, 0x24), space.color, 0.04f)
+        val borderColor = blendColors(Color.rgb(0x34, 0x39, 0x5E), space.color, 0.18f)
+        commandBarCard.background = rounded(cardColor, 20, borderColor, strokeDp = 1)
+        if (::commandBarInputRow.isInitialized) {
+            commandBarInputRow.background = null
+        }
+    }
+
+    private fun showCommandBar(autoFocus: Boolean) {
+        if (!::commandBarOverlay.isInitialized) return
+        applyCommandBarTheme()
+        commandBarVisible = true
+        commandBarOverlay.visibility = View.VISIBLE
+        commandBarOverlay.alpha = 1f
+        if (autoFocus) {
+            commandBarSuggestions = emptyList()
+            commandBarInput.setText("")
+            commandBarClearBtn.visibility = View.GONE
+            refreshCommandBarResults()
+            showKeyboard(commandBarInput)
+        } else {
+            refreshCommandBarResults()
+        }
+    }
+
+    private fun hideCommandBar() {
+        if (!::commandBarOverlay.isInitialized || !commandBarVisible) return
+        commandBarVisible = false
+        commandBarSuggestSeq++
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        commandBarOverlay.visibility = View.GONE
+        hideKeyboard()
+    }
+
+    private fun scheduleCommandBarSuggestions(raw: String) {
+        val seq = ++commandBarSuggestSeq
+        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        val q = raw.trim()
+        if (q.isEmpty() || CommandSearch.looksLikeUrl(q)) {
+            commandBarSuggestions = emptyList()
+            return
+        }
+        val engineId = state.searchEngine
+        val r = Runnable {
+            commandBarSuggestExecutor.execute {
+                val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
+                runOnUiThread {
+                    if (seq == commandBarSuggestSeq && commandBarVisible) {
+                        commandBarSuggestions = list
+                        refreshCommandBarResults()
+                    }
+                }
+            }
+        }
+        commandBarSuggestRunnable = r
+        commandBarSuggestHandler.postDelayed(r, 150L)
+    }
+
+    private fun refreshCommandBarResults() {
+        if (!::commandBarResultsBox.isInitialized) return
+        val query = commandBarInput.text?.toString() ?: ""
+        val activeId = space.activeTab()?.id
+        val items = CommandSearch.query(
+            state,
+            query,
+            excludeTabId = activeId,
+            suggestions = if (query.isBlank()) emptyList() else commandBarSuggestions,
+            limit = 14
+        )
+        commandBarResults = items
+        commandBarResultsBox.removeAllViews()
+        commandBarScroll.scrollTo(0, 0)
+
+        if (items.isEmpty()) {
+            commandBarResultsBox.addView(TextView(this).apply {
+                text = "候補がありません"
+                textSize = 14f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(22), dp(12), dp(22))
+            })
+            return
+        }
+
+        val highlightFirst = query.isNotBlank()
+        var lastSpaceSectionId: Long? = null
+        var historyHeaderShown = false
+        for ((index, item) in items.withIndex()) {
+            if (query.isBlank()) {
+                when (item.kind) {
+                    CommandItemKind.TAB, CommandItemKind.PINNED -> {
+                        if (item.spaceId != lastSpaceSectionId) {
+                            lastSpaceSectionId = item.spaceId
+                            val header = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                            }
+                            header.addView(View(this).apply {
+                                background = rounded(item.spaceColor ?: accent, 4)
+                                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                                    rightMargin = dp(7)
+                                }
+                            })
+                            header.addView(TextView(this).apply {
+                                text = item.spaceName ?: "スペース"
+                                textSize = 11.5f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(muted)
+                            })
+                            commandBarResultsBox.addView(header)
+                        }
+                    }
+                    CommandItemKind.HISTORY -> {
+                        if (!historyHeaderShown) {
+                            historyHeaderShown = true
+                            commandBarResultsBox.addView(TextView(this).apply {
+                                text = "履歴"
+                                textSize = 11.5f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(muted)
+                                setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                            })
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            commandBarResultsBox.addView(commandBarRow(item, isHighlighted = highlightFirst && index == 0))
+        }
+    }
+
+    private fun commandBarRow(item: CommandResult, isHighlighted: Boolean): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = if (isHighlighted) {
+                rounded(blendColors(tileSel, space.color, 0.18f), 13)
+            } else {
+                rounded(Color.TRANSPARENT, 13)
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(2)
+            }
+            setOnClickListener { executeCommandResult(item) }
+        }
+
+        val iconView: View = when (item.kind) {
+            CommandItemKind.SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
+                background = rounded(
+                    if (item.kind == CommandItemKind.SEARCH) blendColors(tile, accent, 0.25f)
+                    else Color.argb(45, 0xA3, 0xA8, 0xC2),
+                    8
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                addView(
+                    SearchIconView(if (item.kind == CommandItemKind.SEARCH) textMain else muted),
+                    FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
+                )
+            }
+            CommandItemKind.URL -> FrameLayout(this).apply {
+                background = rounded(blendColors(tile, accent, 0.25f), 8)
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                addView(GlobeIconView(textMain), FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                    gravity = Gravity.CENTER
+                })
+            }
+            else -> FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                addView(faviconDot(item.url, sizeDp = 24), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+                    gravity = Gravity.CENTER
+                })
+            }
+        }
+        row.addView(iconView)
+
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        textCol.addView(TextView(this).apply {
+            text = item.title
+            textSize = 15f
+            typeface = if (isHighlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(textMain)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        if (item.subtitle.isNotBlank()) {
+            textCol.addView(TextView(this).apply {
+                text = item.subtitle
+                textSize = 12f
+                setTextColor(muted)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        row.addView(textCol)
+
+        val badgeText: String
+        val badgeColor: Int
+        when (item.kind) {
+            CommandItemKind.TAB -> {
+                badgeText = if (item.isCurrentSpace) "タブに切替" else (item.spaceName ?: "別スペース")
+                badgeColor = item.spaceColor ?: accent
+            }
+            CommandItemKind.PINNED -> {
+                badgeText = if (item.isCurrentSpace) "ストック" else (item.spaceName ?: "ストック")
+                badgeColor = pinBlue
+            }
+            CommandItemKind.FAVORITE -> {
+                badgeText = "お気に入り"
+                badgeColor = favGold
+            }
+            CommandItemKind.HISTORY -> {
+                badgeText = "履歴"
+                badgeColor = muted
+            }
+            CommandItemKind.ARCHIVE -> {
+                badgeText = "アーカイブ"
+                badgeColor = archiveRed
+            }
+            CommandItemKind.SEARCH -> {
+                badgeText = CommandSearch.searchEngineLabel(state.searchEngine)
+                badgeColor = accent
+            }
+            CommandItemKind.SUGGESTION -> {
+                badgeText = "候補"
+                badgeColor = muted
+            }
+            CommandItemKind.URL -> {
+                badgeText = "開く"
+                badgeColor = accent
+            }
+        }
+        val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION
+        val badge = TextView(this).apply {
+            text = badgeText
+            textSize = 11f
+            setTextColor(if (isMutedBadge) muted else Color.WHITE)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = rounded(
+                if (isMutedBadge) {
+                    Color.argb(65, 0xA3, 0xA8, 0xC2)
+                } else {
+                    blendColors(Color.rgb(0x1E, 0x22, 0x43), badgeColor, 0.45f)
+                },
+                8
+            )
+            maxLines = 1
+        }
+        row.addView(badge)
+
+        return row
+    }
+
+    private fun executeCommandResult(item: CommandResult) {
+        hideKeyboard()
+        when (item.kind) {
+            CommandItemKind.TAB, CommandItemKind.PINNED -> {
+                val targetSpace = state.spaces.firstOrNull { it.id == item.spaceId }
+                val targetTab = targetSpace?.tabs?.firstOrNull { it.id == item.tabId }
+                if (targetSpace != null && targetTab != null) {
+                    val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != targetTab.id }
+                    val originSpace = space
+                    if (emptyNewTab != null) {
+                        originSpace.tabs.remove(emptyNewTab)
+                        destroyTabWebView(emptyNewTab.id)
+                    }
+                    state.currentSpaceId = targetSpace.id
+                    targetSpace.activeTabId = targetTab.id
+                    if (swipeGuardId == emptyNewTab?.id) {
+                        swipeGuardId = -1L
+                        swipeGuardUrl = null
+                    }
+                    showTabWebView(targetTab, quietInitialLoad = true)
+                    saveState()
+                    refreshSidebarDynamic()
+                    closeSidebar()
+                    animatePageFade()
+                } else {
+                    openInActiveTab(item.url)
+                }
+            }
+            CommandItemKind.URL,
+            CommandItemKind.SEARCH,
+            CommandItemKind.SUGGESTION,
+            CommandItemKind.FAVORITE,
+            CommandItemKind.HISTORY,
+            CommandItemKind.ARCHIVE -> {
+                openInActiveTab(item.url)
+            }
+        }
     }
 }

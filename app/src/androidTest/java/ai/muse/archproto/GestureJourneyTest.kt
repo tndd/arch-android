@@ -310,12 +310,12 @@ class GestureJourneyTest {
         awaitCondition("sidebar closed") { !onScreen(addressField()) }
 
         // Leftward swipe: the new page is dragged in and commits past
-        // the threshold — a new example.com tab appears and activates.
+        // the threshold — a new arch://newtab command bar tab appears and activates.
         val w = device.displayWidth
         val h = device.displayHeight
         device.swipe((w * 0.85).toInt(), h / 2, (w * 0.15).toInt(), h / 2, 25)
         val afterFirst = awaitState("swipe-created tab") { s ->
-            tabUrls(s).size == 6 && activeTabUrl(s) == "https://example.com/"
+            tabUrls(s).size == 6 && activeTabUrl(s) == "arch://newtab"
         }
         assertEquals(6, tabUrls(afterFirst).size)
 
