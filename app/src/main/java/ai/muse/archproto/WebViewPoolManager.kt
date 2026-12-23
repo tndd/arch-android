@@ -1,0 +1,414 @@
+package ai.muse.archproto
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
+
+/**
+ * Owns the pooled [WebView] instances, LRU eviction, background media bridge,
+ * and client wiring so [MainActivity] stays focused on high-level coordination.
+ */
+internal class WebViewPoolManager(
+    private val activity: MainActivity,
+    val container: FrameLayout,
+    private val maxPooledWebViews: Int = 6
+) {
+    val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
+    private val suppressHistoryTabs = mutableSetOf<Long>()
+    private var activeMediaTabId: Long = -1L
+    private var activeMediaPlaying: Boolean = false
+
+    private inner class MediaJsBridge(private val tabId: Long) {
+        @JavascriptInterface
+        fun onMediaState(
+            hasMedia: Boolean,
+            playing: Boolean,
+            title: String,
+            artist: String,
+            posSec: Long,
+            durSec: Long
+        ) {
+            activity.runOnUiThread {
+                if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) {
+                    if (activeMediaTabId == tabId) stopBackgroundMedia()
+                    return@runOnUiThread
+                }
+                if (hasMedia && playing) {
+                    activeMediaTabId = tabId
+                    activeMediaPlaying = true
+                    activity.ensureNotificationPermissionForMedia()
+                    MediaPlaybackService.update(
+                        activity,
+                        title = title,
+                        artist = artist,
+                        playing = true,
+                        positionMs = posSec * 1000L,
+                        durationMs = durSec * 1000L
+                    )
+                } else if (activeMediaTabId == tabId) {
+                    if (hasMedia) {
+                        activeMediaPlaying = false
+                        MediaPlaybackService.update(
+                            activity,
+                            title = title,
+                            artist = artist,
+                            playing = false,
+                            positionMs = posSec * 1000L,
+                            durationMs = durSec * 1000L
+                        )
+                    } else {
+                        stopBackgroundMedia()
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopBackgroundMedia() {
+        activeMediaTabId = -1L
+        activeMediaPlaying = false
+        MediaPlaybackService.stop(activity)
+    }
+
+    fun dispatchMediaCommand(cmd: String) {
+        val safeCmd = when {
+            cmd in setOf("play", "pause", "toggle", "stop") -> cmd
+            cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
+            else -> return
+        }
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archMediaControl && window.__archMediaControl('$safeCmd');",
+            null
+        )
+        if (safeCmd == "stop") stopBackgroundMedia()
+    }
+
+    private fun shouldKeepPlaying(wv: WebView): Boolean {
+        val id = pool.entries.firstOrNull { it.value === wv }?.key
+        return activity.state.backgroundPlayback && id == activeMediaTabId && activeMediaPlaying
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun acquire(tabId: Long): WebView {
+        pool[tabId]?.let { return it }
+        val wv = ArchWebView(activity) {
+            activity.state.backgroundPlayback && activeMediaTabId == tabId
+        }.apply {
+            visibility = View.GONE
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.textZoom = activity.state.effectiveTextZoomForUrl(activity.findTabById(tabId)?.url)
+            if (activity.state.desktopMode) {
+                settings.userAgentString = DESKTOP_USER_AGENT
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                settings.isAlgorithmicDarkeningAllowed = activity.state.darkMode
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+                WebSettingsCompat.setWebAuthenticationSupport(
+                    settings,
+                    WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
+                )
+            }
+            setDownloadListener { url, ua, cd, mime, _ ->
+                activity.startDownload(url, ua, cd, mime)
+            }
+            setOnLongClickListener { view ->
+                val wvTarget = view as WebView
+                val hit = wvTarget.hitTestResult
+                val extra = hit.extra
+                when (hit.type) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                        if (!extra.isNullOrBlank()) {
+                            activity.showLinkContextMenu(extra, isImage = false)
+                            true
+                        } else false
+                    }
+                    WebView.HitTestResult.IMAGE_TYPE -> {
+                        if (!extra.isNullOrBlank()) {
+                            activity.showLinkContextMenu(extra, isImage = true, imageUrl = extra)
+                            true
+                        } else false
+                    }
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        val msg = Message.obtain(
+                            Handler(Looper.getMainLooper()) { m ->
+                                val href = m.data.getString("url")?.takeIf { it.isNotBlank() } ?: extra
+                                val src = m.data.getString("src")?.takeIf { it.isNotBlank() } ?: extra
+                                if (!href.isNullOrBlank()) {
+                                    activity.showLinkContextMenu(href, isImage = true, imageUrl = src)
+                                }
+                                true
+                            }
+                        )
+                        wvTarget.requestFocusNodeHref(msg)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            webViewClient = buildWebViewClient(tabId)
+            webChromeClient = buildWebChromeClient(tabId)
+        }
+        activity.installPageGestures(wv)
+        container.addView(wv, FrameLayout.LayoutParams(-1, -1))
+        pool[tabId] = wv
+        evictOld(keepId = tabId)
+        return wv
+    }
+
+    private fun buildWebViewClient(tabId: Long): WebViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean = activity.handleExternalScheme(request.url.toString())
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse? {
+            if (activity.state.adBlock && !request.isForMainFrame) {
+                val uri = request.url
+                if (AdBlocker.shouldBlockRequest(uri.toString(), uri.host, uri.path)) {
+                    return WebResourceResponse(
+                        "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+            }
+            return null
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            activity.applyTextZoomForWebView(view, url)
+            injectScripts(view, url)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            activity.applyTextZoomForWebView(view, url)
+            injectScripts(view, url)
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (isNewTabUrl(url)) return
+            activity.applyTextZoomForWebView(view, url)
+            injectScripts(view, url)
+            activity.findTabById(tabId)?.let { t ->
+                if (t.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
+                    activity.swipeGuardId = -1L
+                    activity.swipeGuardUrl = null
+                }
+                t.url = url
+                if (!view.title.isNullOrBlank()) t.title = view.title!!
+            }
+            if (suppressHistoryTabs.remove(tabId) || activity.suppressNextHistory) {
+                activity.suppressNextHistory = false
+            } else {
+                val hTitle = view.title?.takeIf { it.isNotBlank() }
+                    ?: (Uri.parse(url).host ?: url)
+                activity.state.addHistory(hTitle, url, System.currentTimeMillis())
+            }
+            activity.saveState()
+            if (activity.space.activeTab()?.id == tabId) {
+                activity.refreshSidebarDynamic()
+            }
+        }
+    }
+
+    private fun injectScripts(view: WebView, url: String) {
+        if (activity.state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
+            view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+        }
+        if (activity.state.backgroundPlayback) {
+            view.evaluateJavascript(MediaBridge.script, null)
+        }
+    }
+
+    private fun buildWebChromeClient(tabId: Long): WebChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (activity.space.activeTab()?.id == tabId) {
+                activity.updatePageProgress(newProgress)
+            }
+        }
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            if (!title.isNullOrBlank()) {
+                activity.findTabById(tabId)?.let { t ->
+                    t.title = title
+                    activity.state.history.firstOrNull()?.let { h ->
+                        if (h.url == t.url) h.title = title
+                    }
+                }
+                activity.saveState()
+                if (!activity.dragInProgress && activity.space.activeTab()?.id == tabId) {
+                    activity.rebuildPinned()
+                    activity.rebuildTabList()
+                }
+            }
+        }
+
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            val host = Uri.parse(view.url ?: "").host
+            if (host != null && icon != null) {
+                activity.faviconCache.put(host, icon)
+                if (!activity.dragInProgress) {
+                    activity.rebuildFavorites()
+                    activity.rebuildPinned()
+                    activity.rebuildTabList()
+                }
+            }
+        }
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message?
+        ): Boolean {
+            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+            val newTab = TabData(
+                activity.state.newId(), "about:blank", "新しいタブ",
+                lastActiveTime = System.currentTimeMillis()
+            )
+            activity.space.tabs += newTab
+            activity.space.activeTabId = newTab.id
+            val childWv = acquire(newTab.id)
+            val prev = if (activity.isWebViewInitialized()) activity.webView else null
+            if (prev != null && prev !== childWv) {
+                prev.visibility = View.GONE
+                if (!shouldKeepPlaying(prev)) prev.onPause()
+            }
+            activity.webView = childWv
+            childWv.visibility = View.VISIBLE
+            childWv.onResume()
+            transport.webView = childWv
+            resultMsg.sendToTarget()
+            activity.saveState()
+            activity.refreshSidebarDynamic()
+            return true
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams
+        ): Boolean {
+            activity.fileChooserCallback?.onReceiveValue(null)
+            activity.fileChooserCallback = filePathCallback
+            return try {
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(fileChooserParams.createIntent(), activity.fileChooserReqCode)
+                true
+            } catch (_: Exception) {
+                activity.fileChooserCallback = null
+                false
+            }
+        }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            activity.exitFullscreenVideo()
+            activity.fullscreenView = view
+            activity.fullscreenCallback = callback
+            view.setBackgroundColor(Color.BLACK)
+            view.elevation = activity.dpF(30)
+            activity.root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        override fun onHideCustomView() {
+            activity.exitFullscreenVideo()
+        }
+    }
+
+    private fun evictOld(keepId: Long) {
+        while (pool.size > maxPooledWebViews) {
+            val oldest = pool.entries.firstOrNull {
+                it.key != keepId && !(activity.state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
+            } ?: break
+            pool.remove(oldest.key)
+            container.removeView(oldest.value)
+            oldest.value.onPause()
+            oldest.value.destroy()
+        }
+    }
+
+    fun destroy(tabId: Long) {
+        if (activeMediaTabId == tabId) stopBackgroundMedia()
+        val wv = pool.remove(tabId) ?: return
+        suppressHistoryTabs.remove(tabId)
+        container.removeView(wv)
+        wv.onPause()
+        wv.destroy()
+    }
+
+    fun destroyAll() {
+        for (wv in pool.values) {
+            container.removeView(wv)
+            wv.destroy()
+        }
+        pool.clear()
+        suppressHistoryTabs.clear()
+    }
+
+    /** Switch visible WebView to [tab], preserving page state & history when pooled. */
+    fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
+        if (activity.isFindInPageShown()) activity.hideFindInPage()
+        tab.lastActiveTime = System.currentTimeMillis()
+        if (isNewTabUrl(tab.url)) {
+            if (activity.isWebViewInitialized()) {
+                activity.webView.visibility = View.GONE
+                if (!shouldKeepPlaying(activity.webView)) {
+                    activity.webView.onPause()
+                }
+            }
+            activity.showCommandBar(autoFocus = false)
+            return
+        }
+        activity.hideCommandBar()
+        val alreadyPooled = pool.containsKey(tab.id)
+        val prev = if (activity.isWebViewInitialized()) activity.webView else null
+        val target = acquire(tab.id)
+        if (prev != null && prev !== target) {
+            prev.visibility = View.GONE
+            if (!shouldKeepPlaying(prev)) {
+                prev.onPause()
+            }
+        }
+        activity.webView = target
+        target.visibility = View.VISIBLE
+        target.onResume()
+        target.translationX = 0f
+        target.alpha = 1f
+        activity.applyTextZoomForWebView(target, target.url?.takeIf { it.isNotBlank() } ?: tab.url)
+        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
+            if (quietInitialLoad) suppressHistoryTabs += tab.id
+            target.loadUrl(tab.url)
+        }
+    }
+}

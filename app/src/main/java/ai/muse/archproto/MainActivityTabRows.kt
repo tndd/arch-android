@@ -1,0 +1,305 @@
+package ai.muse.archproto
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import kotlin.math.abs
+
+// ---- Unified swipeable tab-row chrome & touch handling ---------------------
+
+internal fun MainActivity.buildSwipeRowWrap(
+    layoutParams: ViewGroup.LayoutParams,
+    isPinned: Boolean,
+    isFav: Boolean,
+    face: View,
+    onArchive: () -> Unit,
+    onRename: () -> Unit,
+    onPin: () -> Unit,
+    onFav: () -> Unit,
+    resolveTab: () -> TabData?,
+    claimParentOnDown: Boolean
+): FrameLayout {
+    val wrap = FrameLayout(this).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        this.layoutParams = layoutParams
+    }
+    val rightActions = buildRightSwipeActions(
+        onArchive = onArchive,
+        onRename = onRename
+    )
+    wrap.addView(
+        rightActions,
+        FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
+            gravity = Gravity.END
+        }
+    )
+    val leftActions = buildLeftSwipeActions(
+        isPinned = isPinned,
+        isFav = isFav,
+        onPin = onPin,
+        onFav = onFav
+    )
+    wrap.addView(
+        leftActions,
+        FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
+            gravity = Gravity.START
+        }
+    )
+    wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
+    installUnifiedTabRowSwipe(face, resolveTab = resolveTab, claimParentOnDown = claimParentOnDown)
+    return wrap
+}
+
+internal fun MainActivity.buildRightSwipeActions(
+    onArchive: () -> Unit,
+    onRename: () -> Unit
+): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    visibility = View.INVISIBLE
+    addView(
+        swipeActionButton(
+            ArchiveBoxIconView(this@buildRightSwipeActions, Color.WHITE),
+            roundedSide(archiveRed, 12, 0, 0, 12),
+            MainActivity.SWIPE_DESC_ARCHIVE,
+            rightMarginDp = MainActivity.SWIPE_ACTION_GAP_DP,
+            onClick = onArchive
+        )
+    )
+    addView(
+        swipeActionButton(
+            PencilIconView(this@buildRightSwipeActions, Color.WHITE),
+            roundedSide(renameSlate, 0, 12, 12, 0),
+            MainActivity.SWIPE_DESC_RENAME,
+            onClick = onRename
+        )
+    )
+}
+
+internal fun MainActivity.buildLeftSwipeActions(
+    isPinned: Boolean,
+    isFav: Boolean,
+    onPin: () -> Unit,
+    onFav: () -> Unit
+): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    visibility = View.INVISIBLE
+    addView(
+        swipeActionButton(
+            BookmarkIconView(this@buildLeftSwipeActions, Color.WHITE, isPinned),
+            roundedSide(pinBlue, 12, 0, 0, 12),
+            if (isPinned) MainActivity.SWIPE_DESC_UNSTOCK else MainActivity.SWIPE_DESC_STOCK,
+            rightMarginDp = MainActivity.SWIPE_ACTION_GAP_DP,
+            onClick = onPin
+        )
+    )
+    addView(
+        swipeActionButton(
+            Grid2x2IconView(this@buildLeftSwipeActions, Color.WHITE, isFav),
+            roundedSide(favGold, 0, 12, 12, 0),
+            if (isFav) MainActivity.SWIPE_DESC_UNGRID else MainActivity.SWIPE_DESC_GRID,
+            onClick = onFav
+        )
+    )
+}
+
+internal fun MainActivity.swipeActionButton(
+    icon: View,
+    bg: GradientDrawable,
+    description: String,
+    rightMarginDp: Int = 0,
+    onClick: () -> Unit
+): View {
+    val box = FrameLayout(this).apply {
+        background = bg
+        contentDescription = description
+        layoutParams = LinearLayout.LayoutParams(dp(MainActivity.SWIPE_ACTION_BUTTON_WIDTH_DP), tabRowH).apply {
+            if (rightMarginDp > 0) rightMargin = dp(rightMarginDp)
+        }
+        setOnClickListener { onClick() }
+    }
+    box.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+        gravity = Gravity.CENTER
+    })
+    return box
+}
+
+internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
+
+internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
+    val tab = (face.tag as? TabData)
+        ?: ((face.parent as? View)?.tag as? MainActivity.TabRowHolder)?.tab
+    return tab != null && space.activeTab()?.id == tab.id
+}
+
+/**
+ * Show/hide the swipe action layers behind [face]. Keeping them INVISIBLE
+ * while closed lets inactive rows stay completely transparent so no dark box
+ * shows against the themed sidebar.
+ */
+internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean) {
+    val wrap = face.parent as? ViewGroup
+    if (wrap != null) {
+        for (i in 0 until wrap.childCount) {
+            val child = wrap.getChildAt(i)
+            if (child !== face) {
+                child.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            }
+        }
+    }
+    val active = isFaceActiveTab(face)
+    face.background = when {
+        active -> rounded(tileSel, 10)
+        visible -> rounded(rowOpaqueSwipeColor(), 10)
+        else -> null
+    }
+}
+
+internal fun MainActivity.closeSwipeRow(v: View) {
+    v.animate().translationX(0f).setDuration(MainActivity.SWIPE_ANIM_DURATION_MS)
+        .withEndAction { setRowSwipeLayersVisible(v, false) }
+        .start()
+    if (openSwipeView === v) openSwipeView = null
+}
+
+internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
+    val tx = face.translationX
+    when {
+        tx > revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO -> {
+            face.animate().translationX(revealW.toFloat())
+                .setDuration(MainActivity.SWIPE_ANIM_DURATION_MS).start()
+            openSwipeView = face
+        }
+        tx < -archiveW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO -> {
+            face.animate().translationX(-archiveW.toFloat())
+                .setDuration(MainActivity.SWIPE_ANIM_DURATION_MS).start()
+            openSwipeView = face
+        }
+        else -> closeSwipeRow(face)
+    }
+}
+
+/**
+ * Unified horizontal swipe + vertical drag-start touch listener shared by both
+ * pinned shelf rows and RecyclerView flow/folder tab rows.
+ * - Horizontal movement (> 6dp) reveals left (stock/grid) or right (archive/rename) buttons.
+ * - Vertical movement (> 6dp) immediately starts a unified tab drag across shelf/flow/grid.
+ * - [claimParentOnDown] claims the stream up front for RecyclerView rows so vertical drags
+ *   never lose the race to RecyclerView's scroll touchSlop.
+ */
+internal fun MainActivity.installUnifiedTabRowSwipe(
+    face: View,
+    resolveTab: () -> TabData?,
+    claimParentOnDown: Boolean
+) {
+    val revealW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
+    val archiveW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
+    var downRawX = 0f
+    var downRawY = 0f
+    var startTx = 0f
+    var decided = false
+    var horizontal = false
+    var dragging = false
+
+    fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
+
+    face.setOnTouchListener { v, ev ->
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                lastTouchRawX = ev.rawX
+                lastTouchRawY = ev.rawY
+                startTx = v.translationX
+                decided = false
+                horizontal = false
+                dragging = false
+                if (claimParentOnDown) {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                lastTouchRawX = ev.rawX
+                lastTouchRawY = ev.rawY
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                when {
+                    dragging -> {
+                        dragMove(ev.rawX, ev.rawY)
+                        true
+                    }
+                    !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                        val tab = resolveTab()
+                        if (tab != null) {
+                            decided = true
+                            dragging = true
+                            v.cancelLongPress()
+                            if (v.translationX != 0f) {
+                                v.translationX = 0f
+                                setRowSwipeLayersVisible(v, false)
+                                if (openSwipeView === v) openSwipeView = null
+                            }
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            beginTabDrag(v, tab, downRawX, downRawY)
+                            dragMove(ev.rawX, ev.rawY)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> {
+                        if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
+                            decided = true
+                            horizontal = true
+                            v.cancelLongPress()
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            setRowSwipeLayersVisible(v, true)
+                        }
+                        if (horizontal) {
+                            v.translationX =
+                                (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                when {
+                    dragging -> {
+                        dragging = false
+                        endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                        true
+                    }
+                    horizontal -> {
+                        swipeEnd()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                when {
+                    dragging -> {
+                        dragging = false
+                        cancelDrag()
+                        true
+                    }
+                    horizontal -> {
+                        swipeEnd()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            else -> false
+        }
+    }
+}

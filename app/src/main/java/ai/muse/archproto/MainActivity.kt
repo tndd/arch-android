@@ -71,7 +71,8 @@ class MainActivity : Activity() {
 
     // ---- State ------------------------------------------------------------
     internal lateinit var state: BrowserState
-    private lateinit var faviconCache: FaviconCache
+    internal fun isStateInitialized(): Boolean = ::state.isInitialized
+    internal lateinit var faviconCache: FaviconCache
     internal val space: SpaceData get() = state.currentSpace()
     private val stateFile: File get() = File(filesDir, "arch-state.json")
 
@@ -200,9 +201,8 @@ class MainActivity : Activity() {
     private lateinit var webContainer: FrameLayout
     private lateinit var pageProgressBar: View
     internal lateinit var webView: WebView
-    internal val webViewPool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
-    private val maxPooledWebViews = 6
-    private val suppressHistoryTabs = mutableSetOf<Long>()
+    internal lateinit var webViewManager: WebViewPoolManager
+    internal val webViewPool: LinkedHashMap<Long, WebView> get() = webViewManager.pool
     private lateinit var scrim: View
     internal lateinit var sidebar: LinearLayout
     private lateinit var addressEdit: EditText
@@ -213,10 +213,10 @@ class MainActivity : Activity() {
     private lateinit var spaceIndicatorBox: LinearLayout
     internal lateinit var tabRecycler: RecyclerView
     private lateinit var tabAdapter: TabListAdapter
-    private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
-    private var fullscreenView: View? = null
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private val fileChooserReqCode = 1001
+    internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    internal var fullscreenView: View? = null
+    internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    internal val fileChooserReqCode = 1001
     internal var activeSheetOverlay: FrameLayout? = null
     internal var activeSheetCard: View? = null
     internal var activeSheetIsCentered = false
@@ -226,20 +226,11 @@ class MainActivity : Activity() {
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
     internal lateinit var settingsController: SettingsController
-    internal lateinit var historyPage: LinearLayout
-    internal lateinit var historyListBox: LinearLayout
-    internal lateinit var historySearchEdit: EditText
-    internal lateinit var histTabHistory: TextView
-    internal lateinit var histTabArchive: TextView
-    internal var historyQuery = ""
-    internal var historyMode = HistoryTabMode.HISTORY
-    internal var historyOpen = false
-    internal lateinit var findBar: LinearLayout
-    internal lateinit var findInput: EditText
-    internal lateinit var findCountText: TextView
-    internal var findInPageOpen = false
+    internal lateinit var findInPageController: FindInPageController
+    internal lateinit var historyController: HistoryController
+    private val overlayPanels = mutableListOf<OverlayPanel>()
     internal lateinit var tabScrollWrap: FrameLayout
-    private var openSwipeView: View? = null
+    internal var openSwipeView: View? = null
 
     // Arc-style Command Bar overlay (shown for arch://newtab tabs)
     internal lateinit var commandBarOverlay: FrameLayout
@@ -261,10 +252,9 @@ class MainActivity : Activity() {
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
-    internal fun isFindBarInitialized(): Boolean = ::findBar.isInitialized
+    internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
-    internal fun isHistoryPageInitialized(): Boolean = ::historyPage.isInitialized
-    internal fun isHistoryListBoxInitialized(): Boolean = ::historyListBox.isInitialized
+    internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
     internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
@@ -284,57 +274,10 @@ class MainActivity : Activity() {
     private var uiReady = false
     private var startupCheckedInCreate = false
     private var pendingViewIntent = false
-    private var activeMediaTabId: Long = -1L
-    private var activeMediaPlaying: Boolean = false
     private var notifPermissionRequested = false
+    private var backInvokedCallback: Any? = null
 
-    private inner class MediaJsBridge(private val tabId: Long) {
-        @android.webkit.JavascriptInterface
-        fun onMediaState(
-            hasMedia: Boolean,
-            playing: Boolean,
-            title: String,
-            artist: String,
-            posSec: Long,
-            durSec: Long
-        ) {
-            runOnUiThread {
-                if (!::state.isInitialized || !state.backgroundPlayback) {
-                    if (activeMediaTabId == tabId) stopBackgroundMedia()
-                    return@runOnUiThread
-                }
-                if (hasMedia && playing) {
-                    activeMediaTabId = tabId
-                    activeMediaPlaying = true
-                    ensureNotificationPermissionForMedia()
-                    MediaPlaybackService.update(
-                        this@MainActivity,
-                        title = title,
-                        artist = artist,
-                        playing = true,
-                        positionMs = posSec * 1000L,
-                        durationMs = durSec * 1000L
-                    )
-                } else if (activeMediaTabId == tabId) {
-                    if (hasMedia) {
-                        activeMediaPlaying = false
-                        MediaPlaybackService.update(
-                            this@MainActivity,
-                            title = title,
-                            artist = artist,
-                            playing = false,
-                            positionMs = posSec * 1000L,
-                            durationMs = durSec * 1000L
-                        )
-                    } else {
-                        stopBackgroundMedia()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun ensureNotificationPermissionForMedia() {
+    internal fun ensureNotificationPermissionForMedia() {
         if (notifPermissionRequested || Build.VERSION.SDK_INT < 33) return
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -344,30 +287,24 @@ class MainActivity : Activity() {
     }
 
     internal fun stopBackgroundMedia() {
-        activeMediaTabId = -1L
-        activeMediaPlaying = false
-        MediaPlaybackService.stop(this)
+        if (::webViewManager.isInitialized) webViewManager.stopBackgroundMedia()
     }
 
     private fun dispatchMediaCommand(cmd: String) {
-        val safeCmd = when {
-            cmd in setOf("play", "pause", "toggle", "stop") -> cmd
-            cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
-            else -> return
-        }
-        val targetWv = webViewPool[activeMediaTabId] ?: if (::webView.isInitialized) webView else null
-        targetWv?.evaluateJavascript("window.__archMediaControl && window.__archMediaControl('$safeCmd');", null)
-        if (safeCmd == "stop") stopBackgroundMedia()
+        if (::webViewManager.isInitialized) webViewManager.dispatchMediaCommand(cmd)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
-            ) {
+            val cb = android.window.OnBackInvokedCallback {
                 if (!handleBackAction()) finish()
             }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
         }
         installCrashReporter()
         // If a previous run died on an uncaught exception, its stack
@@ -396,6 +333,7 @@ class MainActivity : Activity() {
 
         webContainer = FrameLayout(this)
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
             setBackgroundColor(accent)
             pivotX = 0f
@@ -411,16 +349,21 @@ class MainActivity : Activity() {
         webView = acquireWebViewForTab(initialTab.id)
         webView.visibility = View.VISIBLE
 
+        overlayPanels.clear()
         commandBarOverlay = buildCommandBarOverlay()
         root.addView(commandBarOverlay, FrameLayout.LayoutParams(-1, -1))
+        overlayPanels += object : OverlayPanel {
+            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+                updateCommandBarInsets(topInset, bottomInset, imeInset)
+            }
+            override fun applyTheme(palette: ThemePalette) {
+                applyCommandBarTheme()
+            }
+        }
 
-        findBar = buildFindInPageBar()
-        root.addView(findBar, FrameLayout.LayoutParams(-1, -2).apply {
-            gravity = Gravity.TOP
-            leftMargin = dp(12)
-            rightMargin = dp(12)
-            topMargin = dp(10)
-        })
+        findInPageController = FindInPageController(this)
+        findInPageController.attachTo(root)
+        overlayPanels += findInPageController
 
         // Scrim behind the sidebar
         scrim = View(this).apply {
@@ -440,11 +383,13 @@ class MainActivity : Activity() {
         // it covers everything, sidebar included, while shown.
         settingsController = SettingsController(this)
         settingsController.attachTo(root)
+        overlayPanels += settingsController
 
         // History / archive page, also standalone full-screen (v8),
         // opened by swiping the address pill left-to-right.
-        historyPage = buildHistoryPage()
-        root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
+        historyController = HistoryController(this)
+        historyController.attachTo(root)
+        overlayPanels += historyController
 
         setContentView(root)
         setupEdgeToEdge()
@@ -536,7 +481,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleExternalScheme(url: String): Boolean {
+    internal fun handleExternalScheme(url: String): Boolean {
         val lower = url.lowercase()
         if (lower.startsWith("http://") || lower.startsWith("https://") ||
             lower.startsWith("about:") || lower.startsWith("data:") || lower.startsWith("javascript:")
@@ -564,7 +509,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startDownload(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
+    internal fun startDownload(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
         if (url.startsWith("data:", ignoreCase = true)) {
             saveDataUrlToDownloads(url)
             return
@@ -635,7 +580,7 @@ class MainActivity : Activity() {
         android.widget.Toast.makeText(this, "バックグラウンドで開きました", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private fun showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
+    internal fun showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
         hapticTick(webView)
         val display = Uri.parse(url).host?.ifBlank { null } ?: url
         val actions = mutableListOf<Pair<String, () -> Unit>>()
@@ -657,7 +602,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exitFullscreenVideo() {
+    internal fun exitFullscreenVideo() {
         val v = fullscreenView ?: return
         fullscreenView = null
         root.removeView(v)
@@ -703,24 +648,12 @@ class MainActivity : Activity() {
             lastBottomInset = bottomInset
             lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
-            if (::commandBarOverlay.isInitialized) {
-                updateCommandBarInsets(topInset, bottomInset, imeInset)
-            }
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = topInset
                 pageProgressBar.layoutParams = lp
             }
-            if (::findBar.isInitialized) {
-                (findBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                    lp.topMargin = dp(10) + topInset
-                    findBar.layoutParams = lp
-                }
-            }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
-            historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
-            if (isSettingsControllerInitialized()) {
-                settingsController.applyInsets(topInset, bottomInset)
-            }
+            overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
             if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
             } else {
@@ -731,7 +664,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updatePageProgress(progress: Int) {
+    internal fun updatePageProgress(progress: Int) {
         if (!::pageProgressBar.isInitialized) return
         val p = progress.coerceIn(0, 100)
         pageProgressBar.animate().cancel()
@@ -766,317 +699,28 @@ class MainActivity : Activity() {
         return null
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun acquireWebViewForTab(tabId: Long): WebView {
-        webViewPool[tabId]?.let { return it }
-        val wv = ArchWebView(this) { state.backgroundPlayback && activeMediaTabId == tabId }.apply {
-            visibility = View.GONE
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadWithOverviewMode = true
-            settings.useWideViewPort = true
-            settings.setSupportMultipleWindows(true)
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.textZoom = state.effectiveTextZoomForUrl(findTabById(tabId)?.url)
-            if (state.desktopMode) {
-                settings.userAgentString = DESKTOP_USER_AGENT
-            }
-            if (Build.VERSION.SDK_INT >= 33) {
-                settings.isAlgorithmicDarkeningAllowed = state.darkMode
-            }
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
-                WebSettingsCompat.setWebAuthenticationSupport(
-                    settings,
-                    WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
-                )
-            }
-            setDownloadListener { url, ua, cd, mime, _ ->
-                startDownload(url, ua, cd, mime)
-            }
-            setOnLongClickListener { view ->
-                val wvTarget = view as WebView
-                val hit = wvTarget.hitTestResult
-                val extra = hit.extra
-                when (hit.type) {
-                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                        if (!extra.isNullOrBlank()) {
-                            showLinkContextMenu(extra, isImage = false)
-                            true
-                        } else false
-                    }
-                    WebView.HitTestResult.IMAGE_TYPE -> {
-                        if (!extra.isNullOrBlank()) {
-                            showLinkContextMenu(extra, isImage = true, imageUrl = extra)
-                            true
-                        } else false
-                    }
-                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                        val msg = android.os.Message.obtain(
-                            android.os.Handler(android.os.Looper.getMainLooper()) { m ->
-                                val href = m.data.getString("url")?.takeIf { it.isNotBlank() } ?: extra
-                                val src = m.data.getString("src")?.takeIf { it.isNotBlank() } ?: extra
-                                if (!href.isNullOrBlank()) {
-                                    showLinkContextMenu(href, isImage = true, imageUrl = src)
-                                }
-                                true
-                            }
-                        )
-                        wvTarget.requestFocusNodeHref(msg)
-                        true
-                    }
-                    else -> false
-                }
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    request: WebResourceRequest
-                ): Boolean {
-                    return handleExternalScheme(request.url.toString())
-                }
-
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: WebResourceRequest
-                ): WebResourceResponse? {
-                    if (state.adBlock && !request.isForMainFrame) {
-                        val uri = request.url
-                        if (AdBlocker.shouldBlockRequest(uri.toString(), uri.host, uri.path)) {
-                            return WebResourceResponse(
-                                "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-                    }
-                    return null
-                }
-
-                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    applyTextZoomForWebView(view, url)
-                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
-                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
-                    }
-                    if (state.backgroundPlayback) {
-                        view.evaluateJavascript(MediaBridge.script, null)
-                    }
-                }
-
-                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                    super.doUpdateVisitedHistory(view, url, isReload)
-                    applyTextZoomForWebView(view, url)
-                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
-                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
-                    }
-                    if (state.backgroundPlayback) {
-                        view.evaluateJavascript(MediaBridge.script, null)
-                    }
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (isNewTabUrl(url)) return
-                    applyTextZoomForWebView(view, url)
-                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
-                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
-                    }
-                    if (state.backgroundPlayback) {
-                        view.evaluateJavascript(MediaBridge.script, null)
-                    }
-                    findTabById(tabId)?.let { t ->
-                        if (t.id == swipeGuardId && url != swipeGuardUrl) {
-                            swipeGuardId = -1L
-                            swipeGuardUrl = null
-                        }
-                        t.url = url
-                        if (!view.title.isNullOrBlank()) t.title = view.title!!
-                    }
-                    if (suppressHistoryTabs.remove(tabId) || suppressNextHistory) {
-                        suppressNextHistory = false
-                    } else {
-                        val hTitle = view.title?.takeIf { it.isNotBlank() }
-                            ?: (Uri.parse(url).host ?: url)
-                        state.addHistory(hTitle, url, System.currentTimeMillis())
-                    }
-                    saveState()
-                    if (space.activeTab()?.id == tabId) {
-                        refreshSidebarDynamic()
-                    }
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    if (space.activeTab()?.id == tabId) {
-                        updatePageProgress(newProgress)
-                    }
-                }
-
-                override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (!title.isNullOrBlank()) {
-                        findTabById(tabId)?.let { t ->
-                            t.title = title
-                            state.history.firstOrNull()?.let { h ->
-                                if (h.url == t.url) h.title = title
-                            }
-                        }
-                        saveState()
-                        if (!dragInProgress && space.activeTab()?.id == tabId) {
-                            rebuildPinned()
-                            rebuildTabList()
-                        }
-                    }
-                }
-
-                override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
-                    val host = Uri.parse(view.url ?: "").host
-                    if (host != null && icon != null) {
-                        faviconCache.put(host, icon)
-                        if (!dragInProgress) {
-                            rebuildFavorites()
-                            rebuildPinned()
-                            rebuildTabList()
-                        }
-                    }
-                }
-
-                override fun onCreateWindow(
-                    view: WebView,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: android.os.Message?
-                ): Boolean {
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    val newTab = TabData(
-                        state.newId(), "about:blank", "新しいタブ",
-                        lastActiveTime = System.currentTimeMillis()
-                    )
-                    space.tabs += newTab
-                    space.activeTabId = newTab.id
-                    val childWv = acquireWebViewForTab(newTab.id)
-                    val prev = if (::webView.isInitialized) webView else null
-                    if (prev != null && prev !== childWv) {
-                        prev.visibility = View.GONE
-                        prev.onPause()
-                    }
-                    webView = childWv
-                    childWv.visibility = View.VISIBLE
-                    childWv.onResume()
-                    transport.webView = childWv
-                    resultMsg.sendToTarget()
-                    saveState()
-                    refreshSidebarDynamic()
-                    return true
-                }
-
-                override fun onShowFileChooser(
-                    webView: WebView,
-                    filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
-                    fileChooserParams: FileChooserParams
-                ): Boolean {
-                    fileChooserCallback?.onReceiveValue(null)
-                    fileChooserCallback = filePathCallback
-                    return try {
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(fileChooserParams.createIntent(), fileChooserReqCode)
-                        true
-                    } catch (_: Exception) {
-                        fileChooserCallback = null
-                        false
-                    }
-                }
-
-                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                    exitFullscreenVideo()
-                    fullscreenView = view
-                    fullscreenCallback = callback
-                    view.setBackgroundColor(Color.BLACK)
-                    view.elevation = dpF(30)
-                    root.addView(view, FrameLayout.LayoutParams(-1, -1))
-                }
-
-                override fun onHideCustomView() {
-                    exitFullscreenVideo()
-                }
-            }
-        }
-        installPageGestures(wv)
-        webContainer.addView(wv, FrameLayout.LayoutParams(-1, -1))
-        webViewPool[tabId] = wv
-        evictOldWebViews(keepId = tabId)
-        return wv
-    }
-
-    private fun evictOldWebViews(keepId: Long) {
-        while (webViewPool.size > maxPooledWebViews) {
-            val oldest = webViewPool.entries.firstOrNull {
-                it.key != keepId && !(state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
-            } ?: break
-            webViewPool.remove(oldest.key)
-            webContainer.removeView(oldest.value)
-            oldest.value.onPause()
-            oldest.value.destroy()
-        }
-    }
+    internal fun acquireWebViewForTab(tabId: Long): WebView = webViewManager.acquire(tabId)
 
     internal fun destroyTabWebView(tabId: Long) {
-        if (activeMediaTabId == tabId) stopBackgroundMedia()
-        val wv = webViewPool.remove(tabId) ?: return
-        suppressHistoryTabs.remove(tabId)
-        webContainer.removeView(wv)
-        wv.onPause()
-        wv.destroy()
+        if (::webViewManager.isInitialized) webViewManager.destroy(tabId)
     }
 
-    /** Switch visible WebView to [tab], keeping its loaded page, scroll
-     *  position, and back/forward history intact when already pooled. */
     internal fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
-        if (findInPageOpen) hideFindInPage()
-        tab.lastActiveTime = System.currentTimeMillis()
-        if (isNewTabUrl(tab.url)) {
-            if (::webView.isInitialized) {
-                webView.visibility = View.GONE
-                val prevId = webViewPool.entries.firstOrNull { it.value === webView }?.key
-                if (!(state.backgroundPlayback && prevId == activeMediaTabId && activeMediaPlaying)) {
-                    webView.onPause()
-                }
-            }
-            showCommandBar(autoFocus = false)
-            return
-        }
-        hideCommandBar()
-        val alreadyPooled = webViewPool.containsKey(tab.id)
-        val prev = if (::webView.isInitialized) webView else null
-        val target = acquireWebViewForTab(tab.id)
-        if (prev != null && prev !== target) {
-            prev.visibility = View.GONE
-            val prevId = webViewPool.entries.firstOrNull { it.value === prev }?.key
-            if (!(state.backgroundPlayback && prevId == activeMediaTabId && activeMediaPlaying)) {
-                prev.onPause()
-            }
-        }
-        webView = target
-        target.visibility = View.VISIBLE
-        target.onResume()
-        target.translationX = 0f
-        target.alpha = 1f
-        applyTextZoomForWebView(target, target.url?.takeIf { it.isNotBlank() } ?: tab.url)
-        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
-            if (quietInitialLoad) suppressHistoryTabs += tab.id
-            target.loadUrl(tab.url)
-        }
+        webViewManager.showTab(tab, quietInitialLoad)
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backInvokedCallback as? android.window.OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backInvokedCallback = null
+        }
         MediaPlaybackService.commandListener = null
         MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
-        for (wv in webViewPool.values) {
-            webContainer.removeView(wv)
-            wv.destroy()
-        }
-        webViewPool.clear()
+        if (::webViewManager.isInitialized) webViewManager.destroyAll()
         super.onDestroy()
     }
 
@@ -1148,9 +792,9 @@ class MainActivity : Activity() {
     internal var pageAnimBusy = false
     internal var swipeGuardId = -1L
     internal var swipeGuardUrl: String? = null
-    private var suppressNextHistory = false
+    internal var suppressNextHistory = false
 
-    private fun installPageGestures(targetWebView: WebView) {
+    internal fun installPageGestures(targetWebView: WebView) {
         var downRawX = 0f
         var downRawY = 0f
         var mode = PageSwipeMode.UNDECIDED
@@ -1371,10 +1015,17 @@ class MainActivity : Activity() {
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (!handleBackAction()) super.onBackPressed()
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33 &&
+            keyCode == KeyEvent.KEYCODE_BACK &&
+            event.isTracking &&
+            !event.isCanceled
+        ) {
+            if (handleBackAction()) return true
+            finish()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     // ---- Sidebar construction ---------------------------------------------
@@ -1580,7 +1231,7 @@ class MainActivity : Activity() {
     }
 
     // ---- Favorites ---------------------------------------------------------
-    private fun rebuildFavorites() {
+    internal fun rebuildFavorites() {
         if (!uiReady) return
         favBox.removeAllViews()
         val favs = state.favorites
@@ -1821,19 +1472,10 @@ class MainActivity : Activity() {
                 intArrayOf(palette.sidebarTop, palette.sidebarBottom)
             )
         }
-        if (::historyPage.isInitialized) {
-            historyPage.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(palette.sidebarTop, palette.sidebarBottom)
-            )
-        }
         if (::pageProgressBar.isInitialized) {
             pageProgressBar.setBackgroundColor(palette.progressBarColor)
         }
-        if (isSettingsControllerInitialized()) {
-            settingsController.applyTheme()
-        }
-        applyCommandBarTheme()
+        overlayPanels.forEach { it.applyTheme(palette) }
     }
 
     private fun rebuildSpaceIndicators() {
@@ -1896,13 +1538,7 @@ class MainActivity : Activity() {
     }
 
     private fun openHistoryPageAnimated() {
-        historyPage.animate().cancel()
-        refreshHistoryPage()
-        historyPage.visibility = View.VISIBLE
-        hideKeyboard()
-        historyPage.translationX = -historyPageWidth()
-        historyOpen = true
-        historyPage.animate().translationX(0f).setDuration(200).start()
+        if (isHistoryControllerInitialized()) historyController.openAnimated()
     }
 
     // ---- Space header -------------------------------------------------------
@@ -2001,7 +1637,7 @@ class MainActivity : Activity() {
     // is a subtle vertical gradient; an opaque flat face is what keeps
     // the action buttons underneath hidden while the row is closed.
     internal val rowFace = Color.rgb(0x1E, 0x22, 0x43)
-    private fun roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl: Int): GradientDrawable =
+    internal fun roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
             cornerRadii = floatArrayOf(
@@ -2013,8 +1649,8 @@ class MainActivity : Activity() {
         }
 
     internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
-    private val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
-    private val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
+    internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
+    internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
 
     // The one and only height of a swipe row. EVERY layer of the row —
@@ -2080,286 +1716,27 @@ class MainActivity : Activity() {
             })
         }
 
-        val wrap = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
-        }
-        val rightActions = buildRightSwipeActions(
+        val isFav = state.favorites.any { it.url == tab.url }
+        val wrap = buildSwipeRowWrap(
+            layoutParams = LinearLayout.LayoutParams(-1, tabRowH),
+            isPinned = tab.pinned,
+            isFav = isFav,
+            face = row,
             onArchive = { archiveTab(tab) },
             onRename = {
                 closeSwipeRow(row)
                 promptRenameTab(tab)
-            }
-        )
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.END
-        })
-        val isFav = state.favorites.any { it.url == tab.url }
-        val actions = buildLeftSwipeActions(
-            isPinned = tab.pinned,
-            isFav = isFav,
+            },
             onPin = { togglePin(tab) },
-            onFav = { toggleFavorite(tab) }
+            onFav = { toggleFavorite(tab) },
+            resolveTab = { tab },
+            claimParentOnDown = false
         )
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.START
-        })
-        wrap.addView(row, FrameLayout.LayoutParams(-1, tabRowH))
-        installRowSwipe(row, tab, dp(SWIPE_REVEAL_OFFSET_DP))
         tabRowWraps[tab.id] = wrap
         return wrap
     }
 
-    private fun buildRightSwipeActions(
-        onArchive: () -> Unit,
-        onRename: () -> Unit
-    ): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        visibility = View.INVISIBLE
-        addView(swipeActionButton(
-            ArchiveBoxIconView(this@MainActivity, Color.WHITE),
-            roundedSide(archiveRed, 12, 0, 0, 12),
-            SWIPE_DESC_ARCHIVE,
-            rightMarginDp = SWIPE_ACTION_GAP_DP,
-            onClick = onArchive
-        ))
-        addView(swipeActionButton(
-            PencilIconView(this@MainActivity, Color.WHITE),
-            roundedSide(renameSlate, 0, 12, 12, 0),
-            SWIPE_DESC_RENAME,
-            onClick = onRename
-        ))
-    }
-
-    private fun buildLeftSwipeActions(
-        isPinned: Boolean,
-        isFav: Boolean,
-        onPin: () -> Unit,
-        onFav: () -> Unit
-    ): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        visibility = View.INVISIBLE
-        addView(swipeActionButton(
-            BookmarkIconView(this@MainActivity, Color.WHITE, isPinned),
-            roundedSide(pinBlue, 12, 0, 0, 12),
-            if (isPinned) SWIPE_DESC_UNSTOCK else SWIPE_DESC_STOCK,
-            rightMarginDp = SWIPE_ACTION_GAP_DP,
-            onClick = onPin
-        ))
-        addView(swipeActionButton(
-            Grid2x2IconView(this@MainActivity, Color.WHITE, isFav),
-            roundedSide(favGold, 0, 12, 12, 0),
-            if (isFav) SWIPE_DESC_UNGRID else SWIPE_DESC_GRID,
-            onClick = onFav
-        ))
-    }
-
-    private fun swipeActionButton(
-        icon: View,
-        bg: GradientDrawable,
-        description: String,
-        rightMarginDp: Int = 0,
-        onClick: () -> Unit
-    ): View {
-        val box = FrameLayout(this).apply {
-            background = bg
-            contentDescription = description
-            layoutParams = LinearLayout.LayoutParams(dp(SWIPE_ACTION_BUTTON_WIDTH_DP), tabRowH).apply {
-                if (rightMarginDp > 0) rightMargin = dp(rightMarginDp)
-            }
-            setOnClickListener { onClick() }
-        }
-        box.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
-            gravity = Gravity.CENTER
-        })
-        return box
-    }
-
-    private fun rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
-
-    private fun isFaceActiveTab(face: View): Boolean {
-        val tab = (face.tag as? TabData)
-            ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
-        return tab != null && space.activeTab()?.id == tab.id
-    }
-
-    /** Show/hide the swipe action layers behind [face]. Keeping them
-     *  INVISIBLE while closed lets inactive rows stay completely
-     *  transparent so no dark box shows against the themed sidebar. */
-    private fun setRowSwipeLayersVisible(face: View, visible: Boolean) {
-        val wrap = face.parent as? ViewGroup
-        if (wrap != null) {
-            for (i in 0 until wrap.childCount) {
-                val child = wrap.getChildAt(i)
-                if (child !== face) {
-                    child.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-                }
-            }
-        }
-        val active = isFaceActiveTab(face)
-        face.background = when {
-            active -> rounded(tileSel, 10)
-            visible -> rounded(rowOpaqueSwipeColor(), 10)
-            else -> null
-        }
-    }
-
-    private fun closeSwipeRow(v: View) {
-        v.animate().translationX(0f).setDuration(SWIPE_ANIM_DURATION_MS)
-            .withEndAction { setRowSwipeLayersVisible(v, false) }
-            .start()
-        if (openSwipeView === v) openSwipeView = null
-    }
-
-    private fun settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
-        val tx = face.translationX
-        when {
-            tx > revealW * SWIPE_SNAP_THRESHOLD_RATIO -> {
-                face.animate().translationX(revealW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
-                openSwipeView = face
-            }
-            tx < -archiveW * SWIPE_SNAP_THRESHOLD_RATIO -> {
-                face.animate().translationX(-archiveW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
-                openSwipeView = face
-            }
-            else -> closeSwipeRow(face)
-        }
-    }
-
-    /**
-     * Touch handling for one pinned tab row: the horizontal swipes
-     * (right = reveal the pin/favorite buttons, left = reveal the
-     * archive button), plus the long-press drag. Arming is the
-     * framework's long-press listener (v11), whose own drift
-     * tolerance judges the press, so a natural hold — which always
-     * drifts a few millimetres — still arms. The hand-rolled timer
-     * that used to decide this cancelled itself on any drift past
-     * ±10dp, and for vertical drift there was not even a fallback:
-     * these rows sit directly in the sidebar, not in a scroll
-     * container, so the press died silently. Once armed, moving
-     * starts a drag (see the drag controller); releasing in place
-     * opens the tab menu the long-press used to open directly.
-     */
-    private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
-        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
-        var downRawX = 0f
-        var downRawY = 0f
-        var startTx = 0f
-        var decided = false
-        var horizontal = false
-        var armed = false
-        var dragging = false
-
-        fun disarm() {
-            if (armed && !dragging) {
-                (content.parent as? View)?.let { it.scaleX = 1f; it.scaleY = 1f }
-            }
-            armed = false
-        }
-        fun swipeEnd() = settleSwipeRow(content, revealW, archiveW)
-
-        content.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    // Only one row open at a time.
-                    openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
-                    downRawX = ev.rawX; downRawY = ev.rawY
-                    startTx = v.translationX
-                    decided = false; horizontal = false
-                    armed = false; dragging = false
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
-                    when {
-                        dragging -> {
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
-                            dragging = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            beginTabDrag(v, tab, downRawX, downRawY)
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        // Vertical travel starts the drag on the same 6dp
-                        // movement threshold across shelf, flow, and grid.
-                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
-                            decided = true
-                            dragging = true
-                            v.cancelLongPress()
-                            if (v.translationX != 0f) {
-                                v.translationX = 0f
-                                setRowSwipeLayersVisible(v, false)
-                                if (openSwipeView === v) openSwipeView = null
-                            }
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            beginTabDrag(v, tab, downRawX, downRawY)
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        else -> {
-                            if (!decided) {
-                                if (abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
-                                    decided = true; horizontal = true
-                                    v.cancelLongPress()
-                                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    setRowSwipeLayersVisible(v, true)
-                                }
-                            }
-                            if (horizontal) {
-                                v.translationX = (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    when {
-                        dragging -> {
-                            dragging = false; armed = false
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                            true
-                        }
-                        armed -> {
-                            disarm()
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    when {
-                        dragging -> {
-                            dragging = false; armed = false
-                            cancelDrag()
-                            true
-                        }
-                        else -> {
-                            disarm()
-                            if (horizontal) {
-                                swipeEnd()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun rebuildPinned() {
+    internal fun rebuildPinned() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
         space.tabs.filter { it.pinned && !state.isFavoriteUrl(it.url) }.forEach { pinnedBox.addView(tabRow(it)) }
@@ -2370,7 +1747,7 @@ class MainActivity : Activity() {
      *  (v10): folder headers with their visible children, then the
      *  unfiled tabs, then the create-folder footer. Rebuilding means
      *  re-deriving that list from state and handing it over. */
-    private fun rebuildTabList() {
+    internal fun rebuildTabList() {
         if (!uiReady) return
         tabAdapter.submit(buildTabListItems())
     }
@@ -2572,34 +1949,8 @@ class MainActivity : Activity() {
      *  delegate to the holder currently bound to the row, reached
      *  through the wrap's tag, so recycling needs no rewiring. */
     private fun createTabRowView(): FrameLayout {
-        val wrap = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
-        }
+        lateinit var wrap: FrameLayout
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
-
-        val rightActions = buildRightSwipeActions(
-            onArchive = { holder()?.tab?.let { archiveTab(it) } },
-            onRename = {
-                val h = holder() ?: return@buildRightSwipeActions
-                val t = h.tab ?: return@buildRightSwipeActions
-                closeSwipeRow(h.face)
-                promptRenameTab(t)
-            }
-        )
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.END
-        })
-
-        val actions = buildLeftSwipeActions(
-            isPinned = false,
-            isFav = false,
-            onPin = { holder()?.tab?.let { togglePin(it) } },
-            onFav = { holder()?.tab?.let { toggleFavorite(it) } }
-        )
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.START
-        })
 
         val face = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2626,130 +1977,25 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setOnClickListener { holder()?.tab?.let { closeTab(it) } }
         })
-        wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
-        installTabRowTouch(face)
+
+        wrap = buildSwipeRowWrap(
+            layoutParams = RecyclerView.LayoutParams(-1, tabRowH),
+            isPinned = false,
+            isFav = false,
+            face = face,
+            onArchive = { holder()?.tab?.let { archiveTab(it) } },
+            onRename = {
+                val h = holder() ?: return@buildSwipeRowWrap
+                val t = h.tab ?: return@buildSwipeRowWrap
+                closeSwipeRow(h.face)
+                promptRenameTab(t)
+            },
+            onPin = { holder()?.tab?.let { togglePin(it) } },
+            onFav = { holder()?.tab?.let { toggleFavorite(it) } },
+            resolveTab = { holder()?.tab },
+            claimParentOnDown = true
+        )
         return wrap
-    }
-
-    /**
-     * Touch handling for a RecyclerView tab row: only the horizontal
-     * button-reveal swipes live here (right = pin / favorite, left =
-     * archive, as in installRowSwipe). Dragging is the framework's
-     * own long-press drag (v11, see the helper's
-     * isLongPressDragEnabled): its detection sits in the
-     * RecyclerView's interception, ahead of the scroll decision, so
-     * it cannot lose the race the hand-rolled timer that used to arm
-     * it here kept losing — the timer needed the finger to stay
-     * within ±10dp for the whole long-press timeout, while the
-     * RecyclerView claimed the stream for scrolling after ~8dp of
-     * vertical drift and cancelled the press before it could arm.
-     * A stationary long-press therefore no longer opens the tab menu
-     * on list rows; the menu was retired with the timer because
-     * every item it offered has another route (pin / favorite = the
-     * swipe buttons, folder move = the drag itself, close = the ✕
-     * button). Vertical movement is left to the RecyclerView's
-     * scrolling; its interception cancels this listener, which then
-     * just settles the swipe state.
-     */
-    private fun installTabRowTouch(face: View) {
-        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
-        val revealW = dp(SWIPE_REVEAL_OFFSET_DP)
-        var downRawX = 0f
-        var downRawY = 0f
-        var startTx = 0f
-        var decided = false
-        var horizontal = false
-        var dragging = false
-
-        fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
-
-        face.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
-                    downRawX = ev.rawX; downRawY = ev.rawY
-                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
-                    startTx = v.translationX
-                    decided = false; horizontal = false; dragging = false
-                    // Claim the touch stream from RecyclerView up front so
-                    // vertical drags never lose the race to RecyclerView's
-                    // 8dp scroll touchSlop on a fast move step.
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
-                    when {
-                        dragging -> {
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
-                            val tab = ((v.parent as? View)?.tag as? TabRowHolder)?.tab
-                            if (tab != null) {
-                                decided = true
-                                dragging = true
-                                v.cancelLongPress()
-                                if (v.translationX != 0f) {
-                                    v.translationX = 0f
-                                    if (openSwipeView === v) openSwipeView = null
-                                }
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                                beginTabDrag(v, tab, downRawX, downRawY)
-                                dragMove(ev.rawX, ev.rawY)
-                                true
-                            } else false
-                        }
-                        else -> {
-                            if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
-                                decided = true; horizontal = true
-                                v.cancelLongPress()
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                                setRowSwipeLayersVisible(v, true)
-                            }
-                            if (horizontal) {
-                                v.translationX =
-                                    (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    when {
-                        dragging -> {
-                            dragging = false
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    when {
-                        dragging -> {
-                            dragging = false
-                            cancelDrag()
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                else -> false
-            }
-        }
     }
 
     private var dragTabItem: TabListItem.TabItem? = null
@@ -2784,8 +2030,8 @@ class MainActivity : Activity() {
     // intercepted the stream for the helper). The ghost's position
     // and the area verdicts are computed from the finger itself, not
     // from the dragged row's centre (v16).
-    private var lastTouchRawX = 0f
-    private var lastTouchRawY = 0f
+    internal var lastTouchRawX = 0f
+    internal var lastTouchRawY = 0f
 
     /** True while either drag system holds a gesture: the
      *  ItemTouchHelper list drag or the hand-rolled ghost drag
@@ -3521,6 +2767,7 @@ class MainActivity : Activity() {
                 target.onResume()
                 target.translationX = 0f
                 target.alpha = 1f
+                applyTextZoomForWebView(target, url)
                 if (!alreadyPooled || target.url != url) {
                     target.loadUrl(url)
                 }

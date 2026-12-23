@@ -24,7 +24,7 @@ import android.widget.Toast
 internal const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-internal class SettingsController(private val activity: MainActivity) {
+internal class SettingsController(private val activity: MainActivity) : OverlayPanel {
 
     val quickOverlay: FrameLayout
     val detailOverlay: LinearLayout
@@ -124,7 +124,7 @@ internal class SettingsController(private val activity: MainActivity) {
         root.addView(detailOverlay, FrameLayout.LayoutParams(-1, -1))
     }
 
-    fun applyInsets(topInset: Int, bottomInset: Int) {
+    override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
         quickCard.setPadding(
             activity.dp(18),
             activity.dp(4),
@@ -134,7 +134,7 @@ internal class SettingsController(private val activity: MainActivity) {
         detailOverlay.setPadding(0, topInset, 0, bottomInset)
     }
 
-    fun applyTheme() {
+    override fun applyTheme(palette: ThemePalette) {
         quickCard.background = activity.sheetCardBackground()
         detailOverlay.background = detailBackground()
         if (quickOpen) refreshQuickSheet()
