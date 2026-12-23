@@ -67,7 +67,7 @@ class GestureJourneyTest {
 
     private val density: Float
         get() = instrumentation.targetContext.resources.displayMetrics.density
-    private val rowHPx: Int get() = (50 * density).toInt() // tabRowH in MainActivity
+    private val rowHPx: Int get() = (MainActivity.TAB_ROW_HEIGHT_DP * density).toInt()
 
     @Before
     fun setUp() {
@@ -447,29 +447,16 @@ class GestureJourneyTest {
     }
 
     /**
-     * Swipe a row open in the given direction, then tap the revealed
-     * button at the x the lambda computes from the list's bounds (the
-     * tap's y is the row's centre). The buttons live under the row's
-     * face, so a successful tap is itself the proof of the reveal:
-     * if the face were still covering them, the tap would land on the
-     * face instead and the caller's state wait would time out.
-     */
-    /**
      * Swipe a row open and tap the revealed action button.
      *
-     * The tap is a coordinate computed from the app's own layout
-     * constants (read from MainActivity): a rightward reveal snaps
-     * the face to +144dp, exposing two 72dp buttons — pin first, its
-     * centre at rowLeft + 36dp; a leftward reveal snaps to −84dp,
-     * one archive button centred at rowRight − 42dp.
-     *
-     * Finding the button by its label in the UI tree was tried and
-     * abandoned: every row carries a hidden button layer whose
-     * visibleBounds UiAutomator reports at full size even while the
-     * face covers it (bounds account for clipping, not occlusion),
-     * so the search kept returning other rows' buried buttons and
-     * the click selected their tabs instead. The state assertion
-     * after the tap is the verdict on whether it landed.
+     * Because closed rows keep their action layers INVISIBLE (see
+     * MainActivity.setRowSwipeLayersVisible), only the currently
+     * swiped row's action buttons appear in the accessibility tree.
+     * Finding the button by its contentDescription avoids coupling
+     * the test to hardcoded pixel offsets when button widths or
+     * counts change; if the face were still covering it, the tap
+     * would land on the face instead and the caller's state wait
+     * would time out.
      */
     private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
         val b = tabRecycler().visibleBounds
@@ -478,15 +465,11 @@ class GestureJourneyTest {
         // emulator's small 320px-wide screen, the unclamped start of
         // the leftward swipe landed past the row's right edge, on the
         // scrim — and the page underneath read the whole motion as
-        // its own left-swipe new-tab gesture and created a tab. The
-        // hierarchy dump of that failure is what showed the sidebar
-        // open, the row unrevealed, and the swipe's start point
-        // outside the row.
+        // its own left-swipe new-tab gesture and created a tab.
         // The leftward swipe also starts clear of the row's right
         // end: the row's ✕ (close) button sits there, and a stream
         // that starts on the ✕ is consumed by the button — the face
-        // never sees it and no reveal happens (also from CI state:
-        // the tap after such a swipe simply re-selected the row).
+        // never sees it and no reveal happens.
         if (rightward) {
             device.swipe(
                 maxOf(center.x - 100, b.left + 8), center.y,
@@ -498,15 +481,18 @@ class GestureJourneyTest {
                 maxOf(center.x - 200, b.left + 8), center.y, 18
             )
         }
-        // The settle animation is 160 ms in the app (and scaled to
-        // zero on the CI emulator); this waits for the face to come
-        // to rest, not for state — the state assertions do that.
-        SystemClock.sleep(700)
-        if (rightward) {
-            device.click(b.left + (29 * density).toInt(), center.y)
-        } else {
-            device.click(b.right - (89 * density).toInt(), center.y)
+        val desc = if (rightward) MainActivity.SWIPE_DESC_STOCK else MainActivity.SWIPE_DESC_ARCHIVE
+        val actionBtn = awaitObject("revealed [$desc] action") {
+            device.findObjects(By.desc(desc)).firstOrNull { obj ->
+                val bounds = obj.visibleBounds
+                bounds.width() > 0 && bounds.height() > 0 &&
+                    center.y in bounds.top..bounds.bottom
+            }
         }
+        // Let the 160 ms settle animation finish so the face clears
+        // the revealed button before tapping its center.
+        SystemClock.sleep(300)
+        actionBtn.click()
     }
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
