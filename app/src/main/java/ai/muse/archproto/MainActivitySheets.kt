@@ -331,6 +331,121 @@ internal fun MainActivity.showDarkCenterInputDialog(
     showKeyboard(input)
 }
 
+internal fun MainActivity.showFolderConfigDialog(
+    title: String,
+    placeholderName: String,
+    initialName: String = "",
+    initialColor: Int = DEFAULT_FOLDER_COLOR,
+    positiveLabel: String = "作成",
+    negativeLabel: String = "キャンセル",
+    onPositive: (name: String, color: Int) -> Unit
+) {
+    var selectedColor = initialColor
+    val input = darkDialogInput(placeholderName, initialName).apply {
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        if (initialName.isNotEmpty()) selectAll()
+    }
+    val submit = {
+        val raw = input.text.toString().trim()
+        val finalName = if (raw.isNotEmpty()) raw else placeholderName
+        dismissActiveSheet()
+        onPositive(finalName, selectedColor)
+    }
+    input.setOnEditorActionListener { _, actionId, event ->
+        if (actionId == EditorInfo.IME_ACTION_DONE ||
+            (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+        ) {
+            submit()
+            true
+        } else {
+            false
+        }
+    }
+
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(TextView(this).apply {
+        text = title
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(textMain)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(0, 0, 0, dp(14))
+    })
+    box.addView(input)
+
+    // Horizontal row of circular color swatches with a checkmark on the active one.
+    val swatchRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(14), 0, 0)
+    }
+    val swatchChecks = mutableListOf<Pair<Int, TextView>>()
+    fun updateSwatches() {
+        for ((color, check) in swatchChecks) {
+            check.text = if (color == selectedColor) "✓" else ""
+        }
+    }
+    FOLDER_COLOR_CHOICES.forEachIndexed { idx, color ->
+        val isDarkText = Color.luminance(color) > 0.24f
+        val checkView = TextView(this).apply {
+            text = if (color == selectedColor) "✓" else ""
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isDarkText) Color.rgb(0x1B, 0x1D, 0x24) else Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        val swatch = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                if (idx > 0) leftMargin = dp(8)
+            }
+            setOnClickListener {
+                selectedColor = color
+                updateSwatches()
+            }
+            addView(checkView, FrameLayout.LayoutParams(-1, -1))
+        }
+        swatchChecks += color to checkView
+        swatchRow.addView(swatch)
+    }
+    val swatchScroll = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(swatchRow)
+    }
+    box.addView(swatchScroll)
+
+    val btnRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+        setPadding(0, dp(18), 0, 0)
+    }
+    btnRow.addView(TextView(this).apply {
+        text = negativeLabel
+        textSize = 14.5f
+        setTextColor(muted)
+        background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setOnClickListener { dismissActiveSheet() }
+    })
+    btnRow.addView(TextView(this).apply {
+        text = positiveLabel
+        textSize = 14.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = rounded(themePalette.accentColor, 11)
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
+        setOnClickListener { submit() }
+    })
+    box.addView(btnRow)
+    showCenterPopup(box)
+    showKeyboard(input)
+}
+
 internal fun MainActivity.showBottomSheet(content: View) {
     dismissActiveSheet()
     activeSheetIsCentered = false
