@@ -94,11 +94,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private var stateLoadedFromDisk = false
+
     private fun loadState(): BrowserState {
+        stateLoadedFromDisk = false
         try {
             if (stateFile.exists()) {
                 val parsed = BrowserState.fromJson(org.json.JSONObject(stateFile.readText()))
-                if (parsed != null) return parsed
+                if (parsed != null) {
+                    stateLoadedFromDisk = true
+                    return parsed
+                }
                 // Unparseable state: preserve the original before falling
                 // back to the seed, otherwise the next saveState() would
                 // silently overwrite (destroy) the only copy of the data.
@@ -343,7 +349,14 @@ class MainActivity : Activity() {
         applyDarkMode()
         val isViewIntent = intent?.action == android.content.Intent.ACTION_VIEW
         startupCheckedInCreate = true
-        if (state.shouldOpenStartupNewTab(System.currentTimeMillis(), isViewIntent = isViewIntent)) {
+        val hasPriorSession = stateLoadedFromDisk || state.lastPausedAt > 0L
+        if (state.shouldOpenStartupNewTab(
+                now = System.currentTimeMillis(),
+                isViewIntent = isViewIntent,
+                isColdStart = true,
+                hasPriorSession = hasPriorSession
+            )
+        ) {
             openStartupNewTab()
         } else {
             showTabWebView(initialTab, quietInitialLoad = true)
