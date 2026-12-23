@@ -961,40 +961,19 @@ class MainActivity : Activity() {
     private fun beginNewPageDrag() {
         webView.animate().cancel()
         webView.alpha = 1f
-        val topBg = blendColors(sbBg, space.color, 0.16f)
-        val botBg = blendColors(sbBg2, space.color, 0.08f)
-        val preview = FrameLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topBg, botBg)
-            )
-            // Never take touches: the stream belongs to the WebView
-            // underneath, whose listener is driving this drag.
-            isClickable = false
-            val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.argb(242, 0x11, 0x13, 0x24), 20, Color.rgb(0x34, 0x39, 0x5E), strokeDp = 1)
-                setPadding(dp(18), dp(14), dp(18), dp(14))
-                elevation = dpF(14)
-                addView(SearchIconView(muted), LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                    rightMargin = dp(12)
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = "Search or enter URL..."
-                    textSize = 16f
-                    setTextColor(muted)
-                })
-            }
-            addView(card, FrameLayout.LayoutParams(-1, -2).apply {
-                gravity = Gravity.CENTER
-                leftMargin = dp(24)
-                rightMargin = dp(24)
-            })
+        commandBarOverlay.animate().cancel()
+        applyCommandBarTheme()
+        commandBarSuggestions = emptyList()
+        if (commandBarInput.text?.isNotEmpty() == true) {
+            commandBarInput.setText("")
         }
-        newPagePreview = preview
-        // Directly above the WebView / command bar, below scrim / sidebar / pages.
-        root.addView(preview, root.indexOfChild(scrim), FrameLayout.LayoutParams(-1, -1))
-        preview.translationX = pageWidth().toFloat()
+        commandBarClearBtn.visibility = View.GONE
+        refreshCommandBarResults(excludeActiveTab = false)
+        commandBarVisible = true
+        commandBarOverlay.visibility = View.VISIBLE
+        commandBarOverlay.alpha = 1f
+        commandBarOverlay.translationX = pageWidth().toFloat()
+        newPagePreview = commandBarOverlay
     }
 
     private fun applyNewPageDrag(dx: Float) {
@@ -1017,9 +996,9 @@ class MainActivity : Activity() {
         preview.animate().translationX(0f).setDuration(160).start()
         webView.animate().translationX(-w).setDuration(160)
             .withEndAction {
-                // Swap under the fully-covering preview: create the tab
-                // for real only now, point the WebView at it, reset the
-                // transforms, then drop the preview.
+                // Swap under the already-visible command bar: create the tab
+                // for real only now, point the active state at it, and focus
+                // the input without rebuilding a different screen.
                 val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 space.tabs += tab
                 space.activeTabId = tab.id
@@ -1027,11 +1006,11 @@ class MainActivity : Activity() {
                 swipeGuardUrl = tab.url
                 webView.translationX = 0f
                 webView.alpha = 1f
+                preview.translationX = 0f
                 showTabWebView(tab, quietInitialLoad = true)
-                showCommandBar(autoFocus = true)
+                showKeyboard(commandBarInput)
                 saveState()
                 refreshSidebarDynamic()
-                root.removeView(preview)
                 if (newPagePreview === preview) newPagePreview = null
                 pageAnimBusy = false
             }
@@ -1048,7 +1027,12 @@ class MainActivity : Activity() {
         preview.animate().translationX(w).setDuration(160).start()
         webView.animate().translationX(0f).setDuration(160)
             .withEndAction {
-                root.removeView(preview)
+                preview.translationX = 0f
+                if (preview === commandBarOverlay) {
+                    hideCommandBar()
+                } else {
+                    root.removeView(preview)
+                }
                 if (newPagePreview === preview) newPagePreview = null
                 pageAnimBusy = false
             }
@@ -1061,7 +1045,12 @@ class MainActivity : Activity() {
         preview.animate().cancel()
         webView.animate().cancel()
         webView.translationX = 0f
-        root.removeView(preview)
+        preview.translationX = 0f
+        if (preview === commandBarOverlay) {
+            hideCommandBar()
+        } else {
+            root.removeView(preview)
+        }
         newPagePreview = null
     }
 
@@ -6373,6 +6362,7 @@ class MainActivity : Activity() {
         commandBarVisible = false
         commandBarSuggestSeq++
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+        commandBarOverlay.translationX = 0f
         commandBarOverlay.visibility = View.GONE
         hideKeyboard()
     }
@@ -6401,10 +6391,10 @@ class MainActivity : Activity() {
         commandBarSuggestHandler.postDelayed(r, 150L)
     }
 
-    private fun refreshCommandBarResults() {
+    private fun refreshCommandBarResults(excludeActiveTab: Boolean = true) {
         if (!::commandBarResultsBox.isInitialized) return
         val query = commandBarInput.text?.toString() ?: ""
-        val activeId = space.activeTab()?.id
+        val activeId = if (excludeActiveTab) space.activeTab()?.id else null
         val items = CommandSearch.query(
             state,
             query,
@@ -6548,12 +6538,12 @@ class MainActivity : Activity() {
         val badgeColor: Int
         when (item.kind) {
             CommandItemKind.TAB -> {
-                badgeText = if (item.isCurrentSpace) "タブに切替" else (item.spaceName ?: "別スペース")
+                badgeText = if (item.isCurrentSpace) "Tab" else (item.spaceName ?: "別スペース")
                 badgeColor = item.spaceColor ?: accent
             }
             CommandItemKind.PINNED -> {
-                badgeText = if (item.isCurrentSpace) "ストック" else (item.spaceName ?: "ストック")
-                badgeColor = pinBlue
+                badgeText = if (item.isCurrentSpace) "Stock" else (item.spaceName ?: "Stock")
+                badgeColor = Color.rgb(0x2E, 0xC4, 0xB6)
             }
             CommandItemKind.FAVORITE -> {
                 badgeText = "お気に入り"
