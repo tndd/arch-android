@@ -216,6 +216,8 @@ class MainActivity : Activity() {
     internal var activeSheetOverlay: FrameLayout? = null
     internal var activeSheetCard: View? = null
     internal var activeSheetIsCentered = false
+    internal var undoSnackbarView: View? = null
+    internal var undoSnackbarRunnable: Runnable? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
@@ -3255,30 +3257,73 @@ class MainActivity : Activity() {
         animatePageFade()
     }
 
-    /** Close for real (the ✕ button and the menu): no record is kept. */
+    /** Close for real (the ✕ button and the menu): no record is kept,
+     *  with a short floating Undo snackbar in case of an accidental tap. */
     private fun closeTab(tab: TabData) {
-        removeTab(tab)
+        val sp = space
+        val idx = sp.tabs.indexOf(tab)
+        if (idx < 0) return
+        val wasActive = sp.activeTab()?.id == tab.id
+        val fallbackNewTab = removeTab(tab)
+        showUndoSnackbar("「${tab.displayTitle}」を閉じました") {
+            restoreRemovedTab(sp, tab, idx, wasActive, fallbackNewTab)
+        }
     }
 
     /** Archive (the left-swipe button): the tab closes, but a record
      *  is kept on the history page, from which it can be reopened. */
     private fun archiveTab(tab: TabData) {
-        state.addArchive(tab.title.ifBlank { tab.url }, tab.url, System.currentTimeMillis())
-        removeTab(tab)
-    }
-
-    private fun removeTab(tab: TabData) {
         val sp = space
         val idx = sp.tabs.indexOf(tab)
         if (idx < 0) return
         val wasActive = sp.activeTab()?.id == tab.id
+        val ts = System.currentTimeMillis()
+        state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts)
+        val fallbackNewTab = removeTab(tab)
+        showUndoSnackbar("「${tab.displayTitle}」をアーカイブしました") {
+            state.archive.removeAll { it.url == tab.url && it.time == ts }
+            restoreRemovedTab(sp, tab, idx, wasActive, fallbackNewTab)
+        }
+    }
+
+    private fun restoreRemovedTab(
+        sp: SpaceData,
+        tab: TabData,
+        originalIdx: Int,
+        wasActive: Boolean,
+        fallbackNewTab: TabData?
+    ) {
+        if (fallbackNewTab != null && isNewTabUrl(fallbackNewTab.url)) {
+            sp.tabs.remove(fallbackNewTab)
+            destroyTabWebView(fallbackNewTab.id)
+        }
+        if (sp.tabs.none { it.id == tab.id }) {
+            sp.tabs.add(originalIdx.coerceIn(0, sp.tabs.size), tab)
+        }
+        if (wasActive) {
+            sp.activeTabId = tab.id
+            if (state.currentSpaceId == sp.id) {
+                showTabWebView(tab, quietInitialLoad = false)
+            }
+        }
+        saveState()
+        refreshSidebarDynamic()
+    }
+
+    private fun removeTab(tab: TabData): TabData? {
+        val sp = space
+        val idx = sp.tabs.indexOf(tab)
+        if (idx < 0) return null
+        val wasActive = sp.activeTab()?.id == tab.id
         sp.tabs.removeAt(idx)
         destroyTabWebView(tab.id)
+        var createdFallback: TabData? = null
         when {
             sp.tabs.isEmpty() -> {
                 val fresh = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 sp.tabs += fresh
                 sp.activeTabId = fresh.id
+                createdFallback = fresh
                 showTabWebView(fresh, quietInitialLoad = true)
             }
             wasActive -> {
@@ -3289,16 +3334,30 @@ class MainActivity : Activity() {
         }
         saveState()
         refreshSidebarDynamic()
+        return createdFallback
     }
 
     private fun clearUnpinnedTabs() {
         val sp = space
         val active = sp.activeTab()
-        sp.tabs.filter { !it.pinned && it !== active }.forEach { destroyTabWebView(it.id) }
+        val removed = sp.tabs.mapIndexedNotNull { idx, t ->
+            if (!t.pinned && t !== active) idx to t else null
+        }
+        if (removed.isEmpty()) return
+        removed.forEach { (_, t) -> destroyTabWebView(t.id) }
         sp.tabs.retainAll { it.pinned || it === active }
         if (active != null) sp.activeTabId = active.id
         saveState()
         refreshSidebarDynamic()
+        showUndoSnackbar("${removed.size} 件のタブを削除しました") {
+            for ((idx, t) in removed) {
+                if (sp.tabs.none { it.id == t.id }) {
+                    sp.tabs.add(idx.coerceIn(0, sp.tabs.size), t)
+                }
+            }
+            saveState()
+            refreshSidebarDynamic()
+        }
     }
 
     internal fun openInActiveTab(url: String) {
