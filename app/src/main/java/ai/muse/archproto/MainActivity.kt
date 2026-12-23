@@ -345,7 +345,7 @@ class MainActivity : Activity() {
         setContentView(root)
         setupEdgeToEdge()
         uiReady = true
-        runAutoArchive()
+        runAutoCloseTabs()
         applyDarkMode()
         val isViewIntent = intent?.action == android.content.Intent.ACTION_VIEW
         startupCheckedInCreate = true
@@ -382,8 +382,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun runAutoArchive() {
-        val hours = state.autoArchiveHours
+    private fun runAutoCloseTabs() {
+        val hours = state.autoCloseHours
         if (hours <= 0) return
         val cutoff = System.currentTimeMillis() - hours.toLong() * 60L * 60L * 1000L
         var changed = false
@@ -393,7 +393,6 @@ class MainActivity : Activity() {
                 !it.pinned && it.id != activeId && it.lastActiveTime > 0L && it.lastActiveTime < cutoff
             }
             for (t in stale) {
-                state.addArchive(t.title.ifBlank { t.url }, t.url, System.currentTimeMillis())
                 sp.tabs.remove(t)
                 destroyTabWebView(t.id)
                 changed = true
