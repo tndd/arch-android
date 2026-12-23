@@ -934,13 +934,13 @@ class MainActivity : Activity() {
     private fun installPageGestures(targetWebView: WebView) {
         var downRawX = 0f
         var downRawY = 0f
-        var mode = 0 // 0 undecided, 1 rightward, 2 tracking new page, 3 dead
+        var mode = PageSwipeMode.UNDECIDED
         var fired = false
         targetWebView.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
-                    mode = if (pageAnimBusy) 3 else 0
+                    mode = if (pageAnimBusy) PageSwipeMode.IGNORED else PageSwipeMode.UNDECIDED
                     fired = false
                 }
                 // A second finger means pinch zoom (or another
@@ -948,41 +948,50 @@ class MainActivity : Activity() {
                 // tracking and stay dead until every finger lifts and
                 // a fresh ACTION_DOWN arrives.
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (mode == 2) abortNewPageDrag()
-                    mode = 3
+                    if (mode == PageSwipeMode.NEW_PAGE_DRAG) abortNewPageDrag()
+                    mode = PageSwipeMode.IGNORED
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (mode != 3 && !sidebarOpen) {
+                    if (mode != PageSwipeMode.IGNORED && !sidebarOpen) {
                         val dx = ev.rawX - downRawX
                         val dy = ev.rawY - downRawY
-                        if (mode == 0) {
-                            if (abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.5f) {
+                        if (mode == PageSwipeMode.UNDECIDED) {
+                            if (abs(dx) > dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                                abs(dx) > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_STRICT
+                            ) {
                                 when {
-                                    dx > 0 -> mode = 1
+                                    dx > 0 -> mode = PageSwipeMode.OPEN_SIDEBAR
                                     // The swipe-created tab itself does
                                     // not chain-spawn further tabs.
-                                    space.activeTab()?.id == swipeGuardId -> mode = 3
+                                    space.activeTab()?.id == swipeGuardId -> mode = PageSwipeMode.IGNORED
                                     else -> {
-                                        mode = 2
+                                        mode = PageSwipeMode.NEW_PAGE_DRAG
                                         beginNewPageDrag()
                                     }
                                 }
-                            } else if (abs(dy) > dpF(10)) {
-                                mode = 3 // vertical: the page's own scroll
+                            } else if (abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP)) {
+                                mode = PageSwipeMode.IGNORED // vertical: the page's own scroll
                             }
                         }
                         when (mode) {
-                            1 -> if (!fired && dx > dpF(80)) {
+                            PageSwipeMode.OPEN_SIDEBAR -> if (!fired && dx > dpF(GestureThresholds.PAGE_SIDEBAR_TRIGGER_DP)) {
                                 fired = true
                                 openSidebar()
                             }
-                            2 -> applyNewPageDrag(dx)
+                            PageSwipeMode.NEW_PAGE_DRAG -> applyNewPageDrag(dx)
+                            PageSwipeMode.UNDECIDED, PageSwipeMode.IGNORED -> Unit
                         }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (mode == 2) finishNewPageDrag(ev.rawX - downRawX)
-                    mode = 0
+                    if (mode == PageSwipeMode.NEW_PAGE_DRAG) {
+                        if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            finishNewPageDrag(ev.rawX - downRawX)
+                        } else {
+                            cancelNewPageDrag()
+                        }
+                    }
+                    mode = PageSwipeMode.UNDECIDED
                 }
             }
             false
@@ -5400,15 +5409,14 @@ class MainActivity : Activity() {
     private fun installSidebarHorizontalSwipe(target: View, consumeDown: Boolean) {
         var downRawX = 0f
         var downRawY = 0f
-        // 0 undecided, 1 history drag, 2 space prev, 3 space next, 4 close sidebar, 5 dead
-        var mode = 0
+        var mode = SidebarSwipeMode.UNDECIDED
         var activeSpaceIdx = 0
 
         fun finishOrCancel(dx: Float) {
             val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
             when (mode) {
-                1 -> finishHistoryDrag(dx)
-                2 -> {
+                SidebarSwipeMode.HISTORY_DRAG -> finishHistoryDrag(dx)
+                SidebarSwipeMode.SPACE_PREV -> {
                     val threshold = minOf(w * 0.25f, dpF(80))
                     if (dx >= threshold && activeSpaceIdx > 0) {
                         switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
@@ -5416,7 +5424,7 @@ class MainActivity : Activity() {
                         spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
                     }
                 }
-                3 -> {
+                SidebarSwipeMode.SPACE_NEXT -> {
                     val threshold = minOf(w * 0.25f, dpF(80))
                     if (-dx >= threshold && activeSpaceIdx < state.spaces.lastIndex) {
                         switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
@@ -5424,7 +5432,7 @@ class MainActivity : Activity() {
                         spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
                     }
                 }
-                4 -> {
+                SidebarSwipeMode.CLOSE_SIDEBAR -> {
                     val threshold = minOf(w * 0.25f, dpF(70))
                     if (-dx >= threshold) {
                         closeSidebar()
@@ -5432,8 +5440,9 @@ class MainActivity : Activity() {
                         sidebar.animate().translationX(0f).setDuration(150).start()
                     }
                 }
+                SidebarSwipeMode.UNDECIDED, SidebarSwipeMode.IGNORED -> Unit
             }
-            mode = 0
+            mode = SidebarSwipeMode.UNDECIDED
         }
 
         target.setOnTouchListener { _, ev ->
@@ -5441,80 +5450,81 @@ class MainActivity : Activity() {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY
-                    mode = 0
+                    mode = SidebarSwipeMode.UNDECIDED
                     activeSpaceIdx = state.spaces.indexOfFirst { it.id == state.currentSpaceId }
                         .coerceAtLeast(0)
                     consumeDown
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    val wasTracking = mode in 1..4
+                    val wasTracking = mode.isTracking
                     if (wasTracking) finishOrCancel(0f)
-                    mode = 5
+                    mode = SidebarSwipeMode.IGNORED
                     wasTracking || consumeDown
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     when (mode) {
-                        0 -> when {
-                            abs(dx) > dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
+                        SidebarSwipeMode.UNDECIDED -> when {
+                            abs(dx) > dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                                abs(dx) > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_RELAXED -> {
                                 if (dx > 0) {
                                     if (activeSpaceIdx == 0) {
-                                        mode = 1
+                                        mode = SidebarSwipeMode.HISTORY_DRAG
                                         beginHistoryDrag()
                                         applyHistoryDrag(dx)
                                     } else {
-                                        mode = 2
+                                        mode = SidebarSwipeMode.SPACE_PREV
                                         spaceContentBox.animate().cancel()
                                         spaceContentBox.translationX = dx * 0.65f
                                     }
                                 } else {
                                     if (activeSpaceIdx < state.spaces.lastIndex) {
-                                        mode = 3
+                                        mode = SidebarSwipeMode.SPACE_NEXT
                                         spaceContentBox.animate().cancel()
                                         spaceContentBox.translationX = dx * 0.65f
                                     } else {
-                                        mode = 4
+                                        mode = SidebarSwipeMode.CLOSE_SIDEBAR
                                         sidebar.animate().cancel()
                                         sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
                                     }
                                 }
                                 true
                             }
-                            abs(dy) > dpF(12) -> {
-                                mode = 5
+                            abs(dy) > dpF(GestureThresholds.VERTICAL_CANCEL_SLOP_DP) -> {
+                                mode = SidebarSwipeMode.IGNORED
                                 consumeDown
                             }
                             else -> consumeDown
                         }
-                        1 -> {
+                        SidebarSwipeMode.HISTORY_DRAG -> {
                             applyHistoryDrag(dx)
                             true
                         }
-                        2 -> {
+                        SidebarSwipeMode.SPACE_PREV -> {
                             spaceContentBox.translationX = dx.coerceAtLeast(0f) * 0.65f
                             true
                         }
-                        3 -> {
+                        SidebarSwipeMode.SPACE_NEXT -> {
                             spaceContentBox.translationX = dx.coerceAtMost(0f) * 0.65f
                             true
                         }
-                        4 -> {
+                        SidebarSwipeMode.CLOSE_SIDEBAR -> {
                             sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
                             true
                         }
-                        else -> consumeDown
+                        SidebarSwipeMode.IGNORED -> consumeDown
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val wasTracking = mode in 1..4
+                    val wasTracking = mode.isTracking
                     if (wasTracking) {
                         val finalDx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
                             ev.rawX - downRawX
                         } else 0f
                         finishOrCancel(finalDx)
                     } else {
-                        mode = 0
+                        mode = SidebarSwipeMode.UNDECIDED
                     }
                     wasTracking || consumeDown
                 }
@@ -5526,49 +5536,57 @@ class MainActivity : Activity() {
     private fun installPillSwipe(target: View) {
         var downRawX = 0f
         var downRawY = 0f
-        var mode = 0 // 0 undecided, 1 tracking the page, 2 dead
+        var mode = PillSwipeMode.UNDECIDED
         target.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX; downRawY = ev.rawY; mode = 0
+                    downRawX = ev.rawX; downRawY = ev.rawY; mode = PillSwipeMode.UNDECIDED
                     false
                 }
                 // A second finger is not a swipe: drop any tracking
                 // and stay dead until a fresh ACTION_DOWN.
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    val wasTracking = mode == 1
+                    val wasTracking = mode == PillSwipeMode.TRACKING_HISTORY
                     if (wasTracking) slideHistoryOut()
-                    mode = 2
+                    mode = PillSwipeMode.IGNORED
                     wasTracking
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     when (mode) {
-                        0 -> when {
-                            dx > dpF(10) && abs(dx) > abs(dy) * 1.5f -> {
-                                mode = 1
+                        PillSwipeMode.UNDECIDED -> when {
+                            dx > dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                                abs(dx) > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_STRICT -> {
+                                mode = PillSwipeMode.TRACKING_HISTORY
                                 beginHistoryDrag()
                                 applyHistoryDrag(dx)
                                 true
                             }
-                            abs(dx) > dpF(10) || abs(dy) > dpF(10) -> {
-                                mode = 2 // vertical or leftward: the pill's own business
+                            abs(dx) > dpF(GestureThresholds.SWIPE_SLOP_DP) ||
+                                abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP) -> {
+                                mode = PillSwipeMode.IGNORED // vertical or leftward: the pill's own business
                                 false
                             }
                             else -> false
                         }
-                        1 -> {
+                        PillSwipeMode.TRACKING_HISTORY -> {
                             applyHistoryDrag(dx)
                             true
                         }
-                        else -> false
+                        PillSwipeMode.IGNORED -> false
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val wasTracking = mode == 1
-                    if (wasTracking) finishHistoryDrag(ev.rawX - downRawX)
-                    mode = 0
+                    val wasTracking = mode == PillSwipeMode.TRACKING_HISTORY
+                    if (wasTracking) {
+                        if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            finishHistoryDrag(ev.rawX - downRawX)
+                        } else {
+                            slideHistoryOut()
+                        }
+                    }
+                    mode = PillSwipeMode.UNDECIDED
                     wasTracking
                 }
                 else -> false
@@ -5621,41 +5639,51 @@ class MainActivity : Activity() {
     private fun installHistoryDismissSwipe(target: View, consumeDown: Boolean) {
         var downRawX = 0f
         var downRawY = 0f
-        var mode = 0 // 0 undecided, 1 dismissing, 2 dead
+        var mode = HistoryDismissMode.UNDECIDED
         target.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX; downRawY = ev.rawY; mode = 0
+                    downRawX = ev.rawX; downRawY = ev.rawY; mode = HistoryDismissMode.UNDECIDED
                     consumeDown
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    val wasDismissing = mode == HistoryDismissMode.DISMISSING
+                    if (wasDismissing) {
+                        historyPage.animate().translationX(0f).setDuration(150).start()
+                    }
+                    mode = HistoryDismissMode.IGNORED
+                    wasDismissing || consumeDown
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     when (mode) {
-                        0 -> when {
-                            dx < -dpF(10) && abs(dx) > abs(dy) * 1.4f -> {
-                                mode = 1
+                        HistoryDismissMode.UNDECIDED -> when {
+                            dx < -dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                                abs(dx) > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_RELAXED -> {
+                                mode = HistoryDismissMode.DISMISSING
                                 hideKeyboard()
                                 historyPage.animate().cancel()
                                 historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
                                 true
                             }
-                            abs(dy) > dpF(12) || dx > dpF(12) -> {
-                                mode = 2
+                            abs(dy) > dpF(GestureThresholds.VERTICAL_CANCEL_SLOP_DP) ||
+                                dx > dpF(GestureThresholds.VERTICAL_CANCEL_SLOP_DP) -> {
+                                mode = HistoryDismissMode.IGNORED
                                 consumeDown
                             }
                             else -> consumeDown
                         }
-                        1 -> {
+                        HistoryDismissMode.DISMISSING -> {
                             historyPage.translationX = dx.coerceIn(-historyPageWidth(), 0f)
                             true
                         }
-                        else -> consumeDown
+                        HistoryDismissMode.IGNORED -> consumeDown
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val wasDismissing = mode == 1
-                    mode = 0
+                    val wasDismissing = mode == HistoryDismissMode.DISMISSING
+                    mode = HistoryDismissMode.UNDECIDED
                     if (wasDismissing) {
                         val dx = if (ev.actionMasked == MotionEvent.ACTION_UP) ev.rawX - downRawX else 0f
                         val threshold = minOf(historyPageWidth() * 0.25f, dpF(90))
@@ -6395,7 +6423,7 @@ class MainActivity : Activity() {
         val overlay = object : FrameLayout(this) {
             private var downX = 0f
             private var downY = 0f
-            private var gestureMode = 0 // 0=undecided, 1=dismiss-drag, 2=ignored/vertical, 3=sidebar-fallback, 4=swallow-left-swipe
+            private var gestureMode = CommandBarGestureMode.UNDECIDED
             private var originTarget: Pair<SpaceData, TabData>? = null
             private var sidebarFired = false
 
@@ -6407,20 +6435,32 @@ class MainActivity : Activity() {
                     MotionEvent.ACTION_DOWN -> {
                         downX = ev.rawX
                         downY = ev.rawY
-                        gestureMode = 0
+                        gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = findCommandBarOriginTab()
                         sidebarFired = false
+                        return super.dispatchTouchEvent(ev)
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (gestureMode == CommandBarGestureMode.DISMISS_DRAG) {
+                            cancelDismissCommandBarToOrigin(originTarget?.second)
+                            gestureMode = CommandBarGestureMode.IGNORED
+                            originTarget = null
+                            return true
+                        }
+                        gestureMode = CommandBarGestureMode.IGNORED
                         return super.dispatchTouchEvent(ev)
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = ev.rawX - downX
                         val dy = ev.rawY - downY
                         when (gestureMode) {
-                            0 -> {
-                                if (dx > dpF(14) && dx > abs(dy) * 1.5f) {
+                            CommandBarGestureMode.UNDECIDED -> {
+                                if (dx > dpF(GestureThresholds.COMMAND_BAR_SWIPE_SLOP_DP) &&
+                                    dx > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_STRICT
+                                ) {
                                     val target = originTarget
                                     if (target != null) {
-                                        gestureMode = 1
+                                        gestureMode = CommandBarGestureMode.DISMISS_DRAG
                                         hideKeyboard()
                                         prepareOriginWebViewUnderCommandBar(target.second)
                                         val cancel = MotionEvent.obtain(ev)
@@ -6433,52 +6473,58 @@ class MainActivity : Activity() {
                                         webViewPool[target.second.id]?.translationX = m - w
                                         return true
                                     } else {
-                                        gestureMode = 3
+                                        gestureMode = CommandBarGestureMode.SIDEBAR_FALLBACK
                                     }
-                                } else if (dx < -dpF(14) && abs(dx) > abs(dy) * 1.5f) {
+                                } else if (dx < -dpF(GestureThresholds.COMMAND_BAR_SWIPE_SLOP_DP) &&
+                                    abs(dx) > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_STRICT
+                                ) {
                                     // Swallow left swipes on the command bar so lifting
                                     // the finger never clicks a suggestion row underneath
                                     // (nor stacks another empty new tab).
-                                    gestureMode = 4
+                                    gestureMode = CommandBarGestureMode.SWALLOW_LEFT_SWIPE
                                     val cancel = MotionEvent.obtain(ev)
                                     cancel.action = MotionEvent.ACTION_CANCEL
                                     super.dispatchTouchEvent(cancel)
                                     cancel.recycle()
                                     return true
-                                } else if (abs(dy) > dpF(10)) {
-                                    gestureMode = 2
+                                } else if (abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP)) {
+                                    gestureMode = CommandBarGestureMode.IGNORED
                                 }
                             }
-                            1 -> {
+                            CommandBarGestureMode.DISMISS_DRAG -> {
                                 val w = pageWidth().toFloat()
                                 val m = dx.coerceIn(0f, w)
                                 translationX = m
                                 originTarget?.second?.id?.let { webViewPool[it]?.translationX = m - w }
                                 return true
                             }
-                            3 -> {
-                                if (!sidebarFired && dx > dpF(64) && dx > abs(dy) * 1.5f) {
+                            CommandBarGestureMode.SIDEBAR_FALLBACK -> {
+                                if (!sidebarFired &&
+                                    dx > dpF(GestureThresholds.COMMAND_BAR_SIDEBAR_TRIGGER_DP) &&
+                                    dx > abs(dy) * GestureThresholds.HORIZONTAL_DOMINANCE_STRICT
+                                ) {
                                     sidebarFired = true
                                     hideKeyboard()
                                     openSidebar()
                                     return true
                                 }
                             }
-                            4 -> return true
+                            CommandBarGestureMode.SWALLOW_LEFT_SWIPE -> return true
+                            CommandBarGestureMode.IGNORED -> Unit
                         }
                         return super.dispatchTouchEvent(ev)
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (gestureMode == 4) {
-                            gestureMode = 0
+                        if (gestureMode == CommandBarGestureMode.SWALLOW_LEFT_SWIPE) {
+                            gestureMode = CommandBarGestureMode.UNDECIDED
                             originTarget = null
                             return true
                         }
-                        if (gestureMode == 1) {
+                        if (gestureMode == CommandBarGestureMode.DISMISS_DRAG) {
                             val dx = ev.rawX - downX
                             val target = originTarget
                             val threshold = minOf(pageWidth() * 0.30f, dpF(200))
-                            gestureMode = 0
+                            gestureMode = CommandBarGestureMode.UNDECIDED
                             originTarget = null
                             if (target != null && ev.actionMasked == MotionEvent.ACTION_UP && dx >= threshold) {
                                 commitDismissCommandBarToOrigin(target.first, target.second)
@@ -6487,7 +6533,7 @@ class MainActivity : Activity() {
                             }
                             return true
                         }
-                        gestureMode = 0
+                        gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = null
                         return super.dispatchTouchEvent(ev)
                     }
