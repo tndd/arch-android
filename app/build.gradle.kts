@@ -49,6 +49,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -62,6 +65,10 @@ dependencies {
 
     // Enable WebAuthn / passkeys inside WebView via Android Credential Manager.
     implementation("androidx.webkit:webkit:1.12.1")
+
+    // Fast JVM unit tests for pure state, search, and ad-block logic.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 
     // Gesture journey tests (androidTest): black-box, driven through
     // UiAutomator exactly like a finger, with verdicts read back from

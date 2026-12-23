@@ -41,11 +41,11 @@ jobs:
       # in a row failed before any project code was compiled. The
       # build itself is deterministic, so retry the resolution a few
       # times before calling it a failure.
-      - name: Build debug APK
+      - name: Build debug APK and run unit tests
         run: |
           ok=0
           for i in 1 2 3; do
-            if ./gradlew assembleDebug --stacktrace; then ok=1; break; fi
+            if ./gradlew testDebugUnitTest assembleDebug --stacktrace; then ok=1; break; fi
             echo "attempt $i failed; retrying after a pause"
             sleep 30
           done
