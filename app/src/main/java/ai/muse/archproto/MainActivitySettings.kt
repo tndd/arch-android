@@ -381,9 +381,15 @@ internal fun MainActivity.refreshSettingsSheet() {
     zoomRow.addView(zoomPill)
 
     settingsSheetBody.addView(sheetCardGroup(
-        sheetToggleRow("広告ブロック", "広告・トラッカーを遮断", state.adBlock) { on ->
+        sheetToggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", state.adBlock) { on ->
             state.adBlock = on
             saveState()
+            webView.reload()
+        },
+        sheetToggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤーを維持", state.backgroundPlayback) { on ->
+            state.backgroundPlayback = on
+            saveState()
+            if (!on) stopBackgroundMedia()
             webView.reload()
         },
         sheetToggleRow("ダークモード", "ページを自動で暗色化", state.darkMode) { on ->
