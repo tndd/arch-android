@@ -496,7 +496,14 @@ internal fun MainActivity.refreshHistoryPage() {
                     lastBucket = bucket
                     historyListBox.addView(sectionHeaderView(bucket))
                 }
-                historyListBox.addView(recordRow(h.title, h.url, h.time, onDelete = null) {
+                historyListBox.addView(recordRow(
+                    h.title, h.url, h.time,
+                    onDelete = {
+                        state.history.remove(h)
+                        saveState()
+                        refreshHistoryPage()
+                    }
+                ) {
                     addTabWithUrl(h.url, h.title)
                 })
                 shownCount++
@@ -592,6 +599,7 @@ private fun MainActivity.recordRow(
     if (onDelete != null) {
         row.addView(TextView(this).apply {
             text = "✕"
+            contentDescription = "履歴項目を削除"
             textSize = 12f
             setTextColor(muted)
             gravity = Gravity.CENTER

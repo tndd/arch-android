@@ -310,6 +310,34 @@ internal fun MainActivity.refreshSettingsSheet() {
         refreshSettingsSheet()
     }, quickLp(true))
     heroCard.addView(quickRow)
+
+    // Full-width "Find in Page" action bar inside the site hero card
+    val findBtn = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(Color.argb(0x52, 0x36, 0x3C, 0x5F), 12)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        setOnClickListener {
+            hideSettingsPage()
+            showFindInPage()
+        }
+    }
+    findBtn.addView(SearchIconView(this, iconTint), LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+        rightMargin = dp(10)
+    })
+    findBtn.addView(TextView(this).apply {
+        text = "ページ内を検索"
+        textSize = 13.5f
+        setTextColor(textMain)
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+    })
+    findBtn.addView(TextView(this).apply {
+        text = "›"
+        textSize = 16f
+        setTextColor(muted)
+    })
+    heroCard.addView(findBtn)
     settingsSheetBody.addView(heroCard)
 
     // 2. Display & Privacy card
