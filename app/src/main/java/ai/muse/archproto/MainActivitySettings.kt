@@ -397,13 +397,13 @@ internal fun MainActivity.refreshSettingsSheet() {
 
     // 3. Browser settings card
     settingsSheetBody.addView(sheetSectionLabel("ブラウザ設定"))
-    val archiveRow = segmentedOptionRow(
-        title = "自動アーカイブ",
-        subtitle = "未使用のフロータブを自動でアーカイブへ移動",
+    val autoCloseRow = segmentedOptionRow(
+        title = "タブの自動削除",
+        subtitle = "未使用のフロータブを自動で削除（アーカイブには残さない）",
         options = listOf(12 to "12時間", 24 to "24時間", 168 to "7日", 0 to "オフ"),
-        selectedValue = state.autoArchiveHours
+        selectedValue = state.autoCloseHours
     ) { hours ->
-        state.autoArchiveHours = hours
+        state.autoCloseHours = hours
         saveState()
         refreshSettingsSheet()
     }
@@ -420,7 +420,7 @@ internal fun MainActivity.refreshSettingsSheet() {
 
     settingsSheetBody.addView(sheetCardGroup(
         startupNewTabRow,
-        archiveRow,
+        autoCloseRow,
         sheetNavRow("検索エンジン", CommandSearch.searchEngineLabel(state.searchEngine)) {
             val ids = listOf("google", "duckduckgo", "kagi", "perplexity")
             val labels = ids.map { id ->

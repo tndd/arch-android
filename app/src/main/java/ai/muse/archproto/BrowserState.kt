@@ -66,7 +66,7 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
-    var autoArchiveHours: Int = 24,
+    var autoCloseHours: Int = 24,
     var startupNewTabMinutes: Int = 15,
     var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
@@ -131,7 +131,7 @@ class BrowserState(
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
-        root.put("autoArchiveHours", autoArchiveHours)
+        root.put("autoCloseHours", autoCloseHours)
         root.put("startupNewTabMinutes", startupNewTabMinutes)
         root.put("lastPausedAt", lastPausedAt)
         root.put("textZoom", textZoom)
@@ -303,17 +303,17 @@ class BrowserState(
                 } else {
                     legacyFavorites
                 }
-                val archiveHours = if (root.has("autoArchiveHours")) {
-                    root.optInt("autoArchiveHours", 24)
-                } else {
-                    if (root.optBoolean("autoArchive", true)) 24 else 0
+                val closeHours = when {
+                    root.has("autoCloseHours") -> root.optInt("autoCloseHours", 24)
+                    root.has("autoArchiveHours") -> root.optInt("autoArchiveHours", 24)
+                    else -> if (root.optBoolean("autoArchive", true)) 24 else 0
                 }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
-                    autoArchiveHours = archiveHours,
+                    autoCloseHours = closeHours,
                     startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15),
                     lastPausedAt = root.optLong("lastPausedAt", 0L),
                     textZoom = root.optInt("textZoom", 100).coerceIn(80, 150),
