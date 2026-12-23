@@ -227,15 +227,8 @@ class MainActivity : Activity() {
     internal var lastImeInset = 0
     internal lateinit var settingsController: SettingsController
     internal lateinit var findInPageController: FindInPageController
+    internal lateinit var historyController: HistoryController
     private val overlayPanels = mutableListOf<OverlayPanel>()
-    internal lateinit var historyPage: LinearLayout
-    internal lateinit var historyListBox: LinearLayout
-    internal lateinit var historySearchEdit: EditText
-    internal lateinit var histTabHistory: TextView
-    internal lateinit var histTabArchive: TextView
-    internal var historyQuery = ""
-    internal var historyMode = HistoryTabMode.HISTORY
-    internal var historyOpen = false
     internal lateinit var tabScrollWrap: FrameLayout
     internal var openSwipeView: View? = null
 
@@ -261,8 +254,7 @@ class MainActivity : Activity() {
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
     internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
-    internal fun isHistoryPageInitialized(): Boolean = ::historyPage.isInitialized
-    internal fun isHistoryListBoxInitialized(): Boolean = ::historyListBox.isInitialized
+    internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
     internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
@@ -451,19 +443,9 @@ class MainActivity : Activity() {
 
         // History / archive page, also standalone full-screen (v8),
         // opened by swiping the address pill left-to-right.
-        historyPage = buildHistoryPage()
-        root.addView(historyPage, FrameLayout.LayoutParams(-1, -1))
-        overlayPanels += object : OverlayPanel {
-            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
-                historyPage.setPadding(dp(16), dp(12) + topInset, dp(16), dp(10) + bottomInset)
-            }
-            override fun applyTheme(palette: ThemePalette) {
-                historyPage.background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(palette.sidebarTop, palette.sidebarBottom)
-                )
-            }
-        }
+        historyController = HistoryController(this)
+        historyController.attachTo(root)
+        overlayPanels += historyController
 
         setContentView(root)
         setupEdgeToEdge()
@@ -1907,13 +1889,7 @@ class MainActivity : Activity() {
     }
 
     private fun openHistoryPageAnimated() {
-        historyPage.animate().cancel()
-        refreshHistoryPage()
-        historyPage.visibility = View.VISIBLE
-        hideKeyboard()
-        historyPage.translationX = -historyPageWidth()
-        historyOpen = true
-        historyPage.animate().translationX(0f).setDuration(200).start()
+        if (isHistoryControllerInitialized()) historyController.openAnimated()
     }
 
     // ---- Space header -------------------------------------------------------
