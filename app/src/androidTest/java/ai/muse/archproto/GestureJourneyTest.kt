@@ -212,7 +212,21 @@ class GestureJourneyTest {
         val w = device.displayWidth
         val h = device.displayHeight
         device.swipe((w * 0.15).toInt(), h / 2, (w * 0.65).toInt(), h / 2, 20)
-        awaitObject("sidebar open") { addressField() }
+        // Wait not only for the sidebar to appear, but also for its 220ms
+        // slide-in translation to finish so subsequent drag start/end points
+        // are never sampled mid-animation on emulators with animations enabled.
+        var lastBounds: Rect? = null
+        awaitCondition("sidebar open and settled") {
+            val field = addressField()
+            if (!onScreen(field)) {
+                lastBounds = null
+                return@awaitCondition false
+            }
+            val current = field!!.visibleBounds
+            val settled = lastBounds != null && lastBounds == current
+            lastBounds = current
+            settled
+        }
     }
 
     private fun tabRecycler(): UiObject2 =
