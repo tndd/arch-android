@@ -1700,16 +1700,16 @@ class MainActivity : Activity() {
     internal fun folderBarColor(color: Int): Int =
         ThemePaletteFactory.withAlpha(color, 0xA8)
 
-    private fun folderAddTabButton(color: Int, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = "+"
-            textSize = 20f
-            setTextColor(folderPillTextColor(color))
-            gravity = Gravity.CENTER
+    private fun folderAddTabButton(color: Int, onClick: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
             contentDescription = "このフォルダに新しいタブ"
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(38)).apply {
                 rightMargin = dp(10)
             }
+            addView(
+                PlusIconView(this@MainActivity, folderPillTextColor(color)),
+                FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            )
             setOnClickListener { onClick() }
         }
 
@@ -2007,7 +2007,8 @@ class MainActivity : Activity() {
         val pill: LinearLayout = row.getChildAt(0) as LinearLayout
         val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
         val nameText: TextView = pill.getChildAt(1) as TextView
-        val addBtn: TextView = row.getChildAt(2) as TextView
+        val addBtn: FrameLayout = row.getChildAt(2) as FrameLayout
+        val addIcon: PlusIconView = addBtn.getChildAt(0) as PlusIconView
         val countText: TextView = row.getChildAt(3) as TextView
         var folder: FolderData? = null
 
@@ -2019,7 +2020,7 @@ class MainActivity : Activity() {
             triangle.tintColor = fg
             nameText.text = f.name
             nameText.setTextColor(fg)
-            addBtn.setTextColor(fg)
+            addIcon.tintColor = fg
             countText.text =
                 space.tabs.count { !it.pinned && it.folderId == f.id && !state.isFavoriteUrl(it.url) }.toString()
             folderHeaderViews[f.id] = row

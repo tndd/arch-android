@@ -177,6 +177,36 @@ internal class AddFolderIconView(
 }
 
 /** Small filled corner triangle indicator for Edge-style tab group pills. */
+internal class PlusIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 5.5f * resources.displayMetrics.density
+        canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+        canvas.drawLine(cx, cy - r, cx, cy + r, paint)
+    }
+}
+
 internal class GroupTriangleIconView(
     context: Context,
     tint: Int
