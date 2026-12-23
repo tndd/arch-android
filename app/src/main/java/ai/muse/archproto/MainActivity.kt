@@ -1687,7 +1687,18 @@ class MainActivity : Activity() {
      * is always built closed, translationX = 0.
      */
     internal fun folderPillTextColor(color: Int): Int =
-        if (Color.luminance(color) > 0.24f) Color.rgb(0x16, 0x18, 0x1F) else Color.WHITE
+        blendColors(color, Color.WHITE, 0.35f)
+
+    internal fun folderPillBackground(color: Int): GradientDrawable =
+        rounded(
+            ThemePaletteFactory.withAlpha(color, 0x33),
+            7,
+            ThemePaletteFactory.withAlpha(color, 0x52),
+            1
+        )
+
+    internal fun folderBarColor(color: Int): Int =
+        ThemePaletteFactory.withAlpha(color, 0xA8)
 
     /** Edge-style rounded colored pill header for a folder/group. */
     internal fun buildFolderPillFace(
@@ -1697,28 +1708,28 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(5), dp(4), dp(5))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         val fg = folderPillTextColor(folder.color)
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(folder.color, 8)
-            setPadding(dp(9), dp(5), dp(12), dp(5))
+            background = folderPillBackground(folder.color)
+            setPadding(dp(8), dp(3), dp(10), dp(3))
             layoutParams = LinearLayout.LayoutParams(-2, -2)
         }
         pill.addView(GroupTriangleIconView(this, fg).apply {
             expanded = folder.expanded
-            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(11), dp(11))
         })
         pill.addView(TextView(this).apply {
             text = folder.name
-            textSize = 14.5f
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(fg)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(7), 0, 0, 0)
+            setPadding(dp(6), 0, 0, 0)
         })
         row.addView(pill)
         // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
@@ -1818,8 +1829,9 @@ class MainActivity : Activity() {
                 lp.leftMargin = dp(16)
                 row.layoutParams = lp
             }
+            val barCol = folderBarColor(folderColor)
             val bar = View(this).apply {
-                background = if (isLastInFolder) roundedSide(folderColor, 0, 0, 2, 2) else GradientDrawable().apply { setColor(folderColor) }
+                background = if (isLastInFolder) roundedSide(barCol, 0, 0, 2, 2) else GradientDrawable().apply { setColor(barCol) }
             }
             val barLp = FrameLayout.LayoutParams(dp(3), if (isLastInFolder) tabRowH - dp(4) else tabRowH).apply {
                 gravity = Gravity.START or Gravity.TOP
@@ -1980,7 +1992,7 @@ class MainActivity : Activity() {
         fun bind(f: FolderData) {
             folder = f
             val fg = folderPillTextColor(f.color)
-            pill.background = rounded(f.color, 8)
+            pill.background = folderPillBackground(f.color)
             triangle.expanded = f.expanded
             triangle.tintColor = fg
             nameText.text = f.name
@@ -1995,26 +2007,26 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(5), dp(4), dp(5))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             layoutParams = RecyclerView.LayoutParams(-1, -2)
         }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(DEFAULT_FOLDER_COLOR, 8)
-            setPadding(dp(9), dp(5), dp(12), dp(5))
+            background = folderPillBackground(DEFAULT_FOLDER_COLOR)
+            setPadding(dp(8), dp(3), dp(10), dp(3))
             layoutParams = LinearLayout.LayoutParams(-2, -2)
         }
-        pill.addView(GroupTriangleIconView(this, Color.rgb(0x16, 0x18, 0x1F)).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
+        pill.addView(GroupTriangleIconView(this, folderPillTextColor(DEFAULT_FOLDER_COLOR)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(11), dp(11))
         })
         pill.addView(TextView(this).apply {
-            textSize = 14.5f
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0x16, 0x18, 0x1F))
+            setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(7), 0, 0, 0)
+            setPadding(dp(6), 0, 0, 0)
         })
         row.addView(pill)
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -2091,11 +2103,12 @@ class MainActivity : Activity() {
             face.addView(faviconDot(t.url), 0)
             favIcon.filled = state.favorites.any { it.url == t.url }
             if (barColor != null) {
+                val barCol = folderBarColor(barColor)
                 folderBar.visibility = View.VISIBLE
                 folderBar.background = if (it.isLastInFolder) {
-                    roundedSide(barColor, 0, 0, 2, 2)
+                    roundedSide(barCol, 0, 0, 2, 2)
                 } else {
-                    GradientDrawable().apply { setColor(barColor) }
+                    GradientDrawable().apply { setColor(barCol) }
                 }
                 val lp = folderBar.layoutParams as FrameLayout.LayoutParams
                 val targetH = if (it.isLastInFolder) tabRowH - dp(4) else tabRowH
