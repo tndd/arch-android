@@ -338,6 +338,7 @@ internal fun MainActivity.showFolderConfigDialog(
     initialColor: Int = DEFAULT_FOLDER_COLOR,
     positiveLabel: String = "作成",
     negativeLabel: String = "キャンセル",
+    colorChoices: List<Int> = FOLDER_COLOR_CHOICES,
     onDelete: (() -> Unit)? = null,
     onPositive: (name: String, color: Int) -> Unit
 ) {
@@ -387,7 +388,7 @@ internal fun MainActivity.showFolderConfigDialog(
             check.text = if (color == selectedColor) "✓" else ""
         }
     }
-    FOLDER_COLOR_CHOICES.forEachIndexed { idx, color ->
+    colorChoices.forEachIndexed { idx, color ->
         val isDarkText = Color.luminance(color) > 0.24f
         val checkView = TextView(this).apply {
             text = if (color == selectedColor) "✓" else ""
@@ -613,13 +614,20 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
 
 internal fun MainActivity.showSpaceManageMenu() {
     val current = space
-    val items = mutableListOf("スペース名を変更")
-    if (state.spaces.size > 1) items += "このスペースを削除"
-    showDarkMenuDialog(current.name, items) { which ->
-        when (items[which]) {
-            "スペース名を変更" -> promptRenameSpace(current)
-            "このスペースを削除" -> confirmDeleteCurrentSpace(current)
-        }
+    val canDelete = state.spaces.size > 1
+    showFolderConfigDialog(
+        title = "スペースを編集",
+        placeholderName = current.name,
+        initialName = current.name,
+        initialColor = current.color,
+        positiveLabel = "保存",
+        colorChoices = SPACE_COLOR_CHOICES,
+        onDelete = if (canDelete) ({ confirmDeleteCurrentSpace(current) }) else null
+    ) { name, color ->
+        current.name = name
+        current.color = color
+        saveState()
+        refreshSidebarDynamic()
     }
 }
 
