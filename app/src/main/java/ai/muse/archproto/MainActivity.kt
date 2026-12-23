@@ -290,6 +290,8 @@ class MainActivity : Activity() {
     private var sidebarWidth = 0
     private var sidebarOpen = false
     private var uiReady = false
+    private var startupCheckedInCreate = false
+    private var pendingViewIntent = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -366,7 +368,13 @@ class MainActivity : Activity() {
         uiReady = true
         runAutoArchive()
         applyDarkMode()
-        showTabWebView(initialTab, quietInitialLoad = true)
+        val isViewIntent = intent?.action == android.content.Intent.ACTION_VIEW
+        startupCheckedInCreate = true
+        if (state.shouldOpenStartupNewTab(System.currentTimeMillis(), isViewIntent = isViewIntent)) {
+            openStartupNewTab()
+        } else {
+            showTabWebView(initialTab, quietInitialLoad = true)
+        }
         handleIncomingIntent(intent)
         refreshSidebarDynamic()
     }
@@ -374,6 +382,9 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == android.content.Intent.ACTION_VIEW) {
+            pendingViewIntent = true
+        }
         if (uiReady) handleIncomingIntent(intent)
     }
 
@@ -850,9 +861,30 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!uiReady || !::state.isInitialized) return
+        if (startupCheckedInCreate) {
+            startupCheckedInCreate = false
+            return
+        }
+        if (pendingViewIntent) {
+            pendingViewIntent = false
+            return
+        }
+        if (fileChooserCallback != null) return
+        if (state.shouldOpenStartupNewTab(System.currentTimeMillis(), isViewIntent = false)) {
+            if (sidebarOpen) closeSidebar()
+            openStartupNewTab()
+        }
+    }
+
     override fun onPause() {
         super.onPause()
-        if (::state.isInitialized) saveState()
+        if (::state.isInitialized) {
+            state.lastPausedAt = System.currentTimeMillis()
+            saveState()
+        }
     }
 
     // 84% of the current width, capped so the unfolded Fold does not get
@@ -1780,7 +1812,50 @@ class MainActivity : Activity() {
         }
         archiveRow.addView(segContainer)
 
+        val startupNewTabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        startupNewTabRow.addView(TextView(this).apply {
+            text = "起動時の新しいタブ"
+            textSize = 15f
+            setTextColor(textMain)
+        })
+        startupNewTabRow.addView(TextView(this).apply {
+            text = "前のページを記憶（超過後は検索画面で起動）"
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, dp(2), 0, dp(10))
+        })
+        val startupSegContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(Color.argb(0x66, 0x10, 0x13, 0x28), 10)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val startupOptions = listOf(0 to "毎回", 15 to "15分", 60 to "1時間", -1 to "オフ")
+        for ((minutes, label) in startupOptions) {
+            val selected = state.startupNewTabMinutes == minutes
+            startupSegContainer.addView(TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(if (selected) textMain else muted)
+                gravity = Gravity.CENTER
+                background = if (selected) rounded(tileSel, 8) else null
+                setPadding(0, dp(7), 0, dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener {
+                    state.startupNewTabMinutes = minutes
+                    saveState()
+                    hapticTick(this)
+                    refreshSettingsSheet()
+                }
+            })
+        }
+        startupNewTabRow.addView(startupSegContainer)
+
         settingsSheetBody.addView(sheetCardGroup(
+            startupNewTabRow,
             archiveRow,
             sheetNavRow("検索エンジン", searchEngineDisplayName(state.searchEngine)) {
                 val ids = listOf("google", "duckduckgo", "kagi", "perplexity")
@@ -6075,6 +6150,29 @@ class MainActivity : Activity() {
         refreshSidebarDynamic()
         closeSidebar()
         showCommandBar(autoFocus = true)
+    }
+
+    /** Open a fresh new-tab search screen on launch or after returning from
+     *  background past the configured timeout, reusing the active tab if it
+     *  is already an empty new tab. */
+    private fun openStartupNewTab() {
+        val active = space.activeTab()
+        if (active != null && isNewTabUrl(active.url)) {
+            showTabWebView(active, quietInitialLoad = true)
+            showCommandBar(autoFocus = true)
+            return
+        }
+        if (active != null) {
+            commandBarOriginSpaceId = space.id
+            commandBarOriginTabId = active.id
+        }
+        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+        space.tabs += tab
+        space.activeTabId = tab.id
+        showTabWebView(tab, quietInitialLoad = true)
+        showCommandBar(autoFocus = true)
+        saveState()
+        refreshSidebarDynamic()
     }
 
     /** A favorite or a history / archive entry opened as a tab (v8). */
