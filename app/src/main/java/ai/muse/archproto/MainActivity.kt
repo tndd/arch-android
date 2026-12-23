@@ -1708,7 +1708,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             contentDescription = "このフォルダに新しいタブ"
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(38)).apply {
-                leftMargin = dp(4)
+                rightMargin = dp(10)
             }
             setOnClickListener { onClick() }
         }
@@ -1746,9 +1746,9 @@ class MainActivity : Activity() {
             setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
-        row.addView(folderAddTabButton(folder.color) { onAddTab?.invoke() })
-        // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
+        // Spacer pushes the "+" button and count to the right edge so all "+" icons align vertically.
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        row.addView(folderAddTabButton(folder.color) { onAddTab?.invoke() })
         if (showCount) {
             row.addView(TextView(this).apply {
                 text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned && !state.isFavoriteUrl(it.url) }.toString()
@@ -2007,7 +2007,7 @@ class MainActivity : Activity() {
         val pill: LinearLayout = row.getChildAt(0) as LinearLayout
         val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
         val nameText: TextView = pill.getChildAt(1) as TextView
-        val addBtn: TextView = row.getChildAt(1) as TextView
+        val addBtn: TextView = row.getChildAt(2) as TextView
         val countText: TextView = row.getChildAt(3) as TextView
         var folder: FolderData? = null
 
@@ -2052,11 +2052,11 @@ class MainActivity : Activity() {
             setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         row.addView(folderAddTabButton(DEFAULT_FOLDER_COLOR) {
             val f = (row.tag as? FolderRowHolder)?.folder ?: return@folderAddTabButton
             addTab(f.id)
         })
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         row.addView(TextView(this).apply {
             textSize = 12.5f
             setTextColor(muted)
