@@ -132,47 +132,9 @@ class MainActivity : Activity() {
     private val crashFile: File get() = File(filesDir, "arch-crash.txt")
     private var crashReportShown = false
 
-    private fun installCrashReporter() {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        if (previous is CrashReporter) return
-        Thread.setDefaultUncaughtExceptionHandler(CrashReporter(previous))
-    }
+    private fun installCrashReporter() = CrashReporter.install(crashFile)
 
-    private inner class CrashReporter(
-        private val previous: Thread.UncaughtExceptionHandler?
-    ) : Thread.UncaughtExceptionHandler {
-        override fun uncaughtException(t: Thread, e: Throwable) {
-            try {
-                val trace = java.io.StringWriter()
-                e.printStackTrace(java.io.PrintWriter(trace))
-                crashFile.writeText(
-                    "thread: ${t.name}\ntime: ${java.util.Date()}\n\n$trace"
-                )
-            } catch (_: Exception) {
-                // Best-effort: reporting must never mask the real crash.
-            }
-            // Hand over to the handler that was in place before this
-            // one (on Android, the runtime's, which records the crash
-            // and kills the process) so the death itself is unchanged.
-            if (previous != null) {
-                previous.uncaughtException(t, e)
-            } else {
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }
-        }
-    }
-
-    private fun readPendingCrash(): String? {
-        return try {
-            if (crashFile.exists()) {
-                crashFile.readText().takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun readPendingCrash(): String? = CrashReporter.readPending(crashFile)
 
     // Shown instead of the normal UI when a crash report is waiting.
     // Nothing of the app exists yet at this point (no state, no
@@ -667,7 +629,7 @@ class MainActivity : Activity() {
                 ): WebResourceResponse? {
                     if (state.adBlock && !request.isForMainFrame) {
                         val host = request.url.host
-                        if (host != null && isBlockedHost(host)) {
+                        if (host != null && AdBlocker.isBlockedHost(host)) {
                             return WebResourceResponse(
                                 "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
                             )
@@ -1213,7 +1175,7 @@ class MainActivity : Activity() {
             }
         }
         addressRow.addView(addressEdit)
-        addressRow.addView(SliderIconView().apply {
+        addressRow.addView(SliderIconView(this, tile).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
                 rightMargin = dp(8)
             }
@@ -1328,7 +1290,7 @@ class MainActivity : Activity() {
             }
         }
         installSidebarHorizontalSwipe(footer, consumeDown = false)
-        footer.addView(ArchiveBoxIconView().apply {
+        footer.addView(ArchiveBoxIconView(this, muted).apply {
             contentDescription = "履歴とアーカイブ"
             setOnClickListener { openHistoryPageAnimated() }
         }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
@@ -1354,91 +1316,6 @@ class MainActivity : Activity() {
         })
         bar.addView(footer)
         return bar
-    }
-
-    private inner class SliderIconView : View(this) {
-        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.25f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val knobFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tile
-            style = Paint.Style.FILL
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val x0 = w * 0.25f
-            val x1 = w * 0.75f
-            val ys = floatArrayOf(h * 0.35f, h * 0.50f, h * 0.65f)
-            val knobXs = floatArrayOf(w * 0.58f, w * 0.42f, w * 0.52f)
-            val r = 2.0f * resources.displayMetrics.density
-            for (i in ys.indices) {
-                canvas.drawLine(x0, ys[i], x1, ys[i], linePaint)
-                canvas.drawCircle(knobXs[i], ys[i], r, knobFill)
-                canvas.drawCircle(knobXs[i], ys[i], r, linePaint)
-            }
-        }
-    }
-
-    /** Custom smooth capsule toggle replacing Android's stock Switch. */
-    private inner class ArcToggleView(
-        initialChecked: Boolean,
-        private val onChanged: (Boolean) -> Unit
-    ) : View(this) {
-        var isChecked: Boolean = initialChecked
-            private set
-        private var progress: Float = if (initialChecked) 1f else 0f
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-
-        init {
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(26))
-            setOnClickListener {
-                setChecked(!isChecked, animate = true)
-                hapticTick(this)
-                onChanged(isChecked)
-            }
-        }
-
-        fun setChecked(checked: Boolean, animate: Boolean) {
-            if (isChecked == checked && !animate) return
-            isChecked = checked
-            val target = if (checked) 1f else 0f
-            if (!animate) {
-                progress = target
-                invalidate()
-            } else {
-                android.animation.ValueAnimator.ofFloat(progress, target).apply {
-                    duration = 170
-                    addUpdateListener {
-                        progress = it.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val r = h / 2f
-            trackPaint.color = blendColors(Color.rgb(0x42, 0x48, 0x6B), accent, progress)
-            canvas.drawRoundRect(0f, 0f, w, h, r, r, trackPaint)
-            val pad = dpF(3)
-            val knobR = r - pad
-            val cx = pad + knobR + (w - (pad + knobR) * 2f) * progress
-            canvas.drawCircle(cx, r, knobR, knobPaint)
-        }
     }
 
     // ---- Site Control Center (Bottom Sheet) ---------------------------------
@@ -1531,7 +1408,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, 0)
         })
         row.addView(texts)
-        row.addView(ArcToggleView(checked, onChange))
+        row.addView(ArcToggleView(this, accent, checked, ::hapticTick, onChange))
         return row
     }
 
@@ -1646,7 +1523,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, 0)
         }
         if (isHttps) {
-            hostRow.addView(LockIconView(muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+            hostRow.addView(LockIconView(this, muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply {
                 rightMargin = dp(4)
             })
         }
@@ -1668,20 +1545,20 @@ class MainActivity : Activity() {
             }
         }
         val iconTint = Color.argb(0xDC, 0xEC, 0xEE, 0xF6)
-        quickRow.addView(quickActionTile(ReloadIconView(iconTint), "再読込") {
+        quickRow.addView(quickActionTile(ReloadIconView(this, iconTint), "再読込") {
             webView.reload()
             hideSettingsPage()
         }, quickLp(false))
-        quickRow.addView(quickActionTile(CopyIconView(iconTint), "コピー") {
+        quickRow.addView(quickActionTile(CopyIconView(this, iconTint), "コピー") {
             if (curUrl.isNotBlank()) copyTextToClipboard("URL", curUrl)
             hideSettingsPage()
         }, quickLp(false))
-        quickRow.addView(quickActionTile(ShareIconView(iconTint), "共有") {
+        quickRow.addView(quickActionTile(ShareIconView(this, iconTint), "共有") {
             if (curUrl.isNotBlank()) shareUrl(curUrl, cur?.title)
             hideSettingsPage()
         }, quickLp(false))
         quickRow.addView(quickActionTile(
-            DesktopIconView(if (state.desktopMode) textMain else iconTint),
+            DesktopIconView(this, if (state.desktopMode) textMain else iconTint),
             "PC版",
             highlighted = state.desktopMode
         ) {
@@ -2103,67 +1980,6 @@ class MainActivity : Activity() {
     private var spaceChevronView: ChevronIconView? = null
     private var stockExpanded = true
 
-    /** Rounded chevron icon drawn on Canvas; rotates 0° (down) to 90° (left). */
-    private inner class ChevronIconView : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
-            style = Paint.Style.STROKE
-            strokeWidth = 1.8f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val dx = dpF(5)
-            val dy = dpF(3)
-            val path = android.graphics.Path().apply {
-                moveTo(cx - dx, cy - dy * 0.6f)
-                lineTo(cx, cy + dy)
-                lineTo(cx + dx, cy - dy * 0.6f)
-            }
-            canvas.drawPath(path, paint)
-        }
-    }
-
-    /** Compact (+folder) capsule button placed beside the space chevron. */
-    private inner class AddFolderIconView : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
-            style = Paint.Style.STROKE
-            strokeWidth = 1.4f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cy = height / 2f
-            // Plus mark on the left
-            val px = dpF(11)
-            val pr = dpF(3)
-            canvas.drawLine(px - pr, cy, px + pr, cy, paint)
-            canvas.drawLine(px, cy - pr, px, cy + pr, paint)
-            // Folder outline on the right
-            val left = dpF(19)
-            val right = dpF(32)
-            val top = cy - dpF(4)
-            val bottom = cy + dpF(5)
-            val path = android.graphics.Path().apply {
-                moveTo(left, top - dpF(1))
-                lineTo(left + dpF(4), top - dpF(1))
-                lineTo(left + dpF(6), top + dpF(1))
-                lineTo(right, top + dpF(1))
-                lineTo(right, bottom)
-                lineTo(left, bottom)
-                close()
-            }
-            canvas.drawPath(path, paint)
-        }
-    }
-
     private fun toggleStockSection() {
         stockExpanded = !stockExpanded
         spaceChevronView?.animate()
@@ -2230,199 +2046,6 @@ class MainActivity : Activity() {
                 start()
             }
         }
-    }
-
-    /** Vector lock icon for HTTPS host badge in Site Control Center. */
-    private inner class LockIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.35f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            // Shackle arch
-            val archRect = android.graphics.RectF(cx - 2.6f * s, cy - 5f * s, cx + 2.6f * s, cy + 0.2f * s)
-            canvas.drawArc(archRect, 180f, 180f, false, paint)
-            canvas.drawLine(cx - 2.6f * s, cy - 2.4f * s, cx - 2.6f * s, cy - 0.5f * s, paint)
-            canvas.drawLine(cx + 2.6f * s, cy - 2.4f * s, cx + 2.6f * s, cy - 0.5f * s, paint)
-            // Body
-            canvas.drawRoundRect(
-                cx - 4.1f * s, cy - 0.5f * s,
-                cx + 4.1f * s, cy + 5f * s,
-                1.4f * s, 1.4f * s, paint
-            )
-        }
-    }
-
-    /** Vector circular arrow icon for Reload action. */
-    private inner class ReloadIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.55f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = dpF(7)
-            val rect = android.graphics.RectF(cx - r, cy - r, cx + r, cy + r)
-            canvas.drawArc(rect, -55f, 290f, false, paint)
-            val s = resources.displayMetrics.density
-            val ax = cx + (Math.cos(Math.toRadians(-55.0)) * r).toFloat()
-            val ay = cy + (Math.sin(Math.toRadians(-55.0)) * r).toFloat()
-            canvas.drawLine(ax, ay, ax - 4.2f * s, ay - 0.4f * s, paint)
-            canvas.drawLine(ax, ay, ax + 0.4f * s, ay - 4.2f * s, paint)
-        }
-    }
-
-    /** Vector overlapping squares icon for Copy action. */
-    private inner class CopyIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.5f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            val r = 1.8f * s
-            // Back rectangle (top-left L-shape)
-            val backPath = android.graphics.Path().apply {
-                moveTo(cx - 6.8f * s, cy + 2.2f * s)
-                lineTo(cx - 6.8f * s, cy - 5.2f * s)
-                quadTo(cx - 6.8f * s, cy - 6.8f * s, cx - 5.2f * s, cy - 6.8f * s)
-                lineTo(cx + 2.2f * s, cy - 6.8f * s)
-            }
-            canvas.drawPath(backPath, paint)
-            // Front rectangle
-            canvas.drawRoundRect(
-                cx - 3.2f * s, cy - 3.2f * s,
-                cx + 6.8f * s, cy + 6.8f * s,
-                r, r, paint
-            )
-        }
-    }
-
-    /** Vector iOS-style share icon (box with upward arrow). */
-    private inner class ShareIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.55f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            // Open tray
-            val tray = android.graphics.Path().apply {
-                moveTo(cx - 3f * s, cy - 1.5f * s)
-                lineTo(cx - 5.5f * s, cy - 1.5f * s)
-                quadTo(cx - 6.8f * s, cy - 1.5f * s, cx - 6.8f * s, cy - 0.2f * s)
-                lineTo(cx - 6.8f * s, cy + 5.8f * s)
-                quadTo(cx - 6.8f * s, cy + 7.2f * s, cx - 5.4f * s, cy + 7.2f * s)
-                lineTo(cx + 5.4f * s, cy + 7.2f * s)
-                quadTo(cx + 6.8f * s, cy + 7.2f * s, cx + 6.8f * s, cy + 5.8f * s)
-                lineTo(cx + 6.8f * s, cy - 0.2f * s)
-                quadTo(cx + 6.8f * s, cy - 1.5f * s, cx + 5.5f * s, cy - 1.5f * s)
-                lineTo(cx + 3f * s, cy - 1.5f * s)
-            }
-            canvas.drawPath(tray, paint)
-            // Upward arrow
-            canvas.drawLine(cx, cy + 3f * s, cx, cy - 6.8f * s, paint)
-            canvas.drawLine(cx - 3.4f * s, cy - 3.5f * s, cx, cy - 6.8f * s, paint)
-            canvas.drawLine(cx + 3.4f * s, cy - 3.5f * s, cx, cy - 6.8f * s, paint)
-        }
-    }
-
-    /** Vector desktop monitor icon for Desktop Site toggle. */
-    private inner class DesktopIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.55f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            // Screen frame
-            canvas.drawRoundRect(
-                cx - 7.5f * s, cy - 6.2f * s,
-                cx + 7.5f * s, cy + 3.4f * s,
-                1.8f * s, 1.8f * s, paint
-            )
-            // Stand neck + base
-            canvas.drawLine(cx, cy + 3.4f * s, cx, cy + 6.6f * s, paint)
-            canvas.drawLine(cx - 4f * s, cy + 6.6f * s, cx + 4f * s, cy + 6.6f * s, paint)
-        }
-    }
-
-    /** Desktop-Arc style archive box icon (lid + box + handle slit). */
-    private inner class ArchiveBoxIconView(private val tint: Int = muted) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val lidW = dpF(16)
-            val lidH = dpF(4)
-            val bodyW = dpF(14)
-            val bodyH = dpF(10)
-            val r = dpF(2)
-            // Top lid
-            canvas.drawRoundRect(
-                cx - lidW / 2f, cy - dpF(7),
-                cx + lidW / 2f, cy - dpF(7) + lidH,
-                r, r, paint
-            )
-            // Box body
-            canvas.drawRoundRect(
-                cx - bodyW / 2f, cy - dpF(3),
-                cx + bodyW / 2f, cy - dpF(3) + bodyH,
-                r, r, paint
-            )
-            // Center slit
-            canvas.drawLine(cx - dpF(3), cy + dpF(1), cx + dpF(3), cy + dpF(1), paint)
-        }
-    }
-
-    private fun blendColors(base: Int, tint: Int, ratio: Float): Int {
-        val r = ((Color.red(base) * (1f - ratio)) + (Color.red(tint) * ratio)).toInt().coerceIn(0, 255)
-        val g = ((Color.green(base) * (1f - ratio)) + (Color.green(tint) * ratio)).toInt().coerceIn(0, 255)
-        val b = ((Color.blue(base) * (1f - ratio)) + (Color.blue(tint) * ratio)).toInt().coerceIn(0, 255)
-        return Color.rgb(r, g, b)
     }
 
     private fun applySpaceThemeBackground() {
@@ -2529,7 +2152,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         // Capsule (+folder) button immediately to the left of the chevron.
-        spaceHeaderBox.addView(AddFolderIconView().apply {
+        spaceHeaderBox.addView(AddFolderIconView(this, muted).apply {
             background = rounded(Color.argb(0x66, 0x36, 0x3C, 0x5F), 14, Color.argb(0x40, 0xA3, 0xA8, 0xC2), 1)
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(26)).apply {
                 rightMargin = dp(6)
@@ -2537,7 +2160,7 @@ class MainActivity : Activity() {
             contentDescription = "フォルダを作成"
             setOnClickListener { promptNewFolder() }
         })
-        val chevron = ChevronIconView().apply {
+        val chevron = ChevronIconView(this, muted).apply {
             rotation = if (stockExpanded) 0f else 90f
             layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
             contentDescription = if (stockExpanded) "ストックを閉じる" else "ストックを開く"
@@ -3062,136 +2685,6 @@ class MainActivity : Activity() {
             )
         }
 
-    /** SF-Symbols-inspired bookmark icon for Stock (outline when unstocked, filled when stocked). */
-    private inner class BookmarkIconView(
-        private val tint: Int = Color.WHITE,
-        initialFilled: Boolean = false
-    ) : View(this) {
-        var filled: Boolean = initialFilled
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.FILL
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            val left = cx - 6f * s
-            val right = cx + 6f * s
-            val top = cy - 7.5f * s
-            val bottom = cy + 7.5f * s
-            val r = 2f * s
-            val path = android.graphics.Path().apply {
-                moveTo(left + r, top)
-                lineTo(right - r, top)
-                quadTo(right, top, right, top + r)
-                lineTo(right, bottom)
-                lineTo(cx, bottom - 4.2f * s)
-                lineTo(left, bottom)
-                lineTo(left, top + r)
-                quadTo(left, top, left + r, top)
-                close()
-            }
-            if (filled) canvas.drawPath(path, fillPaint)
-            canvas.drawPath(path, strokePaint)
-        }
-    }
-
-    /** SF-Symbols-inspired 2x2 grid icon for Tiles (outline when not in grid, filled when added). */
-    private inner class Grid2x2IconView(
-        private val tint: Int = Color.WHITE,
-        initialFilled: Boolean = false
-    ) : View(this) {
-        var filled: Boolean = initialFilled
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.55f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.FILL
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            val cell = 6.2f * s
-            val gap = 3.2f * s
-            val total = cell * 2 + gap
-            val startX = cx - total / 2f
-            val startY = cy - total / 2f
-            val r = 1.5f * s
-            val p = if (filled) fillPaint else strokePaint
-            for (row in 0..1) {
-                for (col in 0..1) {
-                    val l = startX + col * (cell + gap)
-                    val t = startY + row * (cell + gap)
-                    canvas.drawRoundRect(l, t, l + cell, t + cell, r, r, p)
-                }
-            }
-        }
-    }
-
-    /** Simple pencil icon for renaming a tab. */
-    private inner class PencilIconView(private val tint: Int = Color.WHITE) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val s = resources.displayMetrics.density
-            // Diagonal pencil body oriented bottom-left to top-right
-            val path = android.graphics.Path().apply {
-                moveTo(cx - 6.5f * s, cy + 6.5f * s)
-                lineTo(cx - 5.2f * s, cy + 2.0f * s)
-                lineTo(cx + 3.2f * s, cy - 6.4f * s)
-                lineTo(cx + 6.4f * s, cy - 3.2f * s)
-                lineTo(cx - 2.0f * s, cy + 5.2f * s)
-                close()
-            }
-            canvas.drawPath(path, paint)
-            // Cap divider near the top-right eraser end
-            canvas.drawLine(
-                cx + 1.2f * s, cy - 4.4f * s,
-                cx + 4.4f * s, cy - 1.2f * s,
-                paint
-            )
-        }
-    }
-
     private val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
     private val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     private val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
@@ -3297,14 +2790,14 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         visibility = View.INVISIBLE
         addView(swipeActionButton(
-            ArchiveBoxIconView(Color.WHITE),
+            ArchiveBoxIconView(this@MainActivity, Color.WHITE),
             roundedSide(archiveRed, 12, 0, 0, 12),
             SWIPE_DESC_ARCHIVE,
             rightMarginDp = SWIPE_ACTION_GAP_DP,
             onClick = onArchive
         ))
         addView(swipeActionButton(
-            PencilIconView(Color.WHITE),
+            PencilIconView(this@MainActivity, Color.WHITE),
             roundedSide(renameSlate, 0, 12, 12, 0),
             SWIPE_DESC_RENAME,
             onClick = onRename
@@ -3320,14 +2813,14 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         visibility = View.INVISIBLE
         addView(swipeActionButton(
-            BookmarkIconView(Color.WHITE, isPinned),
+            BookmarkIconView(this@MainActivity, Color.WHITE, isPinned),
             roundedSide(pinBlue, 12, 0, 0, 12),
             if (isPinned) SWIPE_DESC_UNSTOCK else SWIPE_DESC_STOCK,
             rightMarginDp = SWIPE_ACTION_GAP_DP,
             onClick = onPin
         ))
         addView(swipeActionButton(
-            Grid2x2IconView(Color.WHITE, isFav),
+            Grid2x2IconView(this@MainActivity, Color.WHITE, isFav),
             roundedSide(favGold, 0, 12, 12, 0),
             if (isFav) SWIPE_DESC_UNGRID else SWIPE_DESC_GRID,
             onClick = onFav
@@ -5979,33 +5472,6 @@ class MainActivity : Activity() {
         return java.text.SimpleDateFormat(pattern, java.util.Locale.JAPAN).format(java.util.Date(millis))
     }
 
-    // ---- Ad blocking (shallow) ----------------------------------------------
-    // Representative ad / tracker hosts, matched by suffix. Deliberately a
-    // small fixed list: no fetching, no updates, no user editing.
-    private val blockedHosts = listOf(
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "google-analytics.com", "googletagmanager.com", "googletagservices.com",
-        "ads.yahoo.com", "advertising.com", "adnxs.com", "adsrvr.org",
-        "amazon-adsystem.com", "taboola.com", "outbrain.com", "criteo.com",
-        "criteo.net", "rubiconproject.com", "pubmatic.com", "openx.net",
-        "casalemedia.com", "contextweb.com", "smartadserver.com", "adform.net",
-        "bidswitch.net", "sharethrough.com", "triplelift.com", "indexww.com",
-        "adsafeprotected.com", "doubleverify.com", "scorecardresearch.com",
-        "quantserve.com", "quantcount.com", "moatads.com", "zedo.com",
-        "adtech.com", "serving-sys.com", "sizmek.com", "flashtalking.com",
-        "innovid.com", "spotxchange.com", "teads.tv", "yieldmo.com",
-        "sharethis.com", "addthis.com", "mathtag.com", "bluekai.com",
-        "demdex.net", "everesttech.net", "adsymptotic.com", "pippio.com",
-        "liadm.com", "33across.com", "gumgum.com", "undertone.com",
-        "facebook.net", "analytics.twitter.com", "ads.twitter.com",
-        "bat.bing.com", "ads.linkedin.com", "advertising.yahoo.com"
-    )
-
-    private fun isBlockedHost(host: String): Boolean {
-        val h = host.lowercase()
-        return blockedHosts.any { h == it || h.endsWith(".$it") }
-    }
-
     /** Algorithmic darkening only (API 33+); no CSS-filter inversion. */
     private fun applyDarkMode() {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -6292,46 +5758,6 @@ class MainActivity : Activity() {
     }
 
     // ---- Arc-style Command Bar (New Tab page) ------------------------------
-    private inner class SearchIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.8f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val s = resources.displayMetrics.density
-            val cx = width / 2f - 1.5f * s
-            val cy = height / 2f - 1.5f * s
-            val r = minOf(width, height) * 0.27f
-            canvas.drawCircle(cx, cy, r, paint)
-            val off = r * 0.72f
-            canvas.drawLine(cx + off, cy + off, cx + off + 4.8f * s, cy + off + 4.8f * s, paint)
-        }
-    }
-
-    private inner class GlobeIconView(private val tint: Int) : View(this) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = 1.5f * resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = minOf(width, height) * 0.36f
-            canvas.drawCircle(cx, cy, r, paint)
-            canvas.drawOval(cx - r * 0.48f, cy - r, cx + r * 0.48f, cy + r, paint)
-            canvas.drawLine(cx - r, cy, cx + r, cy, paint)
-        }
-    }
-
     private fun findCommandBarOriginTab(): Pair<SpaceData, TabData>? {
         val activeId = space.activeTab()?.id
         if (commandBarOriginSpaceId != -1L && commandBarOriginTabId != -1L) {
@@ -6561,7 +5987,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(12), dp(12))
         }
         commandBarInputRow = inputRow
-        inputRow.addView(SearchIconView(accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+        inputRow.addView(SearchIconView(this, accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
             rightMargin = dp(12)
         })
         val input = EditText(this).apply {
@@ -6825,14 +6251,14 @@ class MainActivity : Activity() {
                 )
                 layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
                 addView(
-                    SearchIconView(if (item.kind == CommandItemKind.SEARCH) textMain else muted),
+                    SearchIconView(this@MainActivity, if (item.kind == CommandItemKind.SEARCH) textMain else muted),
                     FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
                 )
             }
             CommandItemKind.URL -> FrameLayout(this).apply {
                 background = rounded(blendColors(tile, accent, 0.25f), 8)
                 layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-                addView(GlobeIconView(textMain), FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                addView(GlobeIconView(this@MainActivity, textMain), FrameLayout.LayoutParams(dp(18), dp(18)).apply {
                     gravity = Gravity.CENTER
                 })
             }
