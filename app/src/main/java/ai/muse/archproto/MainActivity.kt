@@ -1700,10 +1700,24 @@ class MainActivity : Activity() {
     internal fun folderBarColor(color: Int): Int =
         ThemePaletteFactory.withAlpha(color, 0xA8)
 
+    private fun folderAddTabButton(color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = "+"
+            textSize = 20f
+            setTextColor(folderPillTextColor(color))
+            gravity = Gravity.CENTER
+            contentDescription = "このフォルダに新しいタブ"
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(38)).apply {
+                leftMargin = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
+
     /** Edge-style rounded colored pill header for a folder/group. */
     internal fun buildFolderPillFace(
         folder: FolderData,
-        showCount: Boolean = true
+        showCount: Boolean = true,
+        onAddTab: (() -> Unit)? = null
     ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1732,6 +1746,7 @@ class MainActivity : Activity() {
             setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
+        row.addView(folderAddTabButton(folder.color) { onAddTab?.invoke() })
         // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         if (showCount) {
@@ -1748,7 +1763,11 @@ class MainActivity : Activity() {
 
     /** Creates an interactive folder header row usable inside Stock (pinnedBox). */
     private fun createPinnedFolderRowView(folder: FolderData): LinearLayout {
-        val row = buildFolderPillFace(folder, showCount = true).apply {
+        val row = buildFolderPillFace(
+            folder,
+            showCount = true,
+            onAddTab = { addTab(folder.id) }
+        ).apply {
             layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
             tag = folder
         }
@@ -1988,7 +2007,8 @@ class MainActivity : Activity() {
         val pill: LinearLayout = row.getChildAt(0) as LinearLayout
         val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
         val nameText: TextView = pill.getChildAt(1) as TextView
-        val countText: TextView = row.getChildAt(2) as TextView
+        val addBtn: TextView = row.getChildAt(1) as TextView
+        val countText: TextView = row.getChildAt(3) as TextView
         var folder: FolderData? = null
 
         fun bind(f: FolderData) {
@@ -1999,6 +2019,7 @@ class MainActivity : Activity() {
             triangle.tintColor = fg
             nameText.text = f.name
             nameText.setTextColor(fg)
+            addBtn.setTextColor(fg)
             countText.text =
                 space.tabs.count { !it.pinned && it.folderId == f.id && !state.isFavoriteUrl(it.url) }.toString()
             folderHeaderViews[f.id] = row
@@ -2031,6 +2052,10 @@ class MainActivity : Activity() {
             setPadding(dp(7), 0, 0, 0)
         })
         row.addView(pill)
+        row.addView(folderAddTabButton(DEFAULT_FOLDER_COLOR) {
+            val f = (row.tag as? FolderRowHolder)?.folder ?: return@folderAddTabButton
+            addTab(f.id)
+        })
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         row.addView(TextView(this).apply {
             textSize = 12.5f
@@ -2807,7 +2832,9 @@ class MainActivity : Activity() {
     }
 
     private fun addTab(folderId: Long? = null) {
-        val folderPinned = folderId?.let { id -> space.folders.firstOrNull { it.id == id }?.pinned } ?: false
+        val folder = folderId?.let { id -> space.folders.firstOrNull { it.id == id } }
+        if (folder != null) folder.expanded = true
+        val folderPinned = folder?.pinned ?: false
         val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, pinned = folderPinned, folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
