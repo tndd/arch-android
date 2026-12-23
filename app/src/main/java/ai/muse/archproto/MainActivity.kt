@@ -552,13 +552,19 @@ class MainActivity : Activity() {
     }
 
     private fun startDownload(url: String, userAgent: String, contentDisposition: String, mimeType: String) {
+        if (url.startsWith("data:", ignoreCase = true)) {
+            saveDataUrlToDownloads(url)
+            return
+        }
         try {
             val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
             val req = android.app.DownloadManager.Request(Uri.parse(url)).apply {
-                setMimeType(mimeType)
+                if (mimeType.isNotBlank() && mimeType != "image/*") setMimeType(mimeType)
                 val cookies = android.webkit.CookieManager.getInstance().getCookie(url)
                 if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
-                addRequestHeader("User-Agent", userAgent)
+                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
+                val referer = if (::webView.isInitialized) webView.url else null
+                if (!referer.isNullOrBlank()) addRequestHeader("Referer", referer)
                 setTitle(fileName)
                 setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
@@ -571,15 +577,70 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showLinkContextMenu(url: String) {
+    private fun saveDataUrlToDownloads(dataUrl: String) {
+        try {
+            val comma = dataUrl.indexOf(',')
+            if (comma < 0) return
+            val meta = dataUrl.substring(5, comma)
+            val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
+            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+            val bytes = if (meta.contains(";base64", ignoreCase = true)) {
+                android.util.Base64.decode(dataUrl.substring(comma + 1), android.util.Base64.DEFAULT)
+            } else {
+                Uri.decode(dataUrl.substring(comma + 1)).toByteArray()
+            }
+            val fileName = "arch_${System.currentTimeMillis()}.$ext"
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    android.widget.Toast.makeText(this, "保存しました: $fileName", android.widget.Toast.LENGTH_SHORT).show()
+                    return
+                }
+            }
+            android.widget.Toast.makeText(this, "保存できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "保存できませんでした", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addBackgroundTabWithUrl(url: String, title: String) {
+        val tab = TabData(state.newId(), url, title)
+        val activeIdx = space.tabs.indexOfFirst { it.id == space.activeTabId }
+        if (activeIdx >= 0) {
+            space.tabs.add(activeIdx + 1, tab)
+        } else {
+            space.tabs += tab
+        }
+        saveState()
+        refreshSidebarDynamic()
+        android.widget.Toast.makeText(this, "バックグラウンドで開きました", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
         hapticTick(webView)
         val display = Uri.parse(url).host?.ifBlank { null } ?: url
-        showDarkMenuDialog(display, listOf("新しいタブで開く", "URL をコピー", "共有")) { which ->
-            when (which) {
-                0 -> addTabWithUrl(url, display)
-                1 -> copyTextToClipboard("URL", url)
-                2 -> shareUrl(url)
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
+            actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
+        }
+        val dlImage = imageUrl ?: if (isImage) url else null
+        if (!dlImage.isNullOrBlank()) {
+            actions += "画像を保存" to {
+                val ua = if (::webView.isInitialized) webView.settings.userAgentString else ""
+                startDownload(dlImage, ua, "", "image/*")
             }
+        }
+        actions += "URL をコピー" to { copyTextToClipboard("URL", url) }
+        actions += "共有" to { shareUrl(url) }
+        showDarkMenuDialog(display, actions.map { it.first }) { which ->
+            actions[which].second()
         }
     }
 
@@ -722,17 +783,37 @@ class MainActivity : Activity() {
                 startDownload(url, ua, cd, mime)
             }
             setOnLongClickListener { view ->
-                val hit = (view as WebView).hitTestResult
+                val wvTarget = view as WebView
+                val hit = wvTarget.hitTestResult
                 val extra = hit.extra
-                if (!extra.isNullOrBlank() && (
-                    hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                    hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
-                    hit.type == WebView.HitTestResult.IMAGE_TYPE
-                )) {
-                    showLinkContextMenu(extra)
-                    true
-                } else {
-                    false
+                when (hit.type) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                        if (!extra.isNullOrBlank()) {
+                            showLinkContextMenu(extra, isImage = false)
+                            true
+                        } else false
+                    }
+                    WebView.HitTestResult.IMAGE_TYPE -> {
+                        if (!extra.isNullOrBlank()) {
+                            showLinkContextMenu(extra, isImage = true, imageUrl = extra)
+                            true
+                        } else false
+                    }
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        val msg = android.os.Message.obtain(
+                            android.os.Handler(android.os.Looper.getMainLooper()) { m ->
+                                val href = m.data.getString("url")?.takeIf { it.isNotBlank() } ?: extra
+                                val src = m.data.getString("src")?.takeIf { it.isNotBlank() } ?: extra
+                                if (!href.isNullOrBlank()) {
+                                    showLinkContextMenu(href, isImage = true, imageUrl = src)
+                                }
+                                true
+                            }
+                        )
+                        wvTarget.requestFocusNodeHref(msg)
+                        true
+                    }
+                    else -> false
                 }
             }
             webViewClient = object : WebViewClient() {
