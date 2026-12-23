@@ -1132,7 +1132,7 @@ class MainActivity : Activity() {
         val divider = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(4))
+            setPadding(0, 0, 0, dp(2))
         }
         divider.addView(View(this).apply {
             setBackgroundColor(line)
@@ -1545,7 +1545,7 @@ class MainActivity : Activity() {
     private fun rebuildSpaceHeader() {
         if (!uiReady) return
         spaceHeaderBox.removeAllViews()
-        spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
+        spaceHeaderBox.setPadding(0, dp(2), 0, dp(6))
         spaceHeaderBox.setOnClickListener { toggleStockSection() }
         spaceHeaderBox.setOnLongClickListener {
             showSpaceManageMenu()
