@@ -1981,7 +1981,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class FolderRowHolder(val row: LinearLayout) :
+    internal inner class FolderRowHolder(val row: LinearLayout) :
         RecyclerView.ViewHolder(row) {
         val pill: LinearLayout = row.getChildAt(0) as LinearLayout
         val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
