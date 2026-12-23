@@ -1682,7 +1682,81 @@ class MainActivity : Activity() {
      * Every layer is exactly tabRowH tall (v6; see tabRowH) and a row
      * is always built closed, translationX = 0.
      */
-    private fun tabRow(tab: TabData, indent: Int = 0): View {
+    internal fun folderPillTextColor(color: Int): Int =
+        if (Color.luminance(color) > 0.24f) Color.rgb(0x16, 0x18, 0x1F) else Color.WHITE
+
+    /** Edge-style rounded colored pill header for a folder/group. */
+    internal fun buildFolderPillFace(
+        folder: FolderData,
+        showCount: Boolean = true
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(5), dp(4), dp(5))
+        }
+        val fg = folderPillTextColor(folder.color)
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(folder.color, 8)
+            setPadding(dp(9), dp(5), dp(12), dp(5))
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+        }
+        pill.addView(GroupTriangleIconView(this, fg).apply {
+            expanded = folder.expanded
+            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
+        })
+        pill.addView(TextView(this).apply {
+            text = folder.name
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(fg)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(7), 0, 0, 0)
+        })
+        row.addView(pill)
+        // Spacer pushes the count into the exact 30dp right-edge slot of the tab ✕ button.
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        if (showCount) {
+            row.addView(TextView(this).apply {
+                text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned && !state.isFavoriteUrl(it.url) }.toString()
+                textSize = 12.5f
+                setTextColor(muted)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            })
+        }
+        return row
+    }
+
+    /** Creates an interactive folder header row usable inside Stock (pinnedBox). */
+    private fun createPinnedFolderRowView(folder: FolderData): LinearLayout {
+        val row = buildFolderPillFace(folder, showCount = true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            tag = folder
+        }
+        row.setOnClickListener {
+            folder.expanded = !folder.expanded
+            saveState()
+            refreshSidebarDynamic()
+        }
+        row.setOnLongClickListener {
+            showFolderMenu(folder)
+            true
+        }
+        installFolderDrag(row, resolveFolder = { folder }, claimParentOnDown = false)
+        folderHeaderViews[folder.id] = row
+        return row
+    }
+
+    private fun tabRow(
+        tab: TabData,
+        indent: Int = 0,
+        folderColor: Int? = null,
+        isLastInFolder: Boolean = false
+    ): View {
         val isActive = space.activeTab()?.id == tab.id
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1732,6 +1806,17 @@ class MainActivity : Activity() {
             resolveTab = { tab },
             claimParentOnDown = false
         )
+        wrap.tag = tab
+        if (folderColor != null) {
+            val bar = View(this).apply {
+                background = if (isLastInFolder) roundedSide(folderColor, 0, 0, 2, 2) else GradientDrawable().apply { setColor(folderColor) }
+            }
+            val barLp = FrameLayout.LayoutParams(dp(3), if (isLastInFolder) tabRowH - dp(4) else tabRowH).apply {
+                gravity = Gravity.START or Gravity.TOP
+                leftMargin = dp(8)
+            }
+            wrap.addView(bar, barLp)
+        }
         tabRowWraps[tab.id] = wrap
         return wrap
     }
@@ -1739,7 +1824,25 @@ class MainActivity : Activity() {
     internal fun rebuildPinned() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
-        space.tabs.filter { it.pinned && !state.isFavoriteUrl(it.url) }.forEach { pinnedBox.addView(tabRow(it)) }
+        val sp = space
+        sp.folders.filter { it.pinned }.forEach { folder ->
+            pinnedBox.addView(createPinnedFolderRowView(folder))
+            if (folder.expanded) {
+                val children = sp.tabs.filter { it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+                children.forEachIndexed { idx, tab ->
+                    pinnedBox.addView(
+                        tabRow(
+                            tab,
+                            indent = 1,
+                            folderColor = folder.color,
+                            isLastInFolder = idx == children.lastIndex
+                        )
+                    )
+                }
+            }
+        }
+        sp.tabs.filter { it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
+            .forEach { pinnedBox.addView(tabRow(it)) }
         pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
     }
 
@@ -1755,11 +1858,18 @@ class MainActivity : Activity() {
     private fun buildTabListItems(): MutableList<TabListItem> {
         val items = mutableListOf<TabListItem>()
         val sp = space
-        for (folder in sp.folders) {
+        for (folder in sp.folders.filter { !it.pinned }) {
             items += TabListItem.FolderItem(folder)
             if (folder.expanded) {
-                sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
-                    .forEach { items += TabListItem.TabItem(it, indent = 1) }
+                val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+                children.forEachIndexed { idx, tab ->
+                    items += TabListItem.TabItem(
+                        tab,
+                        indent = 1,
+                        folderColor = folder.color,
+                        isLastInFolder = idx == children.lastIndex
+                    )
+                }
             }
         }
         sp.tabs.filter { !it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
@@ -1796,7 +1906,12 @@ class MainActivity : Activity() {
 
     internal sealed class TabListItem {
         class FolderItem(val folder: FolderData) : TabListItem()
-        class TabItem(val tab: TabData, val indent: Int) : TabListItem()
+        class TabItem(
+            val tab: TabData,
+            val indent: Int,
+            val folderColor: Int? = null,
+            val isLastInFolder: Boolean = false
+        ) : TabListItem()
         object CreateFolderItem : TabListItem()
     }
 
@@ -1846,17 +1961,22 @@ class MainActivity : Activity() {
 
     private inner class FolderRowHolder(val row: LinearLayout) :
         RecyclerView.ViewHolder(row) {
-        val chevron: TextView = row.getChildAt(0) as TextView
-        val nameText: TextView = row.getChildAt(1) as TextView
+        val pill: LinearLayout = row.getChildAt(0) as LinearLayout
+        val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
+        val nameText: TextView = pill.getChildAt(1) as TextView
         val countText: TextView = row.getChildAt(2) as TextView
         var folder: FolderData? = null
 
         fun bind(f: FolderData) {
             folder = f
-            chevron.text = if (f.expanded) "▾" else "▸"
+            val fg = folderPillTextColor(f.color)
+            pill.background = rounded(f.color, 8)
+            triangle.expanded = f.expanded
+            triangle.tintColor = fg
             nameText.text = f.name
+            nameText.setTextColor(fg)
             countText.text =
-                space.tabs.count { !it.pinned && it.folderId == f.id }.toString()
+                space.tabs.count { !it.pinned && it.folderId == f.id && !state.isFavoriteUrl(it.url) }.toString()
             folderHeaderViews[f.id] = row
         }
     }
@@ -1865,28 +1985,34 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(9), dp(4), dp(9))
+            setPadding(dp(4), dp(5), dp(4), dp(5))
             layoutParams = RecyclerView.LayoutParams(-1, -2)
         }
-        row.addView(TextView(this).apply {
-            textSize = 13f
-            setTextColor(muted)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(DEFAULT_FOLDER_COLOR, 8)
+            setPadding(dp(9), dp(5), dp(12), dp(5))
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+        }
+        pill.addView(GroupTriangleIconView(this, Color.rgb(0x16, 0x18, 0x1F)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
         })
-        row.addView(TextView(this).apply {
-            textSize = 15f
+        pill.addView(TextView(this).apply {
+            textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(textMain)
+            setTextColor(Color.rgb(0x16, 0x18, 0x1F))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(6), 0, dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setPadding(dp(7), 0, 0, 0)
         })
+        row.addView(pill)
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         row.addView(TextView(this).apply {
             textSize = 12.5f
             setTextColor(muted)
-            setPadding(dp(4), 0, dp(4), 0)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         })
         row.setOnClickListener {
             val f = (row.tag as? FolderRowHolder)?.folder ?: return@setOnClickListener
@@ -1899,6 +2025,11 @@ class MainActivity : Activity() {
             showFolderMenu(f)
             true
         }
+        installFolderDrag(
+            row,
+            resolveFolder = { (row.tag as? FolderRowHolder)?.folder },
+            claimParentOnDown = true
+        )
         return row
     }
 
@@ -1920,6 +2051,7 @@ class MainActivity : Activity() {
         val favIcon: Grid2x2IconView =
             ((wrap.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
                 .getChildAt(0) as Grid2x2IconView
+        val folderBar: View = wrap.getChildAt(3)
         var tab: TabData? = null
         var item: TabListItem.TabItem? = null
 
@@ -1941,6 +2073,23 @@ class MainActivity : Activity() {
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favIcon.filled = state.favorites.any { it.url == t.url }
+            val barColor = it.folderColor
+            if (barColor != null) {
+                folderBar.visibility = View.VISIBLE
+                folderBar.background = if (it.isLastInFolder) {
+                    roundedSide(barColor, 0, 0, 2, 2)
+                } else {
+                    GradientDrawable().apply { setColor(barColor) }
+                }
+                val lp = folderBar.layoutParams as FrameLayout.LayoutParams
+                val targetH = if (it.isLastInFolder) tabRowH - dp(4) else tabRowH
+                if (lp.height != targetH) {
+                    lp.height = targetH
+                    folderBar.layoutParams = lp
+                }
+            } else {
+                folderBar.visibility = View.GONE
+            }
         }
     }
 
@@ -1995,6 +2144,13 @@ class MainActivity : Activity() {
             resolveTab = { holder()?.tab },
             claimParentOnDown = true
         )
+        // Left-edge colored vertical bar shown when this tab is inside an expanded folder.
+        wrap.addView(View(this).apply {
+            visibility = View.GONE
+        }, FrameLayout.LayoutParams(dp(3), tabRowH).apply {
+            gravity = Gravity.START or Gravity.TOP
+            leftMargin = dp(8)
+        })
         return wrap
     }
 
@@ -2307,10 +2463,39 @@ class MainActivity : Activity() {
     }
 
     private fun showFolderMenu(folder: FolderData) {
-        showDarkMenuDialog(folder.name, listOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { which ->
+        val moveLabel = if (folder.pinned) "フローへ移動" else "ストックへ移動"
+        val items = listOf(
+            "このフォルダに新しいタブ",
+            "名前と色を変更",
+            moveLabel,
+            "フォルダを削除（タブは外に出ます）"
+        )
+        showDarkMenuDialog(folder.name, items) { which ->
             when (which) {
                 0 -> addTab(folder.id)
                 1 -> {
+                    val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
+                    showFolderConfigDialog(
+                        title = "フォルダを編集",
+                        placeholderName = placeholder,
+                        initialName = folder.name,
+                        initialColor = folder.color,
+                        positiveLabel = "保存"
+                    ) { name, color ->
+                        folder.name = name
+                        folder.color = color
+                        saveState()
+                        refreshSidebarDynamic()
+                    }
+                }
+                2 -> {
+                    val nextPinned = !folder.pinned
+                    folder.pinned = nextPinned
+                    space.tabs.forEach { if (it.folderId == folder.id) it.pinned = nextPinned }
+                    saveState()
+                    refreshSidebarDynamic()
+                }
+                3 -> {
                     space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
                     space.folders.remove(folder)
                     saveState()
@@ -2320,20 +2505,31 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Name-input popup for a new folder; returns the created folder via callback. */
-    private fun promptNewFolder(onCreated: ((FolderData) -> Unit)? = null) {
-        showDarkCenterInputDialog(
+    /** Name + color popup for a new folder; defaults to Stock with a random animal placeholder. */
+    private fun promptNewFolder(
+        defaultPinned: Boolean = true,
+        onCreated: ((FolderData) -> Unit)? = null
+    ) {
+        val placeholder = pickRandomFolderName(space.folders)
+        val defaultColor = pickDefaultFolderColor(space.folders)
+        showFolderConfigDialog(
             title = "フォルダを作成",
-            hintText = "フォルダ名",
+            placeholderName = placeholder,
+            initialName = "",
+            initialColor = defaultColor,
             positiveLabel = "作成"
-        ) { name ->
-            if (name.isNotEmpty()) {
-                val folder = FolderData(state.newId(), name)
-                space.folders += folder
-                saveState()
-                refreshSidebarDynamic()
-                onCreated?.invoke(folder)
-            }
+        ) { name, color ->
+            val folder = FolderData(
+                id = state.newId(),
+                name = name,
+                expanded = true,
+                pinned = defaultPinned,
+                color = color
+            )
+            space.folders += folder
+            saveState()
+            refreshSidebarDynamic()
+            onCreated?.invoke(folder)
         }
     }
 
@@ -2435,14 +2631,19 @@ class MainActivity : Activity() {
             when {
                 which == 0 -> tab.folderId = null
                 which == labels.lastIndex -> {
-                    promptNewFolder { created ->
+                    promptNewFolder(defaultPinned = tab.pinned) { created ->
                         tab.folderId = created.id
+                        tab.pinned = created.pinned
                         saveState()
                         refreshSidebarDynamic()
                     }
                     return@showDarkMenuDialog
                 }
-                else -> tab.folderId = sp.folders[which - 1].id
+                else -> {
+                    val target = sp.folders[which - 1]
+                    tab.folderId = target.id
+                    tab.pinned = target.pinned
+                }
             }
             saveState()
             refreshSidebarDynamic()
@@ -2595,7 +2796,8 @@ class MainActivity : Activity() {
     }
 
     private fun addTab(folderId: Long? = null) {
-        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, folderId = folderId)
+        val folderPinned = folderId?.let { id -> space.folders.firstOrNull { it.id == id }?.pinned } ?: false
+        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, pinned = folderPinned, folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
         showTabWebView(tab, quietInitialLoad = true)
