@@ -1603,6 +1603,7 @@ class MainActivity : Activity() {
     internal fun faviconDot(url: String, sizeDp: Int = 22): View {
         val host = Uri.parse(url).host ?: ""
         val wrap = FrameLayout(this).apply {
+            background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
         val fallback = letterBadge(url, sizeDp)
@@ -1610,14 +1611,17 @@ class MainActivity : Activity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, v.width, v.height, dpF(5))
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
                 }
             }
             clipToOutline = true
             visibility = View.GONE
         }
         wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
-        wrap.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val inset = dp(1)
+        wrap.addView(img, FrameLayout.LayoutParams(-1, -1).apply {
+            setMargins(inset, inset, inset, inset)
+        })
         val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
         if (cached != null) {
             img.setImageBitmap(cached)
@@ -1758,10 +1762,11 @@ class MainActivity : Activity() {
         isLastInFolder: Boolean = false
     ): View {
         val isActive = space.activeTab()?.id == tab.id
+        val inFolder = folderColor != null
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4 + indent * 14), 0, dp(4), 0)
+            setPadding(if (inFolder) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
             background = if (isActive) rounded(tileSel, 10) else null
             tag = tab
             translationX = 0f
@@ -1776,7 +1781,7 @@ class MainActivity : Activity() {
             setTextColor(if (isActive) textMain else muted)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(11), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         if (!tab.pinned) {
@@ -1808,6 +1813,11 @@ class MainActivity : Activity() {
         )
         wrap.tag = tab
         if (folderColor != null) {
+            // Shift the tab face right so its active highlight box never collides with the folder bar.
+            (row.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.leftMargin = dp(16)
+                row.layoutParams = lp
+            }
             val bar = View(this).apply {
                 background = if (isLastInFolder) roundedSide(folderColor, 0, 0, 2, 2) else GradientDrawable().apply { setColor(folderColor) }
             }
@@ -2067,13 +2077,19 @@ class MainActivity : Activity() {
             val isActive = space.activeTab()?.id == t.id
             face.background = if (isActive) rounded(tileSel, 10) else null
             setRowSwipeLayersVisible(face, false)
-            face.setPadding(dp(4 + indent * 14), 0, dp(4), 0)
+            val barColor = it.folderColor
+            val faceLp = face.layoutParams as FrameLayout.LayoutParams
+            val targetLeftMargin = if (barColor != null) dp(16) else 0
+            if (faceLp.leftMargin != targetLeftMargin) {
+                faceLp.leftMargin = targetLeftMargin
+                face.layoutParams = faceLp
+            }
+            face.setPadding(if (barColor != null) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
             titleText.text = t.displayTitle
             titleText.setTextColor(if (isActive) textMain else muted)
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favIcon.filled = state.favorites.any { it.url == t.url }
-            val barColor = it.folderColor
             if (barColor != null) {
                 folderBar.visibility = View.VISIBLE
                 folderBar.background = if (it.isLastInFolder) {
@@ -2115,7 +2131,7 @@ class MainActivity : Activity() {
             textSize = 15.5f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(11), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         face.addView(TextView(this).apply {
