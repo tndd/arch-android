@@ -30,21 +30,21 @@ internal fun MainActivity.buildSettingsPage(): FrameLayout {
         alpha = 0f
         setOnClickListener { hideSettingsPage() }
     }
-    settingsSheetCard = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    settingsSheetCard = BottomSheetCardLayout(this).apply {
         background = sheetCardBackground()
-        setPadding(dp(18), dp(10), dp(18), dp(18) + lastBottomInset)
-        setOnTouchListener { _, _ -> true }
+        setPadding(dp(18), dp(4), dp(18), dp(18) + lastBottomInset)
+        onDismiss = { hideSettingsPage() }
     }
     val handle = sheetHandleView()
+    (settingsSheetCard as BottomSheetCardLayout).handleArea = handle
     settingsSheetCard.addView(handle)
-    installSheetSwipeDismiss(handle, settingsSheetCard) { hideSettingsPage() }
 
     settingsSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val scroll = ScrollView(this).apply {
         overScrollMode = View.OVER_SCROLL_NEVER
         addView(settingsSheetBody)
     }
+    (settingsSheetCard as BottomSheetCardLayout).nestedScrollView = scroll
     settingsSheetCard.addView(scroll, LinearLayout.LayoutParams(-1, -2))
     overlay.addView(settingsSheetCard, FrameLayout.LayoutParams(-1, -2).apply {
         gravity = Gravity.BOTTOM

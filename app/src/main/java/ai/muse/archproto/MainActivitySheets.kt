@@ -1,5 +1,6 @@
 package ai.muse.archproto
 
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -7,13 +8,17 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 
 // ---- Unified custom bottom sheets, popups & space management dialogs -------
 
@@ -42,43 +47,156 @@ internal fun MainActivity.centerPopupCardBackground(): GradientDrawable {
     }
 }
 
-internal fun MainActivity.sheetHandleView(): View = View(this).apply {
-    background = rounded(Color.argb(0x66, 0xA3, 0xA8, 0xC2), 3)
-    layoutParams = LinearLayout.LayoutParams(dp(38), dp(4)).apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        topMargin = dp(2)
-        bottomMargin = dp(14)
-    }
+/**
+ * Full-width bottom-sheet drag handle container with a generous vertical hit
+ * target (32dp tall) wrapping the centered pill bar.
+ */
+internal fun MainActivity.sheetHandleView(): View = FrameLayout(this).apply {
+    layoutParams = LinearLayout.LayoutParams(-1, dp(32))
+    addView(View(this@sheetHandleView).apply {
+        background = rounded(ThemePaletteFactory.withAlpha(muted, 0x7A), 3)
+        layoutParams = FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER)
+    })
 }
 
-/** Attach downward drag-to-dismiss to a bottom sheet card. */
-internal fun MainActivity.installSheetSwipeDismiss(handleArea: View, card: View, onDismiss: () -> Unit) {
-    var downY = 0f
-    var dragging = false
-    handleArea.setOnTouchListener { _, ev ->
+/**
+ * Bottom-sheet card container that supports reliable downward drag-to-dismiss:
+ * - Touching anywhere in [handleArea] always initiates downward dismissal.
+ * - Touching anywhere else on the card initiates downward dismissal whenever
+ *   [nestedScrollView] is null or scrolled to the top (`scrollY <= 0`).
+ * - Intercepts only after vertical movement exceeds touchSlop so child taps
+ *   and horizontal gestures remain responsive.
+ * - Supports both distance threshold and downward fling velocity dismissal.
+ */
+internal class BottomSheetCardLayout(context: Context) : LinearLayout(context) {
+    var onDismiss: (() -> Unit)? = null
+    var handleArea: View? = null
+    var nestedScrollView: ScrollView? = null
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val density = context.resources.displayMetrics.density
+    private var velocityTracker: VelocityTracker? = null
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var dragStartRawY = 0f
+    private var startedOnHandle = false
+    private var dragging = false
+
+    init {
+        orientation = VERTICAL
+    }
+
+    private fun canDragDown(): Boolean {
+        if (startedOnHandle) return true
+        val sv = nestedScrollView ?: return true
+        return sv.scrollY <= 0
+    }
+
+    private fun isPointInHandle(rawX: Float, rawY: Float): Boolean {
+        val h = handleArea ?: return false
+        val loc = IntArray(2)
+        h.getLocationOnScreen(loc)
+        // Treat the top padding above the handle and the handle itself as drag zone.
+        val top = loc[1] - (16f * density)
+        val bottom = loc[1] + h.height + (8f * density)
+        return rawY in top..bottom && rawX >= loc[0] - (24f * density) && rawX <= loc[0] + h.width + (24f * density)
+    }
+
+    private fun obtainTracker(ev: MotionEvent) {
+        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
+        val copy = MotionEvent.obtain(ev)
+        copy.setLocation(ev.rawX, ev.rawY)
+        velocityTracker?.addMovement(copy)
+        copy.recycle()
+    }
+
+    private fun releaseTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downY = ev.rawY; dragging = false; true
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                dragStartRawY = ev.rawY
+                dragging = false
+                startedOnHandle = isPointInHandle(ev.rawX, ev.rawY)
+                releaseTracker()
+                obtainTracker(ev)
+                return false
             }
             MotionEvent.ACTION_MOVE -> {
-                val dy = ev.rawY - downY
-                if (!dragging && dy > dpF(6)) dragging = true
-                if (dragging) {
-                    card.translationY = dy.coerceAtLeast(0f)
+                obtainTracker(ev)
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                if (canDragDown() && dy > touchSlop && dy > abs(dx) * 1.15f) {
+                    dragging = true
+                    dragStartRawY = ev.rawY
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
                 }
-                true
+                return false
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (ev.actionMasked == MotionEvent.ACTION_UP && dragging && card.translationY > dpF(70)) {
-                    onDismiss()
-                } else {
-                    card.animate().translationY(0f).setDuration(150).start()
-                }
                 dragging = false
-                true
+                startedOnHandle = false
+                releaseTracker()
+                return false
             }
-            else -> false
         }
+        return super.onInterceptTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                dragStartRawY = ev.rawY
+                dragging = false
+                startedOnHandle = isPointInHandle(ev.rawX, ev.rawY)
+                releaseTracker()
+                obtainTracker(ev)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                obtainTracker(ev)
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                if (!dragging && canDragDown() && dy > touchSlop && dy > abs(dx) * 1.15f) {
+                    dragging = true
+                    dragStartRawY = ev.rawY
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (dragging) {
+                    translationY = (ev.rawY - dragStartRawY).coerceAtLeast(0f)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                obtainTracker(ev)
+                velocityTracker?.computeCurrentVelocity(1000)
+                val vy = velocityTracker?.yVelocity ?: 0f
+                val shouldDismiss = ev.actionMasked == MotionEvent.ACTION_UP && dragging && (
+                    translationY > 70f * density ||
+                        (vy > 600f * density && translationY > 14f * density)
+                )
+                releaseTracker()
+                dragging = false
+                startedOnHandle = false
+                if (shouldDismiss) {
+                    onDismiss?.invoke()
+                } else if (translationY > 0f) {
+                    animate().translationY(0f).setDuration(160)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+                return true
+            }
+        }
+        return true
     }
 }
 
@@ -194,7 +312,7 @@ internal fun MainActivity.showDarkCenterInputDialog(
         text = negativeLabel
         textSize = 14.5f
         setTextColor(muted)
-        background = rounded(Color.argb(0x38, 0x36, 0x3C, 0x5F), 11)
+        background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
         setPadding(dp(16), dp(10), dp(16), dp(10))
         setOnClickListener { dismissActiveSheet() }
     })
@@ -203,7 +321,7 @@ internal fun MainActivity.showDarkCenterInputDialog(
         textSize = 14.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
-        background = rounded(accent, 11)
+        background = rounded(themePalette.accentColor, 11)
         setPadding(dp(20), dp(10), dp(20), dp(10))
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
         setOnClickListener { submit() }
@@ -222,16 +340,15 @@ internal fun MainActivity.showBottomSheet(content: View) {
         alpha = 0f
         setOnClickListener { dismissActiveSheet() }
     }
-    val card = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+    val card = BottomSheetCardLayout(this).apply {
         background = sheetCardBackground()
-        setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(lastBottomInset, lastImeInset))
-        setOnTouchListener { _, _ -> true }
+        setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(lastBottomInset, lastImeInset))
+        onDismiss = { dismissActiveSheet() }
     }
     val handle = sheetHandleView()
+    card.handleArea = handle
     card.addView(handle)
     card.addView(content)
-    installSheetSwipeDismiss(handle, card) { dismissActiveSheet() }
 
     overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
         gravity = Gravity.BOTTOM
@@ -285,7 +402,7 @@ internal fun MainActivity.showDarkDialog(
             })
         }
         if (positiveLabel != null) {
-            val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else accent
+            val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else themePalette.accentColor
             btnRow.addView(TextView(this).apply {
                 text = positiveLabel
                 textSize = 14.5f
@@ -316,9 +433,10 @@ internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>,
         ellipsize = TextUtils.TruncateAt.END
         setPadding(dp(4), 0, dp(4), dp(12))
     })
+    val palette = themePalette
     val group = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(Color.argb(0x45, 0x36, 0x3C, 0x5F), 14)
+        background = rounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x62), 14)
     }
     items.forEachIndexed { idx, label ->
         val isDanger = label.contains("削除") || label.contains("消去")
@@ -510,9 +628,9 @@ internal fun MainActivity.showUndoSnackbar(message: String, actionLabel: String 
         text = actionLabel
         textSize = 13.5f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(accent)
+        setTextColor(themePalette.accentColor)
         setPadding(dp(10), dp(4), dp(10), dp(4))
-        background = rounded(Color.argb(0x28, 0x5B, 0x8C, 0xFF), 8)
+        background = rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x28), 8)
         setOnClickListener {
             hapticTick(this)
             dismissUndoSnackbar()
