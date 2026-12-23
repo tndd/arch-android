@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
@@ -9,6 +12,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -53,6 +57,9 @@ internal class DragDropState {
     var favSlotRects: List<Rect> = emptyList()
     var favFromIdx: Int? = null
     var favInsertIdx: Int? = null
+    var favBaseHeight: Int = 0
+    var favExpandedExtraRows: Int = 0
+    var favHeightAnimator: ValueAnimator? = null
 
     var shelfSlotViews: List<View> = emptyList()
     var shelfSlotRects: List<Rect> = emptyList()
@@ -158,6 +165,8 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     drag.favSlotRects = rects
     drag.favFromIdx = from
     drag.favInsertIdx = null
+    drag.favBaseHeight = if (isFavBoxInitialized()) favBox.height else 0
+    drag.favExpandedExtraRows = 0
 }
 
 internal fun MainActivity.captureShelfSlots(dragged: TabData?) {
@@ -165,7 +174,7 @@ internal fun MainActivity.captureShelfSlots(dragged: TabData?) {
     val rects = mutableListOf<Rect>()
     var from: Int? = null
     if (isPinnedBoxInitialized()) {
-        val pinned = space.tabs.filter { it.pinned }
+        val pinned = space.tabs.filter { it.pinned && !state.isFavoriteUrl(it.url) }
         val count = minOf(pinnedBox.childCount, pinned.size)
         for (i in 0 until count) {
             val v = pinnedBox.getChildAt(i)
@@ -275,6 +284,17 @@ private fun resetSlotDisplacement(views: List<View>, immediate: Boolean) {
 }
 
 internal fun MainActivity.resetAllDisplacements() {
+    drag.favHeightAnimator?.cancel()
+    drag.favHeightAnimator = null
+    drag.favBaseHeight = 0
+    drag.favExpandedExtraRows = 0
+    if (isFavBoxInitialized()) {
+        val lp = favBox.layoutParams
+        if (lp != null && lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            favBox.layoutParams = lp
+        }
+    }
     resetSlotDisplacement(drag.favSlotViews, immediate = true)
     resetSlotDisplacement(drag.shelfSlotViews, immediate = true)
     resetSlotDisplacement(drag.flowSlotViews, immediate = true)
@@ -284,6 +304,48 @@ internal fun MainActivity.resetAllDisplacements() {
     drag.shelfFromIdx = null; drag.shelfInsertIdx = null
     drag.flowSlotViews = emptyList(); drag.flowSlotRects = emptyList()
     drag.flowSlotTabs = emptyList(); drag.flowFromIdx = null; drag.flowInsertIdx = null
+}
+
+private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
+    if (!isFavBoxInitialized() || drag.favBaseHeight <= 0) return
+    val currentCount = drag.favSlotViews.size
+    val currentRows = maxOf(2, (currentCount + 1) / 2)
+    val willAddItem = drag.favFromIdx == null && nextFav != null
+    val neededRows = if (willAddItem) maxOf(2, (currentCount + 2) / 2) else currentRows
+    val extraRows = (neededRows - currentRows).coerceAtLeast(0)
+    if (extraRows == drag.favExpandedExtraRows) return
+    drag.favExpandedExtraRows = extraRows
+    drag.favHeightAnimator?.cancel()
+    val rowStride = (drag.favSlotRects.firstOrNull()?.height() ?: dp(64)) + dp(11)
+    val targetH = drag.favBaseHeight + extraRows * rowStride
+    val startH = favBox.height
+    if (startH == targetH) {
+        val lp = favBox.layoutParams
+        if (lp != null) {
+            lp.height = if (extraRows == 0) ViewGroup.LayoutParams.WRAP_CONTENT else targetH
+            favBox.layoutParams = lp
+        }
+        return
+    }
+    val anim = ValueAnimator.ofInt(startH, targetH).apply {
+        duration = 140L
+        addUpdateListener { va ->
+            val lp = favBox.layoutParams ?: return@addUpdateListener
+            lp.height = va.animatedValue as Int
+            favBox.layoutParams = lp
+        }
+        addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (drag.favHeightAnimator === animation && extraRows == 0) {
+                    val lp = favBox.layoutParams ?: return
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    favBox.layoutParams = lp
+                }
+            }
+        })
+    }
+    drag.favHeightAnimator = anim
+    anim.start()
 }
 
 private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
@@ -338,6 +400,7 @@ internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) 
     if (nextFav != drag.favInsertIdx) {
         if (drag.favInsertIdx != null && nextFav != null) hapticTick(favBox)
         drag.favInsertIdx = nextFav
+        updateFavGridExpansion(nextFav)
         applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
     }
     val nextShelf = shelfInsertIndexAt(rawX, rawY)
