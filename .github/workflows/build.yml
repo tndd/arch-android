@@ -12,14 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       # Restore the project's shared debug keystore from a secret so the
       # CI build is signed with the same key as the manual builds and
@@ -51,7 +51,7 @@ jobs:
           done
           [ "$ok" = 1 ]
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arch-proto-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: arch-proto-debug-apk
           path: apk
@@ -112,16 +112,16 @@ jobs:
   # stays with the real device.
   gestures:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Restore signing keystore
         env:
@@ -158,36 +158,18 @@ jobs:
           # AGP/UTP combination — its services APK was not installed
           # and its shell executor aborted.)
           # Every line below is its own `sh -c` (the runner executes
-          # the script line by line), so each check is a single line;
-          # the final line is the verdict gate over all nine logs.
+          # the script line by line), so the per-test loop lives in
+          # scripts/run-gesture-tests.sh (which also fails if a @Test
+          # in GestureJourneyTest.kt is missing from its list).
           script: |
             for i in 1 2 3; do ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace && break; sleep 30; done
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            mkdir -p /tmp/gt
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#pageSwipes_summonSidebar_and_newTabOnce ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t1.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_reordersList ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t2.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoFavoritesGrid_registersFavorite_tabStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t3.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#favoriteDrag_ontoList_movesToTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t4.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#rowSwipes_revealButtons_pinAndArchive ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t5.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#pillSwipe_opensHistoryPage ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t6.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tabDrag_ontoShelf_stocksTab ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t7.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#tileDrag_ontoShelf_stocksTile_tileConsumed ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t8.log
-            adb shell pm clear ai.muse.archproto
-            adb shell am instrument -w -r -e class ai.muse.archproto.GestureJourneyTest#stockDrag_ontoGrid_registersTile_stockStays ai.muse.archproto.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/gt/t9.log
-            for f in /tmp/gt/t1.log /tmp/gt/t2.log /tmp/gt/t3.log /tmp/gt/t4.log /tmp/gt/t5.log /tmp/gt/t6.log /tmp/gt/t7.log /tmp/gt/t8.log /tmp/gt/t9.log; do grep -q "OK (" "$f" || { echo "GESTURE TEST FAILED OR INCOMPLETE: $f"; cat "$f"; exit 1; }; done; echo "ALL GESTURE TESTS PASSED"
+            bash scripts/run-gesture-tests.sh /tmp/gt
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gesture-test-reports
           path: /tmp/gt/
@@ -204,7 +186,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: arch-proto-debug-apk
           path: apk
