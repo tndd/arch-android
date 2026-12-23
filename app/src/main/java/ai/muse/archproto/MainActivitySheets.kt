@@ -1,0 +1,469 @@
+package ai.muse.archproto
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+// ---- Unified custom bottom sheets, popups & space management dialogs -------
+
+private val SPACE_COLOR_CHOICES = listOf(
+    Color.rgb(0x5B, 0x8C, 0xFF), Color.rgb(0x7C, 0x5C, 0xFF),
+    Color.rgb(0xFF, 0x7A, 0x59), Color.rgb(0x3E, 0xCF, 0x8E),
+    Color.rgb(0xFF, 0xC2, 0x4B), Color.rgb(0xFF, 0x5C, 0x8A)
+)
+
+internal fun MainActivity.sheetCardBackground(): GradientDrawable = GradientDrawable().apply {
+    setColor(sbBg)
+    val r = dpF(22)
+    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+    setStroke(dp(1), Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+}
+
+internal fun MainActivity.centerPopupCardBackground(): GradientDrawable = GradientDrawable().apply {
+    setColor(sbBg)
+    cornerRadius = dpF(22)
+    setStroke(dp(1), Color.argb(0x4A, 0xA3, 0xA8, 0xC2))
+}
+
+internal fun MainActivity.sheetHandleView(): View = View(this).apply {
+    background = rounded(Color.argb(0x66, 0xA3, 0xA8, 0xC2), 3)
+    layoutParams = LinearLayout.LayoutParams(dp(38), dp(4)).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        topMargin = dp(2)
+        bottomMargin = dp(14)
+    }
+}
+
+/** Attach downward drag-to-dismiss to a bottom sheet card. */
+internal fun MainActivity.installSheetSwipeDismiss(handleArea: View, card: View, onDismiss: () -> Unit) {
+    var downY = 0f
+    var dragging = false
+    handleArea.setOnTouchListener { _, ev ->
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downY = ev.rawY; dragging = false; true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = ev.rawY - downY
+                if (!dragging && dy > dpF(6)) dragging = true
+                if (dragging) {
+                    card.translationY = dy.coerceAtLeast(0f)
+                }
+                true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (ev.actionMasked == MotionEvent.ACTION_UP && dragging && card.translationY > dpF(70)) {
+                    onDismiss()
+                } else {
+                    card.animate().translationY(0f).setDuration(150).start()
+                }
+                dragging = false
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+internal fun MainActivity.dismissActiveSheet() {
+    val overlay = activeSheetOverlay ?: return
+    val card = activeSheetCard
+    val centered = activeSheetIsCentered
+    activeSheetOverlay = null
+    activeSheetCard = null
+    activeSheetIsCentered = false
+    hideKeyboard()
+    overlay.animate().alpha(0f).setDuration(150).start()
+    if (card != null) {
+        if (centered) {
+            card.animate().scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(150)
+                .withEndAction { root.removeView(overlay) }
+                .start()
+        } else {
+            val h = card.height.toFloat().coerceAtLeast(dpF(260))
+            card.animate().translationY(h).setDuration(180)
+                .withEndAction { root.removeView(overlay) }
+                .start()
+        }
+    } else {
+        root.removeView(overlay)
+    }
+}
+
+internal fun MainActivity.showCenterPopup(content: View) {
+    dismissActiveSheet()
+    val overlay = FrameLayout(this).apply {
+        setBackgroundColor(Color.argb(0xA6, 8, 9, 22))
+        elevation = dpF(28)
+        alpha = 0f
+        setPadding(0, lastTopInset, 0, maxOf(lastBottomInset, lastImeInset))
+        setOnClickListener { dismissActiveSheet() }
+    }
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = centerPopupCardBackground()
+        elevation = dpF(18)
+        setPadding(dp(22), dp(20), dp(22), dp(18))
+        setOnTouchListener { _, _ -> true }
+        alpha = 0f
+        scaleX = 0.92f
+        scaleY = 0.92f
+    }
+    card.addView(content)
+
+    overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
+        gravity = Gravity.CENTER
+        leftMargin = dp(28)
+        rightMargin = dp(28)
+    })
+    root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+    activeSheetOverlay = overlay
+    activeSheetCard = card
+    activeSheetIsCentered = true
+
+    overlay.animate().alpha(1f).setDuration(170).start()
+    card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
+        .setInterpolator(DecelerateInterpolator())
+        .start()
+}
+
+internal fun MainActivity.showDarkCenterInputDialog(
+    title: String,
+    hintText: String,
+    initial: String = "",
+    positiveLabel: String = "保存",
+    negativeLabel: String = "キャンセル",
+    selectAllOnFocus: Boolean = false,
+    onPositive: (String) -> Unit
+) {
+    val input = darkDialogInput(hintText, initial).apply {
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        if (selectAllOnFocus && initial.isNotEmpty()) {
+            selectAll()
+        }
+    }
+    val submit = {
+        val value = input.text.toString().trim()
+        dismissActiveSheet()
+        onPositive(value)
+    }
+    input.setOnEditorActionListener { _, actionId, event ->
+        if (actionId == EditorInfo.IME_ACTION_DONE ||
+            (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+        ) {
+            submit()
+            true
+        } else {
+            false
+        }
+    }
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(TextView(this).apply {
+        text = title
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(textMain)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(0, 0, 0, dp(14))
+    })
+    box.addView(input)
+    val btnRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+        setPadding(0, dp(18), 0, 0)
+    }
+    btnRow.addView(TextView(this).apply {
+        text = negativeLabel
+        textSize = 14.5f
+        setTextColor(muted)
+        background = rounded(Color.argb(0x38, 0x36, 0x3C, 0x5F), 11)
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setOnClickListener { dismissActiveSheet() }
+    })
+    btnRow.addView(TextView(this).apply {
+        text = positiveLabel
+        textSize = 14.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = rounded(accent, 11)
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
+        setOnClickListener { submit() }
+    })
+    box.addView(btnRow)
+    showCenterPopup(box)
+    showKeyboard(input)
+}
+
+internal fun MainActivity.showBottomSheet(content: View) {
+    dismissActiveSheet()
+    activeSheetIsCentered = false
+    val overlay = FrameLayout(this).apply {
+        setBackgroundColor(Color.argb(0x99, 8, 9, 22))
+        elevation = dpF(28)
+        alpha = 0f
+        setOnClickListener { dismissActiveSheet() }
+    }
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = sheetCardBackground()
+        setPadding(dp(20), dp(10), dp(20), dp(18) + maxOf(lastBottomInset, lastImeInset))
+        setOnTouchListener { _, _ -> true }
+    }
+    val handle = sheetHandleView()
+    card.addView(handle)
+    card.addView(content)
+    installSheetSwipeDismiss(handle, card) { dismissActiveSheet() }
+
+    overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
+        gravity = Gravity.BOTTOM
+    })
+    root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+    activeSheetOverlay = overlay
+    activeSheetCard = card
+
+    card.translationY = dpF(360)
+    overlay.animate().alpha(1f).setDuration(180).start()
+    card.post {
+        card.translationY = card.height.toFloat().coerceAtLeast(dpF(220))
+        card.animate().translationY(0f).setDuration(220)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+}
+
+internal fun MainActivity.showDarkDialog(
+    title: String,
+    body: View,
+    positiveLabel: String? = null,
+    negativeLabel: String? = "キャンセル",
+    danger: Boolean = false,
+    onPositive: (() -> Unit)? = null
+) {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(TextView(this).apply {
+        text = title
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(textMain)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(0, 0, 0, dp(14))
+    })
+    box.addView(body)
+    if (positiveLabel != null || negativeLabel != null) {
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(18), 0, 0)
+        }
+        if (negativeLabel != null) {
+            btnRow.addView(TextView(this).apply {
+                text = negativeLabel
+                textSize = 14.5f
+                setTextColor(muted)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                setOnClickListener { dismissActiveSheet() }
+            })
+        }
+        if (positiveLabel != null) {
+            val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else accent
+            btnRow.addView(TextView(this).apply {
+                text = positiveLabel
+                textSize = 14.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                background = rounded(bgCol, 11)
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
+                setOnClickListener {
+                    dismissActiveSheet()
+                    onPositive?.invoke()
+                }
+            })
+        }
+        box.addView(btnRow)
+    }
+    showBottomSheet(box)
+}
+
+internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(TextView(this).apply {
+        text = title
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(muted)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(4), 0, dp(4), dp(12))
+    })
+    val group = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(Color.argb(0x45, 0x36, 0x3C, 0x5F), 14)
+    }
+    items.forEachIndexed { idx, label ->
+        val isDanger = label.contains("削除") || label.contains("消去")
+        if (idx > 0) {
+            group.addView(View(this).apply {
+                setBackgroundColor(Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+                layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+                    leftMargin = dp(14)
+                    rightMargin = dp(14)
+                }
+            })
+        }
+        group.addView(TextView(this).apply {
+            text = label
+            textSize = 15.5f
+            setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setOnClickListener {
+                dismissActiveSheet()
+                onSelect(idx)
+            }
+        })
+    }
+    box.addView(group)
+    showBottomSheet(box)
+}
+
+internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""): EditText =
+    EditText(this).apply {
+        setText(initial)
+        setSelection(initial.length)
+        hint = hintText
+        isSingleLine = true
+        textSize = 15f
+        setTextColor(textMain)
+        setHintTextColor(muted)
+        background = rounded(tile, 11)
+        setPadding(dp(14), dp(11), dp(14), dp(11))
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+    }
+
+internal fun MainActivity.showSpaceManageMenu() {
+    val current = space
+    val items = mutableListOf("スペース名を変更")
+    if (state.spaces.size > 1) items += "このスペースを削除"
+    showDarkMenuDialog(current.name, items) { which ->
+        when (items[which]) {
+            "スペース名を変更" -> promptRenameSpace(current)
+            "このスペースを削除" -> confirmDeleteCurrentSpace(current)
+        }
+    }
+}
+
+internal fun MainActivity.promptRenameSpace(target: SpaceData) {
+    val input = darkDialogInput("スペース名", target.name)
+    showDarkDialog("スペース名を変更", input, positiveLabel = "保存") {
+        val name = input.text.toString().trim()
+        if (name.isNotEmpty()) {
+            target.name = name
+            saveState()
+            refreshSidebarDynamic()
+        }
+    }
+}
+
+internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
+    if (state.spaces.size <= 1) return
+    val msg = TextView(this).apply {
+        text = "「${target.name}」と中のタブを削除しますか？"
+        textSize = 14.5f
+        setTextColor(muted)
+    }
+    showDarkDialog("スペースを削除", msg, positiveLabel = "削除", danger = true) {
+        val idx = state.spaces.indexOf(target)
+        if (idx >= 0 && state.spaces.size > 1) {
+            target.tabs.forEach { destroyTabWebView(it.id) }
+            state.spaces.removeAt(idx)
+            val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
+            state.currentSpaceId = next.id
+            next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+            saveState()
+            refreshSidebarDynamic()
+        }
+    }
+}
+
+internal fun MainActivity.showSpaceChooser() {
+    val names = state.spaces.map {
+        if (it.id == state.currentSpaceId) "● ${it.name}" else "○ ${it.name}"
+    }
+    showDarkMenuDialog("スペース", names) { which ->
+        switchSpace(state.spaces[which])
+    }
+}
+
+internal fun MainActivity.switchSpace(target: SpaceData) {
+    if (target.id == state.currentSpaceId) return
+    state.currentSpaceId = target.id
+    target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+    saveState()
+    refreshSidebarDynamic()
+}
+
+internal fun MainActivity.promptNewSpace() {
+    var chosenColor = SPACE_COLOR_CHOICES[state.spaces.size % SPACE_COLOR_CHOICES.size]
+    val input = darkDialogInput("スペース名")
+    val colorRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(14), 0, 0)
+    }
+    val dots = mutableListOf<TextView>()
+    SPACE_COLOR_CHOICES.forEach { color ->
+        val dot = TextView(this).apply {
+            text = if (color == chosenColor) "●" else "○"
+            textSize = 24f
+            setTextColor(color)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            setOnClickListener {
+                chosenColor = color
+                dots.forEachIndexed { i, d -> d.text = if (SPACE_COLOR_CHOICES[i] == chosenColor) "●" else "○" }
+            }
+        }
+        dots += dot
+        colorRow.addView(dot)
+    }
+    val body = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(input)
+        addView(colorRow)
+    }
+    showDarkDialog("スペースを追加", body, positiveLabel = "作成") {
+        val name = input.text.toString().trim()
+            .ifEmpty { "Space ${state.spaces.size + 1}" }
+        val fresh = SpaceData(state.newId(), name, chosenColor)
+        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+        fresh.tabs += tab
+        fresh.activeTabId = tab.id
+        state.spaces += fresh
+        switchSpace(fresh)
+    }
+}
+
+internal fun MainActivity.promptDeleteSpace() {
+    val deletable = state.spaces.filter { it.id != state.currentSpaceId }
+    if (deletable.isEmpty()) return
+    showDarkMenuDialog("スペースを削除", deletable.map { it.name }) { which ->
+        deletable[which].tabs.forEach { destroyTabWebView(it.id) }
+        state.spaces.remove(deletable[which])
+        saveState()
+        refreshSidebarDynamic()
+    }
+}
