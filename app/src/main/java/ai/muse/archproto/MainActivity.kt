@@ -1715,7 +1715,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = folderPillBackground(folder.color)
-            setPadding(dp(12), 0, dp(14), 0)
+            setPadding(dp(18), 0, dp(21), 0)
             layoutParams = LinearLayout.LayoutParams(-2, dp(38))
         }
         pill.addView(GroupTriangleIconView(this, fg).apply {
@@ -2014,7 +2014,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = folderPillBackground(DEFAULT_FOLDER_COLOR)
-            setPadding(dp(12), 0, dp(14), 0)
+            setPadding(dp(18), 0, dp(21), 0)
             layoutParams = LinearLayout.LayoutParams(-2, dp(38))
         }
         pill.addView(GroupTriangleIconView(this, folderPillTextColor(DEFAULT_FOLDER_COLOR)).apply {
