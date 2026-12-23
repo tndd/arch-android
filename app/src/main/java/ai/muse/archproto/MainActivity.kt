@@ -277,6 +277,81 @@ class MainActivity : Activity() {
     private var uiReady = false
     private var startupCheckedInCreate = false
     private var pendingViewIntent = false
+    private var activeMediaTabId: Long = -1L
+    private var activeMediaPlaying: Boolean = false
+    private var notifPermissionRequested = false
+
+    private inner class MediaJsBridge(private val tabId: Long) {
+        @android.webkit.JavascriptInterface
+        fun onMediaState(
+            hasMedia: Boolean,
+            playing: Boolean,
+            title: String,
+            artist: String,
+            posSec: Long,
+            durSec: Long
+        ) {
+            runOnUiThread {
+                if (!::state.isInitialized || !state.backgroundPlayback) {
+                    if (activeMediaTabId == tabId) stopBackgroundMedia()
+                    return@runOnUiThread
+                }
+                if (hasMedia && playing) {
+                    activeMediaTabId = tabId
+                    activeMediaPlaying = true
+                    ensureNotificationPermissionForMedia()
+                    MediaPlaybackService.update(
+                        this@MainActivity,
+                        title = title,
+                        artist = artist,
+                        playing = true,
+                        positionMs = posSec * 1000L,
+                        durationMs = durSec * 1000L
+                    )
+                } else if (activeMediaTabId == tabId) {
+                    if (hasMedia) {
+                        activeMediaPlaying = false
+                        MediaPlaybackService.update(
+                            this@MainActivity,
+                            title = title,
+                            artist = artist,
+                            playing = false,
+                            positionMs = posSec * 1000L,
+                            durationMs = durSec * 1000L
+                        )
+                    } else {
+                        stopBackgroundMedia()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureNotificationPermissionForMedia() {
+        if (notifPermissionRequested || Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        notifPermissionRequested = true
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
+    }
+
+    internal fun stopBackgroundMedia() {
+        activeMediaTabId = -1L
+        activeMediaPlaying = false
+        MediaPlaybackService.stop(this)
+    }
+
+    private fun dispatchMediaCommand(cmd: String) {
+        val safeCmd = when {
+            cmd in setOf("play", "pause", "toggle", "stop") -> cmd
+            cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
+            else -> return
+        }
+        val targetWv = webViewPool[activeMediaTabId] ?: if (::webView.isInitialized) webView else null
+        targetWv?.evaluateJavascript("window.__archMediaControl && window.__archMediaControl('$safeCmd');", null)
+        if (safeCmd == "stop") stopBackgroundMedia()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -306,6 +381,7 @@ class MainActivity : Activity() {
     private fun startApp() {
         state = loadState()
         faviconCache = FaviconCache(this)
+        MediaPlaybackService.commandListener = { cmd -> runOnUiThread { dispatchMediaCommand(cmd) } }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(sbBg2)
@@ -616,9 +692,10 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun acquireWebViewForTab(tabId: Long): WebView {
         webViewPool[tabId]?.let { return it }
-        val wv = WebView(this).apply {
+        val wv = ArchWebView(this) { state.backgroundPlayback && activeMediaTabId == tabId }.apply {
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
@@ -684,6 +761,9 @@ class MainActivity : Activity() {
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
                     }
+                    if (state.backgroundPlayback) {
+                        view.evaluateJavascript(MediaBridge.script, null)
+                    }
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -691,12 +771,18 @@ class MainActivity : Activity() {
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
                     }
+                    if (state.backgroundPlayback) {
+                        view.evaluateJavascript(MediaBridge.script, null)
+                    }
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
                     if (isNewTabUrl(url)) return
                     if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
                         view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+                    }
+                    if (state.backgroundPlayback) {
+                        view.evaluateJavascript(MediaBridge.script, null)
                     }
                     findTabById(tabId)?.let { t ->
                         if (t.id == swipeGuardId && url != swipeGuardUrl) {
@@ -823,7 +909,9 @@ class MainActivity : Activity() {
 
     private fun evictOldWebViews(keepId: Long) {
         while (webViewPool.size > maxPooledWebViews) {
-            val oldest = webViewPool.entries.firstOrNull { it.key != keepId } ?: break
+            val oldest = webViewPool.entries.firstOrNull {
+                it.key != keepId && !(state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
+            } ?: break
             webViewPool.remove(oldest.key)
             webContainer.removeView(oldest.value)
             oldest.value.onPause()
@@ -832,6 +920,7 @@ class MainActivity : Activity() {
     }
 
     internal fun destroyTabWebView(tabId: Long) {
+        if (activeMediaTabId == tabId) stopBackgroundMedia()
         val wv = webViewPool.remove(tabId) ?: return
         suppressHistoryTabs.remove(tabId)
         webContainer.removeView(wv)
@@ -846,7 +935,10 @@ class MainActivity : Activity() {
         if (isNewTabUrl(tab.url)) {
             if (::webView.isInitialized) {
                 webView.visibility = View.GONE
-                webView.onPause()
+                val prevId = webViewPool.entries.firstOrNull { it.value === webView }?.key
+                if (!(state.backgroundPlayback && prevId == activeMediaTabId && activeMediaPlaying)) {
+                    webView.onPause()
+                }
             }
             showCommandBar(autoFocus = false)
             return
@@ -857,7 +949,10 @@ class MainActivity : Activity() {
         val target = acquireWebViewForTab(tab.id)
         if (prev != null && prev !== target) {
             prev.visibility = View.GONE
-            prev.onPause()
+            val prevId = webViewPool.entries.firstOrNull { it.value === prev }?.key
+            if (!(state.backgroundPlayback && prevId == activeMediaTabId && activeMediaPlaying)) {
+                prev.onPause()
+            }
         }
         webView = target
         target.visibility = View.VISIBLE
@@ -871,6 +966,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        MediaPlaybackService.commandListener = null
+        MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
         for (wv in webViewPool.values) {

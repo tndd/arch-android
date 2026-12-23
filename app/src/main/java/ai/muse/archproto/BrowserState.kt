@@ -66,6 +66,7 @@ class BrowserState(
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
+    var backgroundPlayback: Boolean = true,
     var autoCloseHours: Int = 24,
     var startupNewTabMinutes: Int = 15,
     var lastPausedAt: Long = 0L,
@@ -131,6 +132,7 @@ class BrowserState(
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
+        root.put("backgroundPlayback", backgroundPlayback)
         root.put("autoCloseHours", autoCloseHours)
         root.put("startupNewTabMinutes", startupNewTabMinutes)
         root.put("lastPausedAt", lastPausedAt)
@@ -313,6 +315,7 @@ class BrowserState(
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
+                    backgroundPlayback = root.optBoolean("backgroundPlayback", true),
                     autoCloseHours = closeHours,
                     startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15),
                     lastPausedAt = root.optLong("lastPausedAt", 0L),
