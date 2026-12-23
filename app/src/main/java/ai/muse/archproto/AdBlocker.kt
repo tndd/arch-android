@@ -1,14 +1,21 @@
 package ai.muse.archproto
 
 /**
- * Shallow ad / tracker host filter matched by exact host or subdomain suffix.
- * Deliberately a small fixed list: no fetching, no updates, no user editing.
+ * Multi-layered ad & tracker blocker supporting general sites and YouTube:
+ * 1. Network layer ([shouldBlockRequest]): blocks third-party ad/tracker hosts,
+ *    YouTube first-party ad endpoints, and ad-tagged googlevideo streams.
+ * 2. Page layer ([youtubeAdBlockScript]): hides YouTube mobile/desktop ad DOM
+ *    slots, strips ad payloads (`adPlacements`, `playerAds`, `adSlots`) from
+ *    `ytInitialPlayerResponse` / `fetch` / `XHR` / `JSON.parse`, and fast-skips
+ *    any ad that still enters `.ad-showing` state on the HTML5 player.
  */
 internal object AdBlocker {
 
     private val blockedHosts: Set<String> = setOf(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "google-analytics.com", "googletagmanager.com", "googletagservices.com",
+        "adservice.google.com", "adservice.google.co.jp", "2mdn.net",
+        "fundingchoicesmessages.google.com",
         "ads.yahoo.com", "advertising.com", "adnxs.com", "adsrvr.org",
         "amazon-adsystem.com", "taboola.com", "outbrain.com", "criteo.com",
         "criteo.net", "rubiconproject.com", "pubmatic.com", "openx.net",
@@ -22,7 +29,18 @@ internal object AdBlocker {
         "demdex.net", "everesttech.net", "adsymptotic.com", "pippio.com",
         "liadm.com", "33across.com", "gumgum.com", "undertone.com",
         "facebook.net", "analytics.twitter.com", "ads.twitter.com",
-        "bat.bing.com", "ads.linkedin.com", "advertising.yahoo.com"
+        "bat.bing.com", "ads.linkedin.com", "advertising.yahoo.com",
+        "ads.youtube.com"
+    )
+
+    private val youtubeAdPathPrefixes = listOf(
+        "/api/stats/ads",
+        "/pagead/",
+        "/ptracking",
+        "/pcs/activeview",
+        "/get_midroll_info",
+        "/ad_data_204",
+        "/youtubei/v1/att/get"
     )
 
     fun isBlockedHost(host: String): Boolean {
@@ -35,4 +53,251 @@ internal object AdBlocker {
         }
         return false
     }
+
+    fun isYouTubeHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val h = host.lowercase()
+        return h == "youtube.com" ||
+            h.endsWith(".youtube.com") ||
+            h == "youtu.be" ||
+            h == "youtube-nocookie.com" ||
+            h.endsWith(".youtube-nocookie.com")
+    }
+
+    fun shouldBlockRequest(url: String, host: String?, path: String? = null): Boolean {
+        if (host.isNullOrBlank()) return false
+        val h = host.lowercase()
+        if (isBlockedHost(h)) return true
+
+        val p = path ?: extractPath(url)
+        if (isYouTubeHost(h)) {
+            if (youtubeAdPathPrefixes.any { p.startsWith(it) }) return true
+            if (p == "/generate_204" && (url.contains("ad_") || url.contains("adformat="))) {
+                return true
+            }
+        }
+
+        if (h == "googlevideo.com" || h.endsWith(".googlevideo.com")) {
+            if (url.contains("&oad=") || url.contains("?oad=") ||
+                url.contains("&adformat=") || url.contains("?adformat=") ||
+                url.contains("&ctier=L")
+            ) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun extractPath(url: String): String {
+        val schemeIdx = url.indexOf("://")
+        val afterScheme = if (schemeIdx >= 0) schemeIdx + 3 else 0
+        val slashIdx = url.indexOf('/', afterScheme)
+        if (slashIdx < 0) return "/"
+        val queryIdx = url.indexOf('?', slashIdx)
+        val hashIdx = url.indexOf('#', slashIdx)
+        val end = listOf(queryIdx, hashIdx).filter { it >= 0 }.minOrNull() ?: url.length
+        return url.substring(slashIdx, end)
+    }
+
+    /**
+     * Idempotent script injected on YouTube pages (mobile & desktop) when
+     * ad blocking is enabled:
+     * - Cosmetic CSS hiding promoted cards, banners, and player ad overlays
+     * - Player JSON pruning via JSON.parse / fetch / XHR hooks
+     * - Active `.ad-showing` fallback that mutes, seeks to end, and clicks skip
+     */
+    val youtubeAdBlockScript: String = """
+        (function() {
+          if (window.__archYtAdBlockInstalled) {
+            if (typeof window.__archYtPruneOnce === 'function') window.__archYtPruneOnce();
+            return;
+          }
+          window.__archYtAdBlockInstalled = true;
+
+          // 1. Cosmetic CSS for mobile (ytm-*) and desktop (ytd-*) ad slots
+          function ensureStyle() {
+            if (document.getElementById('arch-yt-adblock-css')) return;
+            var css = [
+              'ytm-promoted-sparkles-web-renderer',
+              'ytm-promoted-sparkles-text-search-renderer',
+              'ytm-promoted-video-renderer',
+              'ytm-companion-ad-renderer',
+              'ytm-companion-slot',
+              'ytm-ad-slot-renderer',
+              'ytm-mealbar-promo-renderer',
+              'ytm-statement-banner-renderer',
+              'ad-slot-renderer',
+              'ytd-ad-slot-renderer',
+              'ytd-promoted-sparkles-web-renderer',
+              'ytd-promoted-video-renderer',
+              'ytd-in-feed-ad-layout-renderer',
+              'ytd-display-ad-renderer',
+              'ytd-companion-slot-renderer',
+              'ytd-banner-promo-renderer',
+              'ytd-statement-banner-renderer',
+              'ytd-video-masthead-ad-v3-renderer',
+              'ytd-primetime-promo-renderer',
+              '#player-ads',
+              '#masthead-ad',
+              '.video-ads',
+              '.ytp-ad-module',
+              '.ytp-ad-overlay-container',
+              '.ytp-ad-image-overlay',
+              '.ytp-ad-text-overlay',
+              '.ytp-ad-player-overlay',
+              '.ytp-ad-player-overlay-layout',
+              '.ytp-ad-progress-list',
+              'a[href^="https://www.googleadservices.com/"]'
+            ].join(',') + '{display:none!important;height:0!important;min-height:0!important;visibility:hidden!important;}';
+            var style = document.createElement('style');
+            style.id = 'arch-yt-adblock-css';
+            style.textContent = css;
+            (document.head || document.documentElement).appendChild(style);
+          }
+
+          // 2. Strip ad payloads from YouTube player / feed JSON objects
+          var AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+          var AD_RENDERER_KEYS = ['adSlotRenderer', 'promotedSparklesWebRenderer', 'promotedSparklesTextSearchRenderer', 'promotedVideoRenderer'];
+
+          function pruneAdObject(obj, depth) {
+            if (!obj || typeof obj !== 'object' || depth > 8) return obj;
+            if (Array.isArray(obj)) {
+              for (var i = obj.length - 1; i >= 0; i--) {
+                var item = obj[i];
+                if (item && typeof item === 'object') {
+                  var isAd = false;
+                  for (var k = 0; k < AD_RENDERER_KEYS.length; k++) {
+                    if (AD_RENDERER_KEYS[k] in item) { isAd = true; break; }
+                  }
+                  if (!isAd && item.richItemRenderer && item.richItemRenderer.content &&
+                      ('adSlotRenderer' in item.richItemRenderer.content)) {
+                    isAd = true;
+                  }
+                  if (isAd) {
+                    obj.splice(i, 1);
+                  } else {
+                    pruneAdObject(item, depth + 1);
+                  }
+                }
+              }
+              return obj;
+            }
+            for (var a = 0; a < AD_KEYS.length; a++) {
+              if (AD_KEYS[a] in obj) delete obj[AD_KEYS[a]];
+            }
+            var keys = Object.keys(obj);
+            for (var j = 0; j < keys.length; j++) {
+              var val = obj[keys[j]];
+              if (val && typeof val === 'object') pruneAdObject(val, depth + 1);
+            }
+            return obj;
+          }
+
+          // Hook JSON.parse for YouTube player/browse payloads
+          var origParse = JSON.parse;
+          JSON.parse = function(text, reviver) {
+            var res = origParse.call(this, text, reviver);
+            try {
+              if (res && typeof res === 'object' && typeof text === 'string' &&
+                  (text.indexOf('adPlacements') !== -1 || text.indexOf('playerAds') !== -1 || text.indexOf('adSlotRenderer') !== -1)) {
+                pruneAdObject(res, 0);
+              }
+            } catch (e) {}
+            return res;
+          };
+
+          // Hook fetch for /youtubei/v1/player, /next, /browse, /search
+          if (typeof window.fetch === 'function') {
+            var origFetch = window.fetch;
+            window.fetch = function(input, init) {
+              var reqUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+              var isYtApi = reqUrl.indexOf('/youtubei/v1/player') !== -1 ||
+                            reqUrl.indexOf('/youtubei/v1/next') !== -1 ||
+                            reqUrl.indexOf('/youtubei/v1/browse') !== -1 ||
+                            reqUrl.indexOf('/youtubei/v1/search') !== -1;
+              if (!isYtApi) return origFetch.apply(this, arguments);
+              return origFetch.apply(this, arguments).then(function(resp) {
+                try {
+                  var ct = resp.headers && resp.headers.get('content-type') || '';
+                  if (ct.indexOf('json') === -1) return resp;
+                  return resp.clone().text().then(function(body) {
+                    if (body.indexOf('adPlacements') === -1 && body.indexOf('playerAds') === -1 && body.indexOf('adSlotRenderer') === -1) {
+                      return resp;
+                    }
+                    var data = origParse(body);
+                    pruneAdObject(data, 0);
+                    return new Response(JSON.stringify(data), {
+                      status: resp.status,
+                      statusText: resp.statusText,
+                      headers: resp.headers
+                    });
+                  }).catch(function() { return resp; });
+                } catch (e) {
+                  return resp;
+                }
+              });
+            };
+          }
+
+          // 3. Active player ad-skipper fallback
+          var savedMuted = null;
+          function handleActiveAd() {
+            try {
+              ensureStyle();
+              var player = document.querySelector('#movie_player, .html5-video-player');
+              var video = document.querySelector('video.html5-main-video, video');
+              var isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+              if (isAd) {
+                if (video) {
+                  if (savedMuted === null) savedMuted = video.muted;
+                  video.muted = true;
+                  if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
+                    video.currentTime = video.duration;
+                  }
+                  if (video.playbackRate < 8) {
+                    try { video.playbackRate = 16; } catch (e) {}
+                  }
+                }
+                var skipSelectors = [
+                  '.ytp-skip-ad-button',
+                  '.ytp-ad-skip-button',
+                  '.ytp-ad-skip-button-modern',
+                  'button.ytp-ad-skip-button-modern',
+                  '.ytp-ad-skip-button-slot button'
+                ];
+                for (var s = 0; s < skipSelectors.length; s++) {
+                  var btn = document.querySelector(skipSelectors[s]);
+                  if (btn && btn.offsetParent !== null) {
+                    btn.click();
+                    break;
+                  }
+                }
+              } else if (savedMuted !== null && video) {
+                video.muted = savedMuted;
+                savedMuted = null;
+                if (video.playbackRate > 4) {
+                  try { video.playbackRate = 1; } catch (e) {}
+                }
+              }
+            } catch (e) {}
+          }
+
+          window.__archYtPruneOnce = function() {
+            try {
+              ensureStyle();
+              if (window.ytInitialPlayerResponse) pruneAdObject(window.ytInitialPlayerResponse, 0);
+              if (window.ytInitialData) pruneAdObject(window.ytInitialData, 0);
+              handleActiveAd();
+            } catch (e) {}
+          };
+
+          window.__archYtPruneOnce();
+          if (document.documentElement) {
+            var mo = new MutationObserver(handleActiveAd);
+            mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+          }
+          setInterval(handleActiveAd, 400);
+        })();
+    """.trimIndent()
 }

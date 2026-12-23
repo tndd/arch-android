@@ -669,8 +669,8 @@ class MainActivity : Activity() {
                     request: WebResourceRequest
                 ): WebResourceResponse? {
                     if (state.adBlock && !request.isForMainFrame) {
-                        val host = request.url.host
-                        if (host != null && AdBlocker.isBlockedHost(host)) {
+                        val uri = request.url
+                        if (AdBlocker.shouldBlockRequest(uri.toString(), uri.host, uri.path)) {
                             return WebResourceResponse(
                                 "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
                             )
@@ -679,8 +679,25 @@ class MainActivity : Activity() {
                     return null
                 }
 
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
+                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+                    }
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
+                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+                    }
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     if (isNewTabUrl(url)) return
+                    if (state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
+                        view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+                    }
                     findTabById(tabId)?.let { t ->
                         if (t.id == swipeGuardId && url != swipeGuardUrl) {
                             swipeGuardId = -1L
