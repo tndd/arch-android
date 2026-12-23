@@ -3198,7 +3198,7 @@ class MainActivity : Activity() {
     // single literal height everywhere there is nothing left for a
     // parent's measurement pass to stretch, so the buttons' height
     // equals the row's height by construction.
-    private val tabRowH: Int get() = dp(50)
+    private val tabRowH: Int get() = dp(TAB_ROW_HEIGHT_DP)
 
     /**
      * A tab row with swipe actions (v5; left side changed in v8):
@@ -3255,56 +3255,74 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
         }
-        val rightActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.INVISIBLE
-            addView(swipeActionButton(
-                ArchiveBoxIconView(Color.WHITE),
-                roundedSide(archiveRed, 12, 0, 0, 12),
-                "アーカイブ",
-                rightMarginDp = 2
-            ) {
-                archiveTab(tab)
-            })
-            addView(swipeActionButton(
-                PencilIconView(Color.WHITE),
-                roundedSide(renameSlate, 0, 12, 12, 0),
-                "名前を変更"
-            ) {
+        val rightActions = buildRightSwipeActions(
+            onArchive = { archiveTab(tab) },
+            onRename = {
                 closeSwipeRow(row)
                 promptRenameTab(tab)
-            })
-        }
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
+            }
+        )
+        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.END
         })
         val isFav = state.favorites.any { it.url == tab.url }
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.INVISIBLE
-            addView(swipeActionButton(
-                BookmarkIconView(Color.WHITE, tab.pinned),
-                roundedSide(pinBlue, 12, 0, 0, 12),
-                if (tab.pinned) "ストックを外す" else "ストック",
-                rightMarginDp = 2
-            ) {
-                togglePin(tab)
-            })
-            addView(swipeActionButton(
-                Grid2x2IconView(Color.WHITE, isFav),
-                roundedSide(favGold, 0, 12, 12, 0),
-                if (isFav) "グリッドから外す" else "グリッド"
-            ) {
-                toggleFavorite(tab)
-            })
-        }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
+        val actions = buildLeftSwipeActions(
+            isPinned = tab.pinned,
+            isFav = isFav,
+            onPin = { togglePin(tab) },
+            onFav = { toggleFavorite(tab) }
+        )
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.START
         })
         wrap.addView(row, FrameLayout.LayoutParams(-1, tabRowH))
-        installRowSwipe(row, tab, dp(126))
+        installRowSwipe(row, tab, dp(SWIPE_REVEAL_OFFSET_DP))
         tabRowWraps[tab.id] = wrap
         return wrap
+    }
+
+    private fun buildRightSwipeActions(
+        onArchive: () -> Unit,
+        onRename: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        visibility = View.INVISIBLE
+        addView(swipeActionButton(
+            ArchiveBoxIconView(Color.WHITE),
+            roundedSide(archiveRed, 12, 0, 0, 12),
+            SWIPE_DESC_ARCHIVE,
+            rightMarginDp = SWIPE_ACTION_GAP_DP,
+            onClick = onArchive
+        ))
+        addView(swipeActionButton(
+            PencilIconView(Color.WHITE),
+            roundedSide(renameSlate, 0, 12, 12, 0),
+            SWIPE_DESC_RENAME,
+            onClick = onRename
+        ))
+    }
+
+    private fun buildLeftSwipeActions(
+        isPinned: Boolean,
+        isFav: Boolean,
+        onPin: () -> Unit,
+        onFav: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        visibility = View.INVISIBLE
+        addView(swipeActionButton(
+            BookmarkIconView(Color.WHITE, isPinned),
+            roundedSide(pinBlue, 12, 0, 0, 12),
+            if (isPinned) SWIPE_DESC_UNSTOCK else SWIPE_DESC_STOCK,
+            rightMarginDp = SWIPE_ACTION_GAP_DP,
+            onClick = onPin
+        ))
+        addView(swipeActionButton(
+            Grid2x2IconView(Color.WHITE, isFav),
+            roundedSide(favGold, 0, 12, 12, 0),
+            if (isFav) SWIPE_DESC_UNGRID else SWIPE_DESC_GRID,
+            onClick = onFav
+        ))
     }
 
     private fun swipeActionButton(
@@ -3317,7 +3335,7 @@ class MainActivity : Activity() {
         val box = FrameLayout(this).apply {
             background = bg
             contentDescription = description
-            layoutParams = LinearLayout.LayoutParams(dp(58), tabRowH).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(SWIPE_ACTION_BUTTON_WIDTH_DP), tabRowH).apply {
                 if (rightMarginDp > 0) rightMargin = dp(rightMarginDp)
             }
             setOnClickListener { onClick() }
@@ -3358,10 +3376,25 @@ class MainActivity : Activity() {
     }
 
     private fun closeSwipeRow(v: View) {
-        v.animate().translationX(0f).setDuration(160)
+        v.animate().translationX(0f).setDuration(SWIPE_ANIM_DURATION_MS)
             .withEndAction { setRowSwipeLayersVisible(v, false) }
             .start()
         if (openSwipeView === v) openSwipeView = null
+    }
+
+    private fun settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
+        val tx = face.translationX
+        when {
+            tx > revealW * SWIPE_SNAP_THRESHOLD_RATIO -> {
+                face.animate().translationX(revealW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
+                openSwipeView = face
+            }
+            tx < -archiveW * SWIPE_SNAP_THRESHOLD_RATIO -> {
+                face.animate().translationX(-archiveW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
+                openSwipeView = face
+            }
+            else -> closeSwipeRow(face)
+        }
     }
 
     /**
@@ -3379,7 +3412,7 @@ class MainActivity : Activity() {
      * opens the tab menu the long-press used to open directly.
      */
     private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
-        val archiveW = dp(126)
+        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
@@ -3394,20 +3427,7 @@ class MainActivity : Activity() {
             }
             armed = false
         }
-        fun swipeEnd() {
-            val tx = content.translationX
-            when {
-                tx > revealW * 0.45f -> {
-                    content.animate().translationX(revealW.toFloat()).setDuration(160).start()
-                    openSwipeView = content
-                }
-                tx < -archiveW * 0.45f -> {
-                    content.animate().translationX(-archiveW.toFloat()).setDuration(160).start()
-                    openSwipeView = content
-                }
-                else -> closeSwipeRow(content)
-            }
-        }
+        fun swipeEnd() = settleSwipeRow(content, revealW, archiveW)
 
         content.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
@@ -3729,52 +3749,26 @@ class MainActivity : Activity() {
         }
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
 
-        val rightActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.INVISIBLE
-            addView(swipeActionButton(
-                ArchiveBoxIconView(Color.WHITE),
-                roundedSide(archiveRed, 12, 0, 0, 12),
-                "アーカイブ",
-                rightMarginDp = 2
-            ) {
-                holder()?.tab?.let { archiveTab(it) }
-            })
-            addView(swipeActionButton(
-                PencilIconView(Color.WHITE),
-                roundedSide(renameSlate, 0, 12, 12, 0),
-                "名前を変更"
-            ) {
-                val h = holder() ?: return@swipeActionButton
-                val t = h.tab ?: return@swipeActionButton
+        val rightActions = buildRightSwipeActions(
+            onArchive = { holder()?.tab?.let { archiveTab(it) } },
+            onRename = {
+                val h = holder() ?: return@buildRightSwipeActions
+                val t = h.tab ?: return@buildRightSwipeActions
                 closeSwipeRow(h.face)
                 promptRenameTab(t)
-            })
-        }
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
+            }
+        )
+        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.END
         })
 
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.INVISIBLE
-            addView(swipeActionButton(
-                BookmarkIconView(Color.WHITE, false),
-                roundedSide(pinBlue, 12, 0, 0, 12),
-                "ストック",
-                rightMarginDp = 2
-            ) {
-                holder()?.tab?.let { togglePin(it) }
-            })
-            addView(swipeActionButton(
-                Grid2x2IconView(Color.WHITE, false),
-                roundedSide(favGold, 0, 12, 12, 0),
-                "グリッド"
-            ) {
-                holder()?.tab?.let { toggleFavorite(it) }
-            })
-        }
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
+        val actions = buildLeftSwipeActions(
+            isPinned = false,
+            isFav = false,
+            onPin = { holder()?.tab?.let { togglePin(it) } },
+            onFav = { holder()?.tab?.let { toggleFavorite(it) } }
+        )
+        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.START
         })
 
@@ -3829,8 +3823,8 @@ class MainActivity : Activity() {
      * just settles the swipe state.
      */
     private fun installTabRowTouch(face: View) {
-        val archiveW = dp(126)
-        val revealW = dp(126)
+        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
+        val revealW = dp(SWIPE_REVEAL_OFFSET_DP)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
@@ -3838,20 +3832,7 @@ class MainActivity : Activity() {
         var horizontal = false
         var dragging = false
 
-        fun swipeEnd() {
-            val tx = face.translationX
-            when {
-                tx > revealW * 0.45f -> {
-                    face.animate().translationX(revealW.toFloat()).setDuration(160).start()
-                    openSwipeView = face
-                }
-                tx < -archiveW * 0.45f -> {
-                    face.animate().translationX(-archiveW.toFloat()).setDuration(160).start()
-                    openSwipeView = face
-                }
-                else -> closeSwipeRow(face)
-            }
-        }
+        fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
 
         face.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
@@ -6936,5 +6917,22 @@ class MainActivity : Activity() {
                 openInActiveTab(item.url)
             }
         }
+    }
+
+    companion object {
+        const val TAB_ROW_HEIGHT_DP = 50
+        const val SWIPE_ACTION_BUTTON_WIDTH_DP = 58
+        const val SWIPE_ACTION_GAP_DP = 2
+        const val SWIPE_ACTIONS_WIDTH_DP = SWIPE_ACTION_BUTTON_WIDTH_DP * 2 + SWIPE_ACTION_GAP_DP
+        const val SWIPE_REVEAL_OFFSET_DP = 126
+        const val SWIPE_SNAP_THRESHOLD_RATIO = 0.45f
+        const val SWIPE_ANIM_DURATION_MS = 160L
+
+        const val SWIPE_DESC_STOCK = "ストック"
+        const val SWIPE_DESC_UNSTOCK = "ストックを外す"
+        const val SWIPE_DESC_GRID = "グリッド"
+        const val SWIPE_DESC_UNGRID = "グリッドから外す"
+        const val SWIPE_DESC_ARCHIVE = "アーカイブ"
+        const val SWIPE_DESC_RENAME = "名前を変更"
     }
 }
