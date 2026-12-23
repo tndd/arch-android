@@ -237,7 +237,7 @@ class MainActivity : Activity() {
     internal var historyMode = HistoryTabMode.HISTORY
     internal var historyOpen = false
     internal lateinit var tabScrollWrap: FrameLayout
-    private var openSwipeView: View? = null
+    internal var openSwipeView: View? = null
 
     // Arc-style Command Bar overlay (shown for arch://newtab tabs)
     internal lateinit var commandBarOverlay: FrameLayout
@@ -2012,7 +2012,7 @@ class MainActivity : Activity() {
     // is a subtle vertical gradient; an opaque flat face is what keeps
     // the action buttons underneath hidden while the row is closed.
     internal val rowFace = Color.rgb(0x1E, 0x22, 0x43)
-    private fun roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl: Int): GradientDrawable =
+    internal fun roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl: Int): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
             cornerRadii = floatArrayOf(
@@ -2024,8 +2024,8 @@ class MainActivity : Activity() {
         }
 
     internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
-    private val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
-    private val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
+    internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
+    internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
 
     // The one and only height of a swipe row. EVERY layer of the row —
@@ -2091,283 +2091,24 @@ class MainActivity : Activity() {
             })
         }
 
-        val wrap = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
-        }
-        val rightActions = buildRightSwipeActions(
+        val isFav = state.favorites.any { it.url == tab.url }
+        val wrap = buildSwipeRowWrap(
+            layoutParams = LinearLayout.LayoutParams(-1, tabRowH),
+            isPinned = tab.pinned,
+            isFav = isFav,
+            face = row,
             onArchive = { archiveTab(tab) },
             onRename = {
                 closeSwipeRow(row)
                 promptRenameTab(tab)
-            }
-        )
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.END
-        })
-        val isFav = state.favorites.any { it.url == tab.url }
-        val actions = buildLeftSwipeActions(
-            isPinned = tab.pinned,
-            isFav = isFav,
+            },
             onPin = { togglePin(tab) },
-            onFav = { toggleFavorite(tab) }
+            onFav = { toggleFavorite(tab) },
+            resolveTab = { tab },
+            claimParentOnDown = false
         )
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.START
-        })
-        wrap.addView(row, FrameLayout.LayoutParams(-1, tabRowH))
-        installRowSwipe(row, tab, dp(SWIPE_REVEAL_OFFSET_DP))
         tabRowWraps[tab.id] = wrap
         return wrap
-    }
-
-    private fun buildRightSwipeActions(
-        onArchive: () -> Unit,
-        onRename: () -> Unit
-    ): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        visibility = View.INVISIBLE
-        addView(swipeActionButton(
-            ArchiveBoxIconView(this@MainActivity, Color.WHITE),
-            roundedSide(archiveRed, 12, 0, 0, 12),
-            SWIPE_DESC_ARCHIVE,
-            rightMarginDp = SWIPE_ACTION_GAP_DP,
-            onClick = onArchive
-        ))
-        addView(swipeActionButton(
-            PencilIconView(this@MainActivity, Color.WHITE),
-            roundedSide(renameSlate, 0, 12, 12, 0),
-            SWIPE_DESC_RENAME,
-            onClick = onRename
-        ))
-    }
-
-    private fun buildLeftSwipeActions(
-        isPinned: Boolean,
-        isFav: Boolean,
-        onPin: () -> Unit,
-        onFav: () -> Unit
-    ): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        visibility = View.INVISIBLE
-        addView(swipeActionButton(
-            BookmarkIconView(this@MainActivity, Color.WHITE, isPinned),
-            roundedSide(pinBlue, 12, 0, 0, 12),
-            if (isPinned) SWIPE_DESC_UNSTOCK else SWIPE_DESC_STOCK,
-            rightMarginDp = SWIPE_ACTION_GAP_DP,
-            onClick = onPin
-        ))
-        addView(swipeActionButton(
-            Grid2x2IconView(this@MainActivity, Color.WHITE, isFav),
-            roundedSide(favGold, 0, 12, 12, 0),
-            if (isFav) SWIPE_DESC_UNGRID else SWIPE_DESC_GRID,
-            onClick = onFav
-        ))
-    }
-
-    private fun swipeActionButton(
-        icon: View,
-        bg: GradientDrawable,
-        description: String,
-        rightMarginDp: Int = 0,
-        onClick: () -> Unit
-    ): View {
-        val box = FrameLayout(this).apply {
-            background = bg
-            contentDescription = description
-            layoutParams = LinearLayout.LayoutParams(dp(SWIPE_ACTION_BUTTON_WIDTH_DP), tabRowH).apply {
-                if (rightMarginDp > 0) rightMargin = dp(rightMarginDp)
-            }
-            setOnClickListener { onClick() }
-        }
-        box.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24)).apply {
-            gravity = Gravity.CENTER
-        })
-        return box
-    }
-
-    private fun rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
-
-    private fun isFaceActiveTab(face: View): Boolean {
-        val tab = (face.tag as? TabData)
-            ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
-        return tab != null && space.activeTab()?.id == tab.id
-    }
-
-    /** Show/hide the swipe action layers behind [face]. Keeping them
-     *  INVISIBLE while closed lets inactive rows stay completely
-     *  transparent so no dark box shows against the themed sidebar. */
-    private fun setRowSwipeLayersVisible(face: View, visible: Boolean) {
-        val wrap = face.parent as? ViewGroup
-        if (wrap != null) {
-            for (i in 0 until wrap.childCount) {
-                val child = wrap.getChildAt(i)
-                if (child !== face) {
-                    child.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-                }
-            }
-        }
-        val active = isFaceActiveTab(face)
-        face.background = when {
-            active -> rounded(tileSel, 10)
-            visible -> rounded(rowOpaqueSwipeColor(), 10)
-            else -> null
-        }
-    }
-
-    private fun closeSwipeRow(v: View) {
-        v.animate().translationX(0f).setDuration(SWIPE_ANIM_DURATION_MS)
-            .withEndAction { setRowSwipeLayersVisible(v, false) }
-            .start()
-        if (openSwipeView === v) openSwipeView = null
-    }
-
-    private fun settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
-        val tx = face.translationX
-        when {
-            tx > revealW * SWIPE_SNAP_THRESHOLD_RATIO -> {
-                face.animate().translationX(revealW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
-                openSwipeView = face
-            }
-            tx < -archiveW * SWIPE_SNAP_THRESHOLD_RATIO -> {
-                face.animate().translationX(-archiveW.toFloat()).setDuration(SWIPE_ANIM_DURATION_MS).start()
-                openSwipeView = face
-            }
-            else -> closeSwipeRow(face)
-        }
-    }
-
-    /**
-     * Touch handling for one pinned tab row: the horizontal swipes
-     * (right = reveal the pin/favorite buttons, left = reveal the
-     * archive button), plus the long-press drag. Arming is the
-     * framework's long-press listener (v11), whose own drift
-     * tolerance judges the press, so a natural hold — which always
-     * drifts a few millimetres — still arms. The hand-rolled timer
-     * that used to decide this cancelled itself on any drift past
-     * ±10dp, and for vertical drift there was not even a fallback:
-     * these rows sit directly in the sidebar, not in a scroll
-     * container, so the press died silently. Once armed, moving
-     * starts a drag (see the drag controller); releasing in place
-     * opens the tab menu the long-press used to open directly.
-     */
-    private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
-        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
-        var downRawX = 0f
-        var downRawY = 0f
-        var startTx = 0f
-        var decided = false
-        var horizontal = false
-        var armed = false
-        var dragging = false
-
-        fun disarm() {
-            if (armed && !dragging) {
-                (content.parent as? View)?.let { it.scaleX = 1f; it.scaleY = 1f }
-            }
-            armed = false
-        }
-        fun swipeEnd() = settleSwipeRow(content, revealW, archiveW)
-
-        content.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    // Only one row open at a time.
-                    openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
-                    downRawX = ev.rawX; downRawY = ev.rawY
-                    startTx = v.translationX
-                    decided = false; horizontal = false
-                    armed = false; dragging = false
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
-                    when {
-                        dragging -> {
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        armed && (abs(dx) > dpF(6) || abs(dy) > dpF(6)) -> {
-                            dragging = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            beginTabDrag(v, tab, downRawX, downRawY)
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        // Vertical travel starts the drag on the same 6dp
-                        // movement threshold across shelf, flow, and grid.
-                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
-                            decided = true
-                            dragging = true
-                            v.cancelLongPress()
-                            if (v.translationX != 0f) {
-                                v.translationX = 0f
-                                setRowSwipeLayersVisible(v, false)
-                                if (openSwipeView === v) openSwipeView = null
-                            }
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            beginTabDrag(v, tab, downRawX, downRawY)
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        else -> {
-                            if (!decided) {
-                                if (abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
-                                    decided = true; horizontal = true
-                                    v.cancelLongPress()
-                                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    setRowSwipeLayersVisible(v, true)
-                                }
-                            }
-                            if (horizontal) {
-                                v.translationX = (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    when {
-                        dragging -> {
-                            dragging = false; armed = false
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                            true
-                        }
-                        armed -> {
-                            disarm()
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    when {
-                        dragging -> {
-                            dragging = false; armed = false
-                            cancelDrag()
-                            true
-                        }
-                        else -> {
-                            disarm()
-                            if (horizontal) {
-                                swipeEnd()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                else -> false
-            }
-        }
     }
 
     private fun rebuildPinned() {
@@ -2583,34 +2324,8 @@ class MainActivity : Activity() {
      *  delegate to the holder currently bound to the row, reached
      *  through the wrap's tag, so recycling needs no rewiring. */
     private fun createTabRowView(): FrameLayout {
-        val wrap = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
-        }
+        lateinit var wrap: FrameLayout
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
-
-        val rightActions = buildRightSwipeActions(
-            onArchive = { holder()?.tab?.let { archiveTab(it) } },
-            onRename = {
-                val h = holder() ?: return@buildRightSwipeActions
-                val t = h.tab ?: return@buildRightSwipeActions
-                closeSwipeRow(h.face)
-                promptRenameTab(t)
-            }
-        )
-        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.END
-        })
-
-        val actions = buildLeftSwipeActions(
-            isPinned = false,
-            isFav = false,
-            onPin = { holder()?.tab?.let { togglePin(it) } },
-            onFav = { holder()?.tab?.let { toggleFavorite(it) } }
-        )
-        wrap.addView(actions, FrameLayout.LayoutParams(dp(SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
-            gravity = Gravity.START
-        })
 
         val face = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2637,130 +2352,25 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setOnClickListener { holder()?.tab?.let { closeTab(it) } }
         })
-        wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
-        installTabRowTouch(face)
+
+        wrap = buildSwipeRowWrap(
+            layoutParams = RecyclerView.LayoutParams(-1, tabRowH),
+            isPinned = false,
+            isFav = false,
+            face = face,
+            onArchive = { holder()?.tab?.let { archiveTab(it) } },
+            onRename = {
+                val h = holder() ?: return@buildSwipeRowWrap
+                val t = h.tab ?: return@buildSwipeRowWrap
+                closeSwipeRow(h.face)
+                promptRenameTab(t)
+            },
+            onPin = { holder()?.tab?.let { togglePin(it) } },
+            onFav = { holder()?.tab?.let { toggleFavorite(it) } },
+            resolveTab = { holder()?.tab },
+            claimParentOnDown = true
+        )
         return wrap
-    }
-
-    /**
-     * Touch handling for a RecyclerView tab row: only the horizontal
-     * button-reveal swipes live here (right = pin / favorite, left =
-     * archive, as in installRowSwipe). Dragging is the framework's
-     * own long-press drag (v11, see the helper's
-     * isLongPressDragEnabled): its detection sits in the
-     * RecyclerView's interception, ahead of the scroll decision, so
-     * it cannot lose the race the hand-rolled timer that used to arm
-     * it here kept losing — the timer needed the finger to stay
-     * within ±10dp for the whole long-press timeout, while the
-     * RecyclerView claimed the stream for scrolling after ~8dp of
-     * vertical drift and cancelled the press before it could arm.
-     * A stationary long-press therefore no longer opens the tab menu
-     * on list rows; the menu was retired with the timer because
-     * every item it offered has another route (pin / favorite = the
-     * swipe buttons, folder move = the drag itself, close = the ✕
-     * button). Vertical movement is left to the RecyclerView's
-     * scrolling; its interception cancels this listener, which then
-     * just settles the swipe state.
-     */
-    private fun installTabRowTouch(face: View) {
-        val archiveW = dp(SWIPE_REVEAL_OFFSET_DP)
-        val revealW = dp(SWIPE_REVEAL_OFFSET_DP)
-        var downRawX = 0f
-        var downRawY = 0f
-        var startTx = 0f
-        var decided = false
-        var horizontal = false
-        var dragging = false
-
-        fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
-
-        face.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
-                    downRawX = ev.rawX; downRawY = ev.rawY
-                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
-                    startTx = v.translationX
-                    decided = false; horizontal = false; dragging = false
-                    // Claim the touch stream from RecyclerView up front so
-                    // vertical drags never lose the race to RecyclerView's
-                    // 8dp scroll touchSlop on a fast move step.
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
-                    when {
-                        dragging -> {
-                            dragMove(ev.rawX, ev.rawY)
-                            true
-                        }
-                        !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
-                            val tab = ((v.parent as? View)?.tag as? TabRowHolder)?.tab
-                            if (tab != null) {
-                                decided = true
-                                dragging = true
-                                v.cancelLongPress()
-                                if (v.translationX != 0f) {
-                                    v.translationX = 0f
-                                    if (openSwipeView === v) openSwipeView = null
-                                }
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                                beginTabDrag(v, tab, downRawX, downRawY)
-                                dragMove(ev.rawX, ev.rawY)
-                                true
-                            } else false
-                        }
-                        else -> {
-                            if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
-                                decided = true; horizontal = true
-                                v.cancelLongPress()
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                                setRowSwipeLayersVisible(v, true)
-                            }
-                            if (horizontal) {
-                                v.translationX =
-                                    (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    when {
-                        dragging -> {
-                            dragging = false
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    when {
-                        dragging -> {
-                            dragging = false
-                            cancelDrag()
-                            true
-                        }
-                        horizontal -> {
-                            swipeEnd()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                else -> false
-            }
-        }
     }
 
     private var dragTabItem: TabListItem.TabItem? = null
@@ -2795,8 +2405,8 @@ class MainActivity : Activity() {
     // intercepted the stream for the helper). The ghost's position
     // and the area verdicts are computed from the finger itself, not
     // from the dragged row's centre (v16).
-    private var lastTouchRawX = 0f
-    private var lastTouchRawY = 0f
+    internal var lastTouchRawX = 0f
+    internal var lastTouchRawY = 0f
 
     /** True while either drag system holds a gesture: the
      *  ItemTouchHelper list drag or the hand-rolled ghost drag
@@ -3532,6 +3142,7 @@ class MainActivity : Activity() {
                 target.onResume()
                 target.translationX = 0f
                 target.alpha = 1f
+                applyTextZoomForWebView(target, url)
                 if (!alreadyPooled || target.url != url) {
                     target.loadUrl(url)
                 }
