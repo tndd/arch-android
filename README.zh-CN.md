@@ -1,0 +1,117 @@
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="108" alt="Arch for Android Icon" />
+</p>
+
+<h1 align="center">Arch for Android</h1>
+
+<p align="center">
+  轻滑一下，即享桌面级标签页管理。<br />
+  灵感源自 macOS 版 Arch 的轻量级原生 Android Arc 风格浏览器。
+</p>
+
+<p align="center">
+  <a href="README.md">日本語</a> | <a href="README.en.md">English</a> | <strong>简体中文</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tndd/arch-android/actions/workflows/build.yml"><img src="https://github.com/tndd/arch-android/actions/workflows/build.yml/badge.svg" alt="Build CI" /></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-17-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
+  <a href="https://github.com/tndd/arch-android/releases"><img src="https://img.shields.io/badge/Release-latest-0A84FF?logo=github&logoColor=white" alt="Latest Release" /></a>
+</p>
+
+---
+
+## 简介
+
+**Arch for Android** 是一款基于 Android 系统 WebView 构建的 Arc 风格浏览器。  
+从屏幕边缘向右滑动即可唤出侧边栏，在手机上流畅管理 **空间（Spaces）、收藏夹、暂存/固定标签页（Stock）、文件夹与命令栏**。
+
+> **当前状态**：原型系列（`0.1-prototype` / 包名：`ai.muse.archproto`）  
+> **运行要求**：Android 8.0 (API 26) 及以上（实机验证设备：Galaxy Z Fold）
+
+## 主要特性
+
+- **Arc 风格侧边栏与空间管理**
+  - 向右滑动唤出侧边栏，按空间整理标签页、收藏夹网格、固定/暂存标签页（Stock）与文件夹
+- **命令栏（Arc 风格）**
+  - 新建标签页或输入网址时，快速查看按空间分组的标签页列表与搜索建议
+  - 在命令栏上从左向右滑动即可平滑返回上一个标签页
+- **直观的拖放与滑动操作**
+  - 基于 `RecyclerView` + `ItemTouchHelper` 实现流畅的标签页排序
+  - 支持在标签列表、收藏夹网格与 Stock 栏之间拖放移动
+  - 左/右滑动行即可固定、重命名或归档标签页
+- **历史记录导航**
+  - 滑动地址胶囊栏即可快速打开或关闭历史记录页面
+- **通行密钥（WebAuthn）支持**
+  - 通过 `androidx.webkit` 与 Android Credential Manager 支持 WebView 内的通行密钥认证
+- **广告拦截与深色模式**
+  - 内置规则列表广告拦截，并支持 Android 原生 WebView 深色化
+- **自适应图标（Adaptive Icon）**
+  - 延续 macOS 版 Arch 的图标设计，并适配 Android 各启动器遮罩形状（圆形、圆角矩形等）
+
+## 安装与更新
+
+每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动发布到 GitHub Releases 的 `latest` 预发布版本中，文件名为 `arch-proto-debug.apk`（推送 `v*` 标签时会创建对应版本发布）。
+
+### 方式一：直接下载安装
+1. 在手机上打开 [Releases 页面](https://github.com/tndd/arch-android/releases) 的 **`latest`** 版本
+2. 下载并点击 `arch-proto-debug.apk` 直接安装（无需解压 ZIP）
+
+### 方式二：使用 Obtainium 自动更新（推荐）
+在 Android 应用 [Obtainium](https://github.com/ImranR98/Obtainium) 中添加本仓库地址（`https://github.com/tndd/arch-android`），即可接收新版本通知并一键覆盖更新。  
+CI 使用共享 debug 密钥签名，覆盖安装时会完整保留原有应用数据。
+
+> [!NOTE]
+> 如果仓库为私有仓库，请在 Obtainium 设置中填入只读权限的 GitHub Personal Access Token (PAT)。
+
+## 开发与构建
+
+### 环境要求
+- JDK 17
+- Android SDK（`compileSdk 34` / `minSdk 26`）
+- Gradle（使用项目自带的 `./gradlew`）
+
+### 本地构建
+
+```bash
+./gradlew assembleDebug
+```
+
+产物位置：`app/build/outputs/apk/debug/app-debug.apk`
+
+覆盖安装到模拟器或已连接设备：
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+### CI 与测试流水线
+
+[.github/workflows/build.yml](.github/workflows/build.yml) 会在每次 push / PR 时自动执行以下任务：
+
+| 任务 | 说明 |
+| :--- | :--- |
+| `build` | 使用 `./gradlew assembleDebug` 构建 APK（使用共享 debug 密钥签名） |
+| `smoke` | 在模拟器上安装并启动 APK，验证启动阶段无崩溃 |
+| `gestures` | 运行 UiAutomator 端到端手势测试（滑动、拖放、历史记录、Stock 栏操作） |
+| `release` | 在 `build` 与 `smoke` 通过后自动上传 APK 到 GitHub Releases（PR 不触发） |
+
+> [!TIP]
+> 对于无法启动 Gradle 守护进程的环境，仓库内还保留了备用手动构建脚本 [manual-build.sh](manual-build.sh)（`aapt2 → kotlinc → d8 → zipalign → apksigner`），详见脚本顶部注释。
+
+## 项目结构
+
+```text
+app/src/main/
+├── AndroidManifest.xml
+├── java/ai/muse/archproto/
+│   ├── MainActivity.kt      # UI、WebView 与手势交互逻辑
+│   ├── BrowserState.kt      # 标签页、空间、收藏夹与历史状态管理
+│   ├── CommandSearch.kt     # 命令栏搜索与建议引擎
+│   └── FaviconCache.kt      # 站点图标获取与缓存
+└── res/
+    ├── drawable/            # Adaptive Icon 背景
+    ├── mipmap-anydpi-v26/   # Adaptive Icon XML 定义
+    └── mipmap-*/            # 各分辨率应用图标位图
+```
