@@ -67,6 +67,8 @@ class BrowserState(
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
     var autoArchiveHours: Int = 24,
+    var startupNewTabMinutes: Int = 15,
+    var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
@@ -98,12 +100,31 @@ class BrowserState(
     fun currentSpace(): SpaceData =
         spaces.firstOrNull { it.id == currentSpaceId } ?: spaces.first()
 
+    /**
+     * Whether opening the app at [now] should show a fresh new-tab search
+     * screen instead of resuming the previous page.
+     * - [startupNewTabMinutes] < 0 : disabled (always resume previous page)
+     * - [startupNewTabMinutes] == 0 : always open a new-tab search screen
+     * - [startupNewTabMinutes] > 0 : open a new-tab search screen when at least
+     *   that many minutes have elapsed since [lastPausedAt].
+     */
+    fun shouldOpenStartupNewTab(now: Long, isViewIntent: Boolean = false): Boolean {
+        if (isViewIntent) return false
+        val minutes = startupNewTabMinutes
+        if (minutes < 0) return false
+        if (minutes == 0) return true
+        if (lastPausedAt <= 0L) return false
+        return (now - lastPausedAt) >= minutes.toLong() * 60_000L
+    }
+
     fun toJson(): JSONObject {
         val root = JSONObject()
         root.put("currentSpaceId", currentSpaceId)
         root.put("adBlock", adBlock)
         root.put("darkMode", darkMode)
         root.put("autoArchiveHours", autoArchiveHours)
+        root.put("startupNewTabMinutes", startupNewTabMinutes)
+        root.put("lastPausedAt", lastPausedAt)
         root.put("textZoom", textZoom)
         root.put("searchEngine", searchEngine)
         root.put("desktopMode", desktopMode)
@@ -284,6 +305,8 @@ class BrowserState(
                     adBlock = root.optBoolean("adBlock", true),
                     darkMode = root.optBoolean("darkMode", false),
                     autoArchiveHours = archiveHours,
+                    startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15),
+                    lastPausedAt = root.optLong("lastPausedAt", 0L),
                     textZoom = root.optInt("textZoom", 100).coerceIn(80, 150),
                     searchEngine = root.optString("searchEngine", "google"),
                     desktopMode = root.optBoolean("desktopMode", false),
