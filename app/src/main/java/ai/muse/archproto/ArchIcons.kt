@@ -176,7 +176,55 @@ internal class AddFolderIconView(
     }
 }
 
-/** Vector lock icon for HTTPS host badge in Site Control Center. */
+/** Small filled corner triangle indicator for Edge-style tab group pills. */
+internal class GroupTriangleIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var expanded: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+    private val path = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 3.8f * resources.displayMetrics.density
+        path.reset()
+        if (expanded) {
+            // Solid bottom-right corner triangle (◢), matching Edge expanded groups.
+            path.moveTo(cx + r, cy - r)
+            path.lineTo(cx + r, cy + r)
+            path.lineTo(cx - r, cy + r)
+        } else {
+            // Compact right-pointing triangle when collapsed.
+            path.moveTo(cx - r * 0.7f, cy - r)
+            path.lineTo(cx + r * 0.9f, cy)
+            path.lineTo(cx - r * 0.7f, cy + r)
+        }
+        path.close()
+        canvas.drawPath(path, paint)
+    }
+}
 internal class LockIconView(
     context: Context,
     tint: Int
