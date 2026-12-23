@@ -856,20 +856,9 @@ private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
     for (folder in space.folders) {
         val header = folderHeaderViews[folder.id] ?: continue
         if (!header.isAttachedToWindow) continue
-        val r = screenRect(header)
-        if (folder.expanded) {
-            var bottom = r.bottom
-            for (t in space.tabs) {
-                if (t.folderId == folder.id && t.pinned == folder.pinned) {
-                    (tabRowWraps[t.id] ?: listRowView(t.id))?.let { w ->
-                        val wr = screenRect(w)
-                        if (wr.bottom > bottom) bottom = wr.bottom
-                    }
-                }
-            }
-            r.bottom = bottom
-        }
-        zones += DropZone(r, DropZoneKind.FOLDER, folder, null, header)
+        // Only the folder header pill itself is a FOLDER drop zone so dragging a tab
+        // downward past the folder's children can reorder within or escape the folder.
+        zones += DropZone(screenRect(header), DropZoneKind.FOLDER, folder, null, header)
     }
     zones += DropZone(screenRect(favBox), DropZoneKind.FAV, null, null, favBox)
     if (isPinnedBoxInitialized() && pinnedBox.visibility == View.VISIBLE) {
@@ -1082,8 +1071,15 @@ private fun MainActivity.executeTabDrop(
                 val remaining = flowSnapshot.filter { it.id != tab.id }.toMutableList()
                 val pos = flowTargetIdx.coerceIn(0, remaining.size)
                 tab.pinned = false
-                tab.folderId = remaining.getOrNull(pos - 1)?.folderId
-                    ?: remaining.getOrNull(pos)?.folderId
+                val prevFolderId = remaining.getOrNull(pos - 1)?.folderId
+                val nextFolderId = remaining.getOrNull(pos)?.folderId
+                // Only keep/join a folder when inserted strictly between two tabs of that folder.
+                // Dropping below a folder's last tab (or into empty space) pulls the tab out.
+                tab.folderId = if (prevFolderId != null && prevFolderId == nextFolderId) {
+                    prevFolderId
+                } else {
+                    null
+                }
                 remaining.add(pos, tab)
                 val inFlow = remaining.map { it.id }.toHashSet()
                 val newTabs = mutableListOf<TabData>()
@@ -1106,10 +1102,10 @@ private fun MainActivity.executeTabDrop(
                 if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
                 saveState()
                 refreshSidebarDynamic()
-            } else if (tab.pinned) {
+            } else if (tab.pinned || tab.folderId != null) {
                 sp.tabs.remove(tab)
                 tab.pinned = false
-                tab.folderId = flowTargetAnchor?.folderId
+                tab.folderId = null
                 val idx = flowTargetAnchor?.let { sp.tabs.indexOf(it) } ?: -1
                 if (idx < 0) sp.tabs += tab else sp.tabs.add(idx, tab)
                 saveState()
