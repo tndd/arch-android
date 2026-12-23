@@ -704,12 +704,7 @@ class MainActivity : Activity() {
             lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
             if (::commandBarOverlay.isInitialized) {
-                commandBarOverlay.setPadding(
-                    dp(16),
-                    dp(20) + topInset,
-                    dp(16),
-                    maxOf(bottomInset, imeInset) + dp(16)
-                )
+                updateCommandBarInsets(topInset, bottomInset, imeInset)
             }
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = topInset
@@ -1607,14 +1602,33 @@ class MainActivity : Activity() {
         }
     }
 
+    internal val themePalette: ThemePalette
+        get() = ThemePaletteFactory.fromSpaceColor(space.color)
+
     private fun favoriteTile(fav: FavoriteData): View {
         val host = Uri.parse(fav.url).host ?: ""
         val curHost = Uri.parse(space.activeTab()?.url ?: "").host ?: ""
         val sel = host.isNotEmpty() && (curHost == host || curHost.endsWith(".$host"))
+        val palette = themePalette
+        val brandTint = ThemePaletteFactory.favoriteBrandTint(host)
+        val baseTileColor = if (brandTint != null) {
+            ThemePaletteFactory.blendArgb(palette.tileBg, brandTint, 0.14f)
+        } else {
+            palette.tileBg
+        }
+        val selTileColor = if (brandTint != null) {
+            ThemePaletteFactory.blendArgb(palette.tileSelectedBg, brandTint, 0.16f)
+        } else {
+            palette.tileSelectedBg
+        }
         val tileView = FrameLayout(this).apply {
             tag = fav
             contentDescription = fav.name
-            background = if (sel) rounded(tileSel, 15, accent, 2) else rounded(tile, 15)
+            background = if (sel) {
+                rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+            } else {
+                rounded(baseTileColor, 15, palette.tileBorder, 1)
+            }
             val inner = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -1793,12 +1807,26 @@ class MainActivity : Activity() {
     }
 
     private fun applySpaceThemeBackground() {
-        if (!::sidebar.isInitialized) return
-        val top = blendColors(sbBg, space.color, 0.14f)
-        val bottom = blendColors(sbBg2, space.color, 0.08f)
-        sidebar.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)
-        )
+        val palette = themePalette
+        if (::sidebar.isInitialized) {
+            sidebar.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.sidebarTop, palette.sidebarBottom)
+            )
+        }
+        if (::historyPage.isInitialized) {
+            historyPage.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.sidebarTop, palette.sidebarBottom)
+            )
+        }
+        if (::pageProgressBar.isInitialized) {
+            pageProgressBar.setBackgroundColor(palette.progressBarColor)
+        }
+        if (::settingsSheetCard.isInitialized) {
+            settingsSheetCard.background = sheetCardBackground()
+        }
+        applyCommandBarTheme()
     }
 
     private fun rebuildSpaceIndicators() {

@@ -342,22 +342,38 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
     val lpW = if (screenW - dp(32) > cardMaxW) cardMaxW else -1
     overlay.addView(card, FrameLayout.LayoutParams(lpW, -2).apply {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        topMargin = dp(28)
+        topMargin = if (lastImeInset > 0) dp(4) else dp(28)
     })
 
     return overlay
 }
 
+internal fun MainActivity.updateCommandBarInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+    if (!isCommandBarOverlayInitialized()) return
+    val imeOpen = imeInset > 0
+    commandBarOverlay.setPadding(
+        dp(16),
+        (if (imeOpen) dp(8) else dp(20)) + topInset,
+        dp(16),
+        maxOf(bottomInset, imeInset) + dp(12)
+    )
+    (commandBarCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        val desiredTop = if (imeOpen) dp(4) else dp(28)
+        if (lp.topMargin != desiredTop) {
+            lp.topMargin = desiredTop
+            commandBarCard.layoutParams = lp
+        }
+    }
+}
+
 internal fun MainActivity.applyCommandBarTheme() {
     if (!isCommandBarOverlayInitialized()) return
-    val topBg = blendColors(sbBg, space.color, 0.16f)
-    val botBg = blendColors(sbBg2, space.color, 0.08f)
+    val palette = themePalette
     commandBarOverlay.background = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topBg, botBg)
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(palette.commandBarTop, palette.commandBarBottom)
     )
-    val cardColor = blendColors(Color.rgb(0x11, 0x13, 0x24), space.color, 0.04f)
-    val borderColor = blendColors(Color.rgb(0x34, 0x39, 0x5E), space.color, 0.18f)
-    commandBarCard.background = rounded(cardColor, 20, borderColor, strokeDp = 1)
+    commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
     if (isCommandBarInputRowInitialized()) {
         commandBarInputRow.background = null
     }
