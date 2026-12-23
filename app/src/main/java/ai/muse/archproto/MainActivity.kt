@@ -1450,6 +1450,8 @@ class MainActivity : Activity() {
         // Favorites grid (rebuilt from state)
         favBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
         }
         bar.addView(favBox)
@@ -1588,6 +1590,8 @@ class MainActivity : Activity() {
         while (i < slots) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
                 if (i + 2 < slots || favs.size > 4) {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(11) }
                 }
@@ -1611,8 +1615,7 @@ class MainActivity : Activity() {
 
     private fun favoriteTile(fav: FavoriteData): View {
         val host = Uri.parse(fav.url).host ?: ""
-        val curHost = Uri.parse(space.activeTab()?.url ?: "").host ?: ""
-        val sel = host.isNotEmpty() && (curHost == host || curHost.endsWith(".$host"))
+        val sel = urlMatchesFavorite(space.activeTab()?.url ?: "", fav.url)
         val palette = themePalette
         val brandTint = ThemePaletteFactory.favoriteBrandTint(host)
         val baseTileColor = if (brandTint != null) {
@@ -2359,7 +2362,7 @@ class MainActivity : Activity() {
     private fun rebuildPinned() {
         if (!uiReady) return
         pinnedBox.removeAllViews()
-        space.tabs.filter { it.pinned }.forEach { pinnedBox.addView(tabRow(it)) }
+        space.tabs.filter { it.pinned && !state.isFavoriteUrl(it.url) }.forEach { pinnedBox.addView(tabRow(it)) }
         pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
     }
 
@@ -2378,11 +2381,11 @@ class MainActivity : Activity() {
         for (folder in sp.folders) {
             items += TabListItem.FolderItem(folder)
             if (folder.expanded) {
-                sp.tabs.filter { !it.pinned && it.folderId == folder.id }
+                sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
                     .forEach { items += TabListItem.TabItem(it, indent = 1) }
             }
         }
-        sp.tabs.filter { !it.pinned && it.folderId == null }
+        sp.tabs.filter { !it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
             .forEach { items += TabListItem.TabItem(it, indent = 0) }
         return items
     }

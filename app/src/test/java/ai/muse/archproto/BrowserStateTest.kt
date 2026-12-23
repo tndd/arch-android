@@ -101,4 +101,24 @@ class BrowserStateTest {
         assertTrue(seedTabs.any { it.url.contains("moonofalabama.org") })
         assertTrue(seedTabs.any { it.pinned })
     }
+
+    @Test
+    fun urlMatchesFavorite_rootAndSpecificPaths() {
+        // Root-path favorites match same host (ignoring www. / m. and subpaths).
+        assertTrue(urlMatchesFavorite("https://www.youtube.com/", "https://www.youtube.com/"))
+        assertTrue(urlMatchesFavorite("https://m.youtube.com/watch?v=abc", "https://www.youtube.com/"))
+        assertTrue(urlMatchesFavorite("https://mail.google.com/mail/u/0/#inbox", "https://mail.google.com/"))
+        assertFalse(urlMatchesFavorite("https://www.google.com/search?q=github", "https://mail.google.com/"))
+        assertFalse(urlMatchesFavorite("https://www.google.com/", "https://gemini.google.com/"))
+
+        // Path-specific favorites match exact path or subpaths, not sibling repos.
+        assertTrue(urlMatchesFavorite("https://github.com/tndd/arch", "https://github.com/tndd/arch"))
+        assertTrue(urlMatchesFavorite("https://github.com/tndd/arch/issues", "https://github.com/tndd/arch"))
+        assertFalse(urlMatchesFavorite("https://github.com/ZigaoWang/zigzag", "https://github.com/tndd/arch"))
+        assertFalse(urlMatchesFavorite(NEW_TAB_URL, "https://www.youtube.com/"))
+
+        val state = BrowserState.seedForTest()
+        assertTrue(state.isFavoriteUrl("https://www.youtube.com/watch?v=123"))
+        assertFalse(state.isFavoriteUrl("https://www.moonofalabama.org/"))
+    }
 }

@@ -101,6 +101,10 @@ class BrowserState(
     fun currentSpace(): SpaceData =
         spaces.firstOrNull { it.id == currentSpaceId } ?: spaces.first()
 
+    /** True when [url] matches any favorite tile (root host or specific path prefix). */
+    fun isFavoriteUrl(url: String): Boolean =
+        favorites.any { urlMatchesFavorite(url, it.url) }
+
     /**
      * Whether opening the app at [now] should show a fresh new-tab search
      * screen instead of resuming the previous page.
@@ -345,4 +349,27 @@ class BrowserState(
             }
         }
     }
+}
+
+/**
+ * Returns true when [tabUrl] represents a page covered by favorite tile [favUrl]:
+ * - Hosts are compared case-insensitively with leading `www.` / `m.` stripped.
+ * - If the favorite points at the site root (`""` or `"/"`), any page on the
+ *   same host matches (so redirects like `mail.google.com/mail/u/0/#inbox` or
+ *   `m.youtube.com/watch?v=...` still match the tile instead of duplicating).
+ * - If the favorite points at a specific path (e.g. `github.com/tndd/arch`),
+ *   only that exact path or subpaths under it match (so `github.com/other/repo`
+ *   stays visible as a regular tab).
+ */
+fun urlMatchesFavorite(tabUrl: String, favUrl: String): Boolean {
+    if (tabUrl.isBlank() || favUrl.isBlank() || isNewTabUrl(tabUrl)) return false
+    val tabUri = try { java.net.URI(tabUrl) } catch (_: Exception) { return false }
+    val favUri = try { java.net.URI(favUrl) } catch (_: Exception) { return false }
+    val tabHost = tabUri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+    val favHost = favUri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+    if (tabHost.isEmpty() || favHost.isEmpty() || tabHost != favHost) return false
+    val favPath = (favUri.path ?: "").trimEnd('/')
+    if (favPath.isEmpty()) return true
+    val tabPath = (tabUri.path ?: "").trimEnd('/')
+    return tabPath == favPath || tabPath.startsWith("$favPath/")
 }
