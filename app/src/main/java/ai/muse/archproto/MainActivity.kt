@@ -3073,7 +3073,42 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Simple pencil icon for renaming a tab. */
+    private inner class PencilIconView(private val tint: Int = Color.WHITE) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * resources.displayMetrics.density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val s = resources.displayMetrics.density
+            // Diagonal pencil body oriented bottom-left to top-right
+            val path = android.graphics.Path().apply {
+                moveTo(cx - 6.5f * s, cy + 6.5f * s)
+                lineTo(cx - 5.2f * s, cy + 2.0f * s)
+                lineTo(cx + 3.2f * s, cy - 6.4f * s)
+                lineTo(cx + 6.4f * s, cy - 3.2f * s)
+                lineTo(cx - 2.0f * s, cy + 5.2f * s)
+                close()
+            }
+            canvas.drawPath(path, paint)
+            // Cap divider near the top-right eraser end
+            canvas.drawLine(
+                cx + 1.2f * s, cy - 4.4f * s,
+                cx + 4.4f * s, cy - 1.2f * s,
+                paint
+            )
+        }
+    }
+
     private val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
+    private val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     private val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     private val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
 
@@ -3095,17 +3130,14 @@ class MainActivity : Activity() {
      *   underneath (pin toggle, favorite toggle — same actions as the
      *   long-press menu). Swipe back, tap elsewhere, or use a button
      *   to close it.
-     * - swipe left (unpinned rows only): the row slides aside and an
-     *   "アーカイブ" button is revealed underneath — the mirror of
-     *   the right side. Archiving closes the tab but keeps a record
-     *   on the history page, from which it can be reopened as a tab.
-     *   Closing for real is the ✕ button's (and the menu's) job; the
-     *   two never mix.
+     * - swipe left: the row slides aside and two buttons are revealed
+     *   underneath (archive on the left, rename on the right).
+     *   Archiving closes the tab but keeps a record on the history
+     *   page, from which it can be reopened as a tab. Closing for
+     *   real is the ✕ button's job; the two never mix.
      * Only horizontal-dominant drags are treated as swipes, so the
-     * list's vertical scrolling is untouched. A long-press drags the
-     * row instead (see installRowSwipe). Applies to the tab list,
-     * folder children, and the pinned rows (pinned rows reveal the
-     * right-side buttons but cannot be archived or dragged away).
+     * list's vertical scrolling is untouched. Applies to the tab list,
+     * folder children, and the pinned/stocked rows.
      * Every layer is exactly tabRowH tall (v6; see tabRowH) and a row
      * is always built closed, translationX = 0.
      */
@@ -3120,12 +3152,6 @@ class MainActivity : Activity() {
             translationX = 0f
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
-            }
-            setOnLongClickListener { v ->
-                if (v.translationX != 0f) return@setOnLongClickListener false
-                hapticTick(v)
-                promptRenameTab(tab)
-                true
             }
         }
         row.addView(faviconDot(tab.url))
@@ -3153,20 +3179,29 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
         }
-        if (!tab.pinned) {
-            val archiveBtn = FrameLayout(this).apply {
-                background = rounded(archiveRed, 12)
-                visibility = View.INVISIBLE
-                contentDescription = "アーカイブ"
-                setOnClickListener { archiveTab(tab) }
-            }
-            archiveBtn.addView(ArchiveBoxIconView(Color.WHITE), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
-                gravity = Gravity.CENTER
+        val rightActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.INVISIBLE
+            addView(swipeActionButton(
+                ArchiveBoxIconView(Color.WHITE),
+                roundedSide(archiveRed, 12, 0, 0, 12),
+                "アーカイブ",
+                rightMarginDp = 2
+            ) {
+                archiveTab(tab)
             })
-            wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(68), tabRowH).apply {
-                gravity = Gravity.END
+            addView(swipeActionButton(
+                PencilIconView(Color.WHITE),
+                roundedSide(renameSlate, 0, 12, 12, 0),
+                "名前を変更"
+            ) {
+                closeSwipeRow(row)
+                promptRenameTab(tab)
             })
         }
+        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
+            gravity = Gravity.END
+        })
         val isFav = state.favorites.any { it.url == tab.url }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3268,7 +3303,7 @@ class MainActivity : Activity() {
      * opens the tab menu the long-press used to open directly.
      */
     private fun installRowSwipe(content: View, tab: TabData, revealW: Int) {
-        val archiveW = dp(76)
+        val archiveW = dp(126)
         var downRawX = 0f
         var downRawY = 0f
         var startTx = 0f
@@ -3290,7 +3325,7 @@ class MainActivity : Activity() {
                     content.animate().translationX(revealW.toFloat()).setDuration(160).start()
                     openSwipeView = content
                 }
-                !tab.pinned && tx < -archiveW * 0.45f -> {
+                tx < -archiveW * 0.45f -> {
                     content.animate().translationX(-archiveW.toFloat()).setDuration(160).start()
                     openSwipeView = content
                 }
@@ -3350,8 +3385,7 @@ class MainActivity : Activity() {
                                 }
                             }
                             if (horizontal) {
-                                val minTx = if (tab.pinned) 0f else -archiveW.toFloat()
-                                v.translationX = (startTx + dx).coerceIn(minTx, revealW.toFloat())
+                                v.translationX = (startTx + dx).coerceIn(-archiveW.toFloat(), revealW.toFloat())
                                 true
                             } else {
                                 false
@@ -3619,16 +3653,29 @@ class MainActivity : Activity() {
         }
         fun holder(): TabRowHolder? = wrap.tag as? TabRowHolder
 
-        val archiveBtn = FrameLayout(this).apply {
-            background = rounded(archiveRed, 12)
+        val rightActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             visibility = View.INVISIBLE
-            contentDescription = "アーカイブ"
-            setOnClickListener { holder()?.tab?.let { archiveTab(it) } }
+            addView(swipeActionButton(
+                ArchiveBoxIconView(Color.WHITE),
+                roundedSide(archiveRed, 12, 0, 0, 12),
+                "アーカイブ",
+                rightMarginDp = 2
+            ) {
+                holder()?.tab?.let { archiveTab(it) }
+            })
+            addView(swipeActionButton(
+                PencilIconView(Color.WHITE),
+                roundedSide(renameSlate, 0, 12, 12, 0),
+                "名前を変更"
+            ) {
+                val h = holder() ?: return@swipeActionButton
+                val t = h.tab ?: return@swipeActionButton
+                closeSwipeRow(h.face)
+                promptRenameTab(t)
+            })
         }
-        archiveBtn.addView(ArchiveBoxIconView(Color.WHITE), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
-            gravity = Gravity.CENTER
-        })
-        wrap.addView(archiveBtn, FrameLayout.LayoutParams(dp(68), tabRowH).apply {
+        wrap.addView(rightActions, FrameLayout.LayoutParams(dp(118), tabRowH).apply {
             gravity = Gravity.END
         })
 
@@ -3662,13 +3709,6 @@ class MainActivity : Activity() {
             setOnClickListener { v ->
                 if (v.translationX != 0f) closeSwipeRow(v)
                 else holder()?.tab?.let { selectTab(it) }
-            }
-            setOnLongClickListener { v ->
-                if (v.translationX != 0f) return@setOnLongClickListener false
-                val t = holder()?.tab ?: return@setOnLongClickListener false
-                hapticTick(v)
-                promptRenameTab(t)
-                true
             }
         }
         face.addView(View(this), LinearLayout.LayoutParams(dp(24), dp(24))) // favicon slot
@@ -3713,7 +3753,7 @@ class MainActivity : Activity() {
      * just settles the swipe state.
      */
     private fun installTabRowTouch(face: View) {
-        val archiveW = dp(76)
+        val archiveW = dp(126)
         val revealW = dp(126)
         var downRawX = 0f
         var downRawY = 0f
