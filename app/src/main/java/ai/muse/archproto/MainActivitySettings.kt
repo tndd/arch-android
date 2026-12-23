@@ -409,7 +409,7 @@ internal fun MainActivity.refreshSettingsSheet() {
     }
     val startupNewTabRow = segmentedOptionRow(
         title = "起動時の新しいタブ",
-        subtitle = "前のページを記憶（超過後は検索画面で起動）",
+        subtitle = "超過後またはアプリ終了後の再起動で検索画面を開く",
         options = listOf(0 to "毎回", 15 to "15分", 60 to "1時間", -1 to "オフ"),
         selectedValue = state.startupNewTabMinutes
     ) { minutes ->

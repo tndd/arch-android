@@ -103,16 +103,25 @@ class BrowserState(
     /**
      * Whether opening the app at [now] should show a fresh new-tab search
      * screen instead of resuming the previous page.
-     * - [startupNewTabMinutes] < 0 : disabled (always resume previous page)
+     * - [isViewIntent] == true      : never intercept external URL opens
+     * - [startupNewTabMinutes] < 0  : disabled (always resume previous page)
      * - [startupNewTabMinutes] == 0 : always open a new-tab search screen
-     * - [startupNewTabMinutes] > 0 : open a new-tab search screen when at least
-     *   that many minutes have elapsed since [lastPausedAt].
+     * - [startupNewTabMinutes] > 0  : open a new-tab search screen on a cold
+     *   start after a previous session ([isColdStart] && [hasPriorSession]),
+     *   or on a warm resume once at least that many minutes have elapsed
+     *   since [lastPausedAt].
      */
-    fun shouldOpenStartupNewTab(now: Long, isViewIntent: Boolean = false): Boolean {
+    fun shouldOpenStartupNewTab(
+        now: Long,
+        isViewIntent: Boolean = false,
+        isColdStart: Boolean = false,
+        hasPriorSession: Boolean = lastPausedAt > 0L
+    ): Boolean {
         if (isViewIntent) return false
         val minutes = startupNewTabMinutes
         if (minutes < 0) return false
         if (minutes == 0) return true
+        if (isColdStart && hasPriorSession) return true
         if (lastPausedAt <= 0L) return false
         return (now - lastPausedAt) >= minutes.toLong() * 60_000L
     }
