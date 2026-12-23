@@ -1983,6 +1983,7 @@ class MainActivity : Activity() {
         val sel = host.isNotEmpty() && (curHost == host || curHost.endsWith(".$host"))
         val tileView = FrameLayout(this).apply {
             tag = fav
+            contentDescription = fav.name
             background = if (sel) rounded(tileSel, 15, accent, 2) else rounded(tile, 15)
             val inner = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -6413,7 +6414,7 @@ class MainActivity : Activity() {
         val overlay = object : FrameLayout(this) {
             private var downX = 0f
             private var downY = 0f
-            private var gestureMode = 0 // 0=undecided, 1=dismiss-drag, 2=ignored/vertical, 3=sidebar-fallback
+            private var gestureMode = 0 // 0=undecided, 1=dismiss-drag, 2=ignored/vertical, 3=sidebar-fallback, 4=swallow-left-swipe
             private var originTarget: Pair<SpaceData, TabData>? = null
             private var sidebarFired = false
 
@@ -6453,7 +6454,17 @@ class MainActivity : Activity() {
                                     } else {
                                         gestureMode = 3
                                     }
-                                } else if (abs(dy) > dpF(10) || dx < -dpF(14)) {
+                                } else if (dx < -dpF(14) && abs(dx) > abs(dy) * 1.5f) {
+                                    // Swallow left swipes on the command bar so lifting
+                                    // the finger never clicks a suggestion row underneath
+                                    // (nor stacks another empty new tab).
+                                    gestureMode = 4
+                                    val cancel = MotionEvent.obtain(ev)
+                                    cancel.action = MotionEvent.ACTION_CANCEL
+                                    super.dispatchTouchEvent(cancel)
+                                    cancel.recycle()
+                                    return true
+                                } else if (abs(dy) > dpF(10)) {
                                     gestureMode = 2
                                 }
                             }
@@ -6472,10 +6483,16 @@ class MainActivity : Activity() {
                                     return true
                                 }
                             }
+                            4 -> return true
                         }
                         return super.dispatchTouchEvent(ev)
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (gestureMode == 4) {
+                            gestureMode = 0
+                            originTarget = null
+                            return true
+                        }
                         if (gestureMode == 1) {
                             val dx = ev.rawX - downX
                             val target = originTarget
