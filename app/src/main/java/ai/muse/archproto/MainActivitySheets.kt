@@ -23,17 +23,23 @@ private val SPACE_COLOR_CHOICES = listOf(
     Color.rgb(0xFF, 0xC2, 0x4B), Color.rgb(0xFF, 0x5C, 0x8A)
 )
 
-internal fun MainActivity.sheetCardBackground(): GradientDrawable = GradientDrawable().apply {
-    setColor(sbBg)
-    val r = dpF(22)
-    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-    setStroke(dp(1), Color.argb(0x38, 0xA3, 0xA8, 0xC2))
+internal fun MainActivity.sheetCardBackground(): GradientDrawable {
+    val palette = themePalette
+    return GradientDrawable().apply {
+        setColor(palette.sheetBg)
+        val r = dpF(22)
+        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        setStroke(dp(1), palette.sheetBorder)
+    }
 }
 
-internal fun MainActivity.centerPopupCardBackground(): GradientDrawable = GradientDrawable().apply {
-    setColor(sbBg)
-    cornerRadius = dpF(22)
-    setStroke(dp(1), Color.argb(0x4A, 0xA3, 0xA8, 0xC2))
+internal fun MainActivity.centerPopupCardBackground(): GradientDrawable {
+    val palette = themePalette
+    return GradientDrawable().apply {
+        setColor(palette.sheetBg)
+        cornerRadius = dpF(22)
+        setStroke(dp(1), palette.sheetBorder)
+    }
 }
 
 internal fun MainActivity.sheetHandleView(): View = View(this).apply {
