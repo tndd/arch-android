@@ -1,0 +1,875 @@
+package ai.muse.archproto
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+// ---- Drag & drop (unified MorphGhost + live make-room displacement) --------
+
+internal enum class DropZoneKind {
+    FAV,
+    ROW,
+    FOLDER,
+    LIST,
+    TILE,
+    SHELF
+}
+
+internal class DropZone(
+    val rect: Rect,
+    val kind: DropZoneKind,
+    val folder: FolderData?,
+    val rowTab: TabData?,
+    val view: View?,
+    val favItem: FavoriteData? = null
+)
+
+internal class DragDropState {
+    var dragGhost: MorphGhost? = null
+    var dragSource: View? = null
+    var ghostDragActive = false
+    var dragTab: TabData? = null
+    var dragFav: FavoriteData? = null
+    var dragGrabFracX = 0f
+    var dragGrabFracY = 0f
+    var dragRootX = 0
+    var dragRootY = 0
+    var dragZones: List<DropZone> = emptyList()
+    var dragZone: DropZone? = null
+    var dragHighlightRestore: (() -> Unit)? = null
+
+    var favSlotViews: List<View> = emptyList()
+    var favSlotRects: List<Rect> = emptyList()
+    var favFromIdx: Int? = null
+    var favInsertIdx: Int? = null
+
+    var shelfSlotViews: List<View> = emptyList()
+    var shelfSlotRects: List<Rect> = emptyList()
+    var shelfFromIdx: Int? = null
+    var shelfInsertIdx: Int? = null
+
+    var flowSlotViews: List<View> = emptyList()
+    var flowSlotRects: List<Rect> = emptyList()
+    var flowSlotTabs: List<TabData> = emptyList()
+    var flowFromIdx: Int? = null
+    var flowInsertIdx: Int? = null
+}
+
+/**
+ * The single carried element of every drag: a ghost holding both faces of the
+ * carried item (row face + tile face) whose size, corner radius, colour and
+ * face blend are driven continuously by one morph value (0 = row, 1 = tile).
+ */
+internal class MorphGhost(
+    context: Context,
+    private val rowW: Int,
+    private val rowH: Int,
+    private val tileW: Int,
+    private val tileH: Int,
+    rowFace: View,
+    tileFace: View,
+    private val rowColor: Int,
+    private val tileColor: Int
+) : FrameLayout(context) {
+    private val bg = GradientDrawable()
+    private val rowFaceV = rowFace
+    private val tileFaceV = tileFace
+
+    var morphW = rowW
+        private set
+    var morphH = rowH
+        private set
+    private var morph = -1f
+
+    private fun dpPx(v: Int): Float = v * resources.displayMetrics.density
+
+    init {
+        bg.setColor(rowColor)
+        bg.cornerRadius = dpPx(10)
+        background = bg
+        // Above the sidebar (10dp) and full-screen pages (12dp).
+        elevation = dpPx(24)
+        addView(tileFace, LayoutParams(tileW, tileH).apply {
+            gravity = Gravity.CENTER
+        })
+        addView(rowFace, LayoutParams(rowW, rowH).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        })
+        applyMorph(0f)
+    }
+
+    fun applyMorph(t: Float) {
+        if (t == morph) return
+        morph = t
+        morphW = (rowW + (tileW - rowW) * t).toInt()
+        morphH = (rowH + (tileH - rowH) * t).toInt()
+        val lp = layoutParams
+        if (lp != null && (lp.width != morphW || lp.height != morphH)) {
+            lp.width = morphW
+            lp.height = morphH
+            layoutParams = lp
+        }
+        bg.cornerRadius = dpPx(10) + dpPx(5) * t
+        bg.setColor(blendArgb(rowColor, tileColor, t))
+        rowFaceV.alpha = 1f - t
+        tileFaceV.alpha = t
+        rowFaceV.visibility = if (t >= 0.999f) INVISIBLE else VISIBLE
+        tileFaceV.visibility = if (t <= 0.001f) INVISIBLE else VISIBLE
+    }
+
+    private fun blendArgb(a: Int, b: Int, t: Float): Int {
+        fun ch(shift: Int): Int {
+            val ca = (a shr shift) and 0xFF
+            val cb = (b shr shift) and 0xFF
+            return ca + ((cb - ca) * t).toInt()
+        }
+        return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+}
+
+internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
+    val views = mutableListOf<View>()
+    val rects = mutableListOf<Rect>()
+    var from: Int? = null
+    if (isFavBoxInitialized()) {
+        for (i in 0 until favBox.childCount) {
+            val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
+            for (j in 0 until rowBox.childCount) {
+                val v = rowBox.getChildAt(j)
+                val f = v.tag as? FavoriteData ?: continue
+                if (f === dragged) from = views.size
+                views += v
+                rects += screenRect(v)
+            }
+        }
+    }
+    drag.favSlotViews = views
+    drag.favSlotRects = rects
+    drag.favFromIdx = from
+    drag.favInsertIdx = null
+}
+
+internal fun MainActivity.captureShelfSlots(dragged: TabData?) {
+    val views = mutableListOf<View>()
+    val rects = mutableListOf<Rect>()
+    var from: Int? = null
+    if (isPinnedBoxInitialized()) {
+        val pinned = space.tabs.filter { it.pinned }
+        val count = minOf(pinnedBox.childCount, pinned.size)
+        for (i in 0 until count) {
+            val v = pinnedBox.getChildAt(i)
+            if (dragged != null && pinned[i].id == dragged.id) from = i
+            views += v
+            rects += screenRect(v)
+        }
+    }
+    drag.shelfSlotViews = views
+    drag.shelfSlotRects = rects
+    drag.shelfFromIdx = from
+    drag.shelfInsertIdx = null
+}
+
+internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
+    val views = mutableListOf<View>()
+    val rects = mutableListOf<Rect>()
+    val tabs = mutableListOf<TabData>()
+    var from: Int? = null
+    if (isTabRecyclerInitialized()) {
+        val pairs = mutableListOf<Triple<View, Rect, TabData>>()
+        for (i in 0 until tabRecycler.childCount) {
+            val child = tabRecycler.getChildAt(i)
+            val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+            val t = holder.tab ?: continue
+            pairs += Triple(child, screenRect(child), t)
+        }
+        pairs.sortBy { it.second.top }
+        for ((v, r, t) in pairs) {
+            if (dragged != null && t.id == dragged.id) from = views.size
+            views += v
+            rects += r
+            tabs += t
+        }
+    }
+    drag.flowSlotViews = views
+    drag.flowSlotRects = rects
+    drag.flowSlotTabs = tabs
+    drag.flowFromIdx = from
+    drag.flowInsertIdx = null
+}
+
+private fun MainActivity.slotTargetPoint(rects: List<Rect>, slotIdx: Int, gridColumns: Int?): Pair<Float, Float> {
+    if (slotIdx in rects.indices) {
+        return rects[slotIdx].left.toFloat() to rects[slotIdx].top.toFloat()
+    }
+    if (rects.isEmpty()) return 0f to 0f
+    if (gridColumns != null && gridColumns >= 2) {
+        val gap = dp(11)
+        val cellW = rects[0].width() + gap
+        val cellH = rects[0].height() + gap
+        val originX = rects[0].left
+        val originY = rects[0].top
+        val col = slotIdx % gridColumns
+        val row = slotIdx / gridColumns
+        return (originX + col * cellW).toFloat() to (originY + row * cellH).toFloat()
+    }
+    val last = rects.last()
+    val extra = slotIdx - rects.lastIndex
+    return last.left.toFloat() to (last.top + extra * tabRowH).toFloat()
+}
+
+private fun MainActivity.applySlotDisplacement(
+    views: List<View>,
+    rects: List<Rect>,
+    fromIdx: Int?,
+    insertIdx: Int?,
+    gridColumns: Int?
+) {
+    val count = minOf(views.size, rects.size)
+    for (i in 0 until count) {
+        if (fromIdx != null && i == fromIdx) continue
+        val v = views[i]
+        val targetIdx = when {
+            insertIdx == null -> i
+            fromIdx == null -> if (i >= insertIdx) i + 1 else i
+            fromIdx < insertIdx && i in (fromIdx + 1)..insertIdx -> i - 1
+            fromIdx > insertIdx && i in insertIdx until fromIdx -> i + 1
+            else -> i
+        }
+        val dx: Float
+        val dy: Float
+        if (targetIdx == i) {
+            dx = 0f
+            dy = 0f
+        } else {
+            val (tx, ty) = slotTargetPoint(rects, targetIdx, gridColumns)
+            dx = tx - rects[i].left
+            dy = ty - rects[i].top
+        }
+        if (v.translationX != dx || v.translationY != dy) {
+            v.animate().translationX(dx).translationY(dy).setDuration(140).start()
+        }
+    }
+}
+
+private fun resetSlotDisplacement(views: List<View>, immediate: Boolean) {
+    for (v in views) {
+        v.animate().cancel()
+        if (immediate) {
+            v.translationX = 0f
+            v.translationY = 0f
+        } else if (v.translationX != 0f || v.translationY != 0f) {
+            v.animate().translationX(0f).translationY(0f).setDuration(140).start()
+        }
+    }
+}
+
+internal fun MainActivity.resetAllDisplacements() {
+    resetSlotDisplacement(drag.favSlotViews, immediate = true)
+    resetSlotDisplacement(drag.shelfSlotViews, immediate = true)
+    resetSlotDisplacement(drag.flowSlotViews, immediate = true)
+    drag.favSlotViews = emptyList(); drag.favSlotRects = emptyList()
+    drag.favFromIdx = null; drag.favInsertIdx = null
+    drag.shelfSlotViews = emptyList(); drag.shelfSlotRects = emptyList()
+    drag.shelfFromIdx = null; drag.shelfInsertIdx = null
+    drag.flowSlotViews = emptyList(); drag.flowSlotRects = emptyList()
+    drag.flowSlotTabs = emptyList(); drag.flowFromIdx = null; drag.flowInsertIdx = null
+}
+
+private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
+    if (!isFavBoxInitialized() || !favBox.isAttachedToWindow) return null
+    if (!screenRect(favBox).contains(rawX.toInt(), rawY.toInt())) return null
+    val n = drag.favSlotRects.size
+    if (n == 0) return 0
+    for (i in 0 until n) {
+        if (drag.favSlotRects[i].contains(rawX.toInt(), rawY.toInt())) return i
+    }
+    return if (drag.favFromIdx != null) n - 1 else n
+}
+
+private fun MainActivity.shelfInsertIndexAt(rawX: Float, rawY: Float): Int? {
+    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) return null
+    val r = screenRect(pinnedBox)
+    if (r.height() == 0) r.bottom = r.top + tabRowH
+    if (!r.contains(rawX.toInt(), rawY.toInt())) return null
+    val n = drag.shelfSlotRects.size
+    if (n == 0) return 0
+    if (drag.shelfFromIdx != null) {
+        for (i in 0 until n) {
+            if (rawY < drag.shelfSlotRects[i].bottom) return i
+        }
+        return n - 1
+    }
+    for (i in 0 until n) {
+        if (rawY < drag.shelfSlotRects[i].centerY()) return i
+    }
+    return n
+}
+
+private fun MainActivity.flowInsertIndexAt(rawX: Float, rawY: Float): Int? {
+    if (!isTabScrollWrapInitialized() || !tabScrollWrap.isAttachedToWindow) return null
+    if (!screenRect(tabScrollWrap).contains(rawX.toInt(), rawY.toInt())) return null
+    val n = drag.flowSlotRects.size
+    if (n == 0) return 0
+    if (drag.flowFromIdx != null) {
+        for (i in 0 until n) {
+            if (rawY < drag.flowSlotRects[i].bottom) return i
+        }
+        return n - 1
+    }
+    for (i in 0 until n) {
+        if (rawY < drag.flowSlotRects[i].centerY()) return i
+    }
+    return n
+}
+
+internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
+    val nextFav = favInsertIndexAt(rawX, rawY)
+    if (nextFav != drag.favInsertIdx) {
+        if (drag.favInsertIdx != null && nextFav != null) hapticTick(favBox)
+        drag.favInsertIdx = nextFav
+        applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
+    }
+    val nextShelf = shelfInsertIndexAt(rawX, rawY)
+    if (nextShelf != drag.shelfInsertIdx) {
+        if (drag.shelfInsertIdx != null && nextShelf != null) hapticTick(pinnedBox)
+        drag.shelfInsertIdx = nextShelf
+        applySlotDisplacement(drag.shelfSlotViews, drag.shelfSlotRects, drag.shelfFromIdx, nextShelf, gridColumns = null)
+    }
+    if (drag.ghostDragActive) {
+        val nextFlow = flowInsertIndexAt(rawX, rawY)
+        if (nextFlow != drag.flowInsertIdx) {
+            if (drag.flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
+            drag.flowInsertIdx = nextFlow
+            applySlotDisplacement(drag.flowSlotViews, drag.flowSlotRects, drag.flowFromIdx, nextFlow, gridColumns = null)
+        }
+    }
+}
+
+internal fun screenRect(v: View): Rect {
+    val loc = IntArray(2)
+    v.getLocationOnScreen(loc)
+    return Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+}
+
+private fun MainActivity.tabRowFace(tab: TabData): View {
+    val isActive = space.activeTab()?.id == tab.id
+    val face = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), 0, dp(4), 0)
+    }
+    face.addView(faviconDot(tab.url))
+    face.addView(TextView(this).apply {
+        text = tab.displayTitle
+        textSize = 15.5f
+        setTextColor(if (isActive) textMain else muted)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(11), 0, dp(6), 0)
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+    })
+    return face
+}
+
+private fun MainActivity.tileFace(fav: FavoriteData): View {
+    val inner = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+    }
+    inner.addView(favoriteGlyph(fav))
+    return inner
+}
+
+private fun MainActivity.gridTileWidth(rowW: Int): Int =
+    if (favBox.width > 0) (favBox.width - dp(11)) / 2 else (rowW - dp(11)) / 2
+
+internal fun MainActivity.buildMorphGhostForTab(tab: TabData, rowW: Int): MorphGhost {
+    val isActive = space.activeTab()?.id == tab.id
+    val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+    val asFav = FavoriteData(tab.title.ifBlank { host }, tab.url)
+    return MorphGhost(
+        this,
+        rowW, tabRowH, gridTileWidth(rowW), dp(64),
+        tabRowFace(tab), tileFace(asFav),
+        if (isActive) tileSel else rowFace, tile
+    )
+}
+
+private fun MainActivity.buildMorphGhostForFav(fav: FavoriteData, tileW: Int, tileH: Int): MorphGhost {
+    val rowW = if (tabRecycler.width > 0) tabRecycler.width else tileW * 2 + dp(11)
+    val asTab = TabData(0L, fav.url, fav.name)
+    return MorphGhost(
+        this,
+        rowW, tabRowH, tileW, tileH,
+        tabRowFace(asTab), tileFace(fav),
+        rowFace, tile
+    )
+}
+
+internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
+    if (!isFavBoxInitialized() || favBox.width == 0) return 0f
+    val r = screenRect(favBox)
+    if (r.contains(rawX.toInt(), rawY.toInt())) return 1f
+    val dx = when {
+        rawX < r.left -> r.left - rawX
+        rawX > r.right -> rawX - r.right
+        else -> 0f
+    }
+    val dy = when {
+        rawY < r.top -> r.top - rawY
+        rawY > r.bottom -> rawY - r.bottom
+        else -> 0f
+    }
+    val dist = sqrt(dx * dx + dy * dy)
+    return (1f - dist / dpF(40)).coerceIn(0f, 1f)
+}
+
+internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
+    val wrap = face.parent as? View ?: return
+    drag.ghostDragActive = true
+    hapticTick(wrap)
+    face.parent?.requestDisallowInterceptTouchEvent(true)
+    wrap.scaleX = 1f; wrap.scaleY = 1f
+    val rootLoc = IntArray(2)
+    root.getLocationOnScreen(rootLoc)
+    drag.dragRootX = rootLoc[0]; drag.dragRootY = rootLoc[1]
+    val loc = IntArray(2)
+    wrap.getLocationOnScreen(loc)
+    drag.dragGrabFracX = if (wrap.width > 0) (downRawX - loc[0]) / wrap.width else 0.5f
+    drag.dragGrabFracY = if (wrap.height > 0) (downRawY - loc[1]) / wrap.height else 0.5f
+    val ghost = buildMorphGhostForTab(tab, wrap.width)
+    drag.dragGhost = ghost
+    root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
+    captureFavSlots(null)
+    captureShelfSlots(if (tab.pinned) tab else null)
+    captureFlowSlots(if (!tab.pinned) tab else null)
+    positionDragGhost(downRawX, downRawY)
+    wrap.alpha = 0.0f
+    drag.dragSource = wrap
+    drag.dragTab = tab
+    drag.dragFav = null
+    drag.dragZones = buildTabZones(tab)
+    drag.dragZone = null
+}
+
+private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
+    drag.ghostDragActive = true
+    hapticTick(tile)
+    tile.parent?.requestDisallowInterceptTouchEvent(true)
+    tile.scaleX = 1f; tile.scaleY = 1f
+    val rootLoc = IntArray(2)
+    root.getLocationOnScreen(rootLoc)
+    drag.dragRootX = rootLoc[0]; drag.dragRootY = rootLoc[1]
+    val loc = IntArray(2)
+    tile.getLocationOnScreen(loc)
+    drag.dragGrabFracX = if (tile.width > 0) (downRawX - loc[0]) / tile.width else 0.5f
+    drag.dragGrabFracY = if (tile.height > 0) (downRawY - loc[1]) / tile.height else 0.5f
+    val ghost = buildMorphGhostForFav(fav, tile.width, tile.height)
+    drag.dragGhost = ghost
+    root.addView(ghost, FrameLayout.LayoutParams(tile.width, tile.height))
+    captureFavSlots(fav)
+    captureShelfSlots(null)
+    captureFlowSlots()
+    positionDragGhost(downRawX, downRawY)
+    tile.alpha = 0.0f
+    drag.dragSource = tile
+    drag.dragFav = fav
+    drag.dragTab = null
+    drag.dragZones = buildFavZones(fav)
+    drag.dragZone = null
+}
+
+private fun MainActivity.buildFavZones(dragged: FavoriteData): List<DropZone> {
+    val zones = mutableListOf<DropZone>()
+    for (i in 0 until favBox.childCount) {
+        val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
+        for (j in 0 until rowBox.childCount) {
+            val v = rowBox.getChildAt(j)
+            val f = v.tag as? FavoriteData ?: continue
+            if (f === dragged) continue
+            zones += DropZone(screenRect(v), DropZoneKind.TILE, null, null, v, f)
+        }
+    }
+    val shelfRect = screenRect(pinnedBox)
+    if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
+    zones += DropZone(shelfRect, DropZoneKind.SHELF, null, null, pinnedBox)
+    zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, null, tabScrollWrap)
+    return zones
+}
+
+internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
+    var downRawX = 0f
+    var downRawY = 0f
+    var armed = false
+    var dragging = false
+    var dragFromPress = false
+
+    tile.setOnTouchListener { _, ev ->
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX; downRawY = ev.rawY
+                armed = false; dragging = false; dragFromPress = false
+                false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                when {
+                    dragging -> {
+                        dragMove(ev.rawX, ev.rawY)
+                        true
+                    }
+                    abs(dx) > dpF(6) || abs(dy) > dpF(6) -> {
+                        dragging = true
+                        dragFromPress = armed
+                        tile.cancelLongPress()
+                        beginFavDrag(tile, fav, downRawX, downRawY)
+                        dragMove(ev.rawX, ev.rawY)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                when {
+                    dragging -> {
+                        dragging = false; armed = false
+                        val movedFar = abs(ev.rawX - downRawX) > dpF(12) ||
+                            abs(ev.rawY - downRawY) > dpF(12)
+                        if (!dragFromPress && !movedFar &&
+                            zoneAt(ev.rawX, ev.rawY) == null
+                        ) {
+                            cancelDrag()
+                        } else {
+                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                        }
+                        true
+                    }
+                    armed -> {
+                        armed = false
+                        tile.scaleX = 1f; tile.scaleY = 1f
+                        true
+                    }
+                    else -> false
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tile.scaleX = 1f; tile.scaleY = 1f
+                if (dragging) {
+                    dragging = false
+                    cancelDrag()
+                }
+                armed = false
+                false
+            }
+            else -> false
+        }
+    }
+}
+
+private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
+    val zones = mutableListOf<DropZone>()
+    zones += DropZone(screenRect(favBox), DropZoneKind.FAV, null, null, favBox)
+    if (isPinnedBoxInitialized() && pinnedBox.visibility == View.VISIBLE) {
+        val shelfRect = screenRect(pinnedBox)
+        if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
+        zones += DropZone(shelfRect, DropZoneKind.SHELF, null, null, pinnedBox)
+    }
+    for (t in space.tabs) {
+        if (t.id == tab.id) continue
+        val wrap = tabRowWraps[t.id] ?: listRowView(t.id) ?: continue
+        zones += DropZone(screenRect(wrap), DropZoneKind.ROW, null, t, wrap)
+    }
+    for (folder in space.folders) {
+        val header = folderHeaderViews[folder.id] ?: continue
+        val r = screenRect(header)
+        if (folder.expanded) {
+            var bottom = r.bottom
+            for (t in space.tabs) {
+                if (t.folderId == folder.id && !t.pinned) {
+                    (tabRowWraps[t.id] ?: listRowView(t.id))?.let { w ->
+                        val wr = screenRect(w)
+                        if (wr.bottom > bottom) bottom = wr.bottom
+                    }
+                }
+            }
+            r.bottom = bottom
+        }
+        zones += DropZone(r, DropZoneKind.FOLDER, folder, null, header)
+    }
+    zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, null, tabScrollWrap)
+    return zones
+}
+
+private fun MainActivity.listRowView(tabId: Long): View? {
+    if (!isTabRecyclerInitialized()) return null
+    for (i in 0 until tabRecycler.childCount) {
+        val child = tabRecycler.getChildAt(i)
+        val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+        if (holder.tab?.id == tabId) return child
+    }
+    return null
+}
+
+private fun MainActivity.positionDragGhost(rawX: Float, rawY: Float) {
+    val ghost = drag.dragGhost ?: return
+    ghost.applyMorph(morphForPoint(rawX, rawY))
+    ghost.x = rawX - drag.dragRootX - drag.dragGrabFracX * ghost.morphW
+    ghost.y = rawY - drag.dragRootY - drag.dragGrabFracY * ghost.morphH
+}
+
+internal fun MainActivity.dragMove(rawX: Float, rawY: Float) {
+    positionDragGhost(rawX, rawY)
+    updateCrossAreaDisplacement(rawX, rawY)
+    updateDragZone(rawX, rawY)
+}
+
+private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
+    val zone = drag.dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+    if (zone === drag.dragZone) return
+    clearDragHighlight()
+    drag.dragZone = zone
+    if (zone == null) return
+    when (zone.kind) {
+        DropZoneKind.FAV, DropZoneKind.ROW, DropZoneKind.TILE -> Unit
+        DropZoneKind.FOLDER -> {
+            val header = zone.view ?: return
+            header.background = rounded(tileSel, 10)
+            drag.dragHighlightRestore = { header.background = null }
+        }
+        DropZoneKind.LIST -> {
+            if (drag.flowSlotViews.isEmpty()) {
+                tabScrollWrap.background =
+                    rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
+                drag.dragHighlightRestore = { tabScrollWrap.background = null }
+            }
+        }
+        DropZoneKind.SHELF -> {
+            if (drag.shelfSlotViews.isEmpty()) {
+                pinnedBox.background = rounded(tileSel, 10, accent, 2)
+                drag.dragHighlightRestore = { pinnedBox.background = null }
+            }
+        }
+    }
+}
+
+private fun MainActivity.clearDragHighlight() {
+    drag.dragHighlightRestore?.invoke()
+    drag.dragHighlightRestore = null
+}
+
+private fun MainActivity.cleanupDragViews() {
+    drag.ghostDragActive = false
+    clearDragHighlight()
+    resetAllDisplacements()
+    drag.dragGhost?.let { root.removeView(it) }
+    drag.dragGhost = null
+    drag.dragSource?.alpha = 1f
+    drag.dragSource = null
+    drag.dragTab = null
+    drag.dragFav = null
+    drag.dragZones = emptyList()
+    drag.dragZone = null
+}
+
+internal fun MainActivity.cancelDrag() {
+    cleanupDragViews()
+}
+
+private fun MainActivity.zoneAt(rawX: Float, rawY: Float): DropZone? =
+    drag.dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+
+internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, startRawY: Float) {
+    val zone = zoneAt(rawX, rawY)
+    val tab = drag.dragTab
+    val fav = drag.dragFav
+    val favTargetIdx = drag.favInsertIdx
+    val shelfTargetIdx = drag.shelfInsertIdx
+    val flowTargetIdx = drag.flowInsertIdx
+    val flowSnapshot = drag.flowSlotTabs.toList()
+    val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSnapshot.indices) {
+        flowSnapshot[flowTargetIdx]
+    } else null
+    val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
+    cleanupDragViews()
+    when {
+        tab != null && favTargetIdx != null -> {
+            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.FAV, null, null, favBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+        }
+        tab != null && shelfTargetIdx != null -> {
+            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.SHELF, null, null, pinnedBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+        }
+        tab != null && zone != null -> {
+            executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+        }
+        tab != null && flowTargetIdx != null -> {
+            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.LIST, null, null, tabScrollWrap), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+        }
+        fav != null && shelfTargetIdx != null -> {
+            executeTileToShelf(fav, shelfTargetIdx)
+        }
+        fav != null && zone != null && zone.kind == DropZoneKind.SHELF -> {
+            executeTileToShelf(fav, shelfTargetIdx)
+        }
+        fav != null && favTargetIdx != null && moved -> {
+            executeTileReorder(fav, favTargetIdx)
+        }
+        fav != null && zone != null && zone.kind == DropZoneKind.TILE && zone.favItem != null -> {
+            val anchorIdx = state.favorites.indexOf(zone.favItem)
+            if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
+        }
+        fav != null && zone != null -> {
+            state.favorites.remove(fav)
+            saveState()
+            addTabWithUrl(fav.url, fav.name)
+        }
+        tab != null && !moved -> Unit
+        fav != null && !moved -> Unit
+    }
+}
+
+private fun MainActivity.executeTabDrop(
+    tab: TabData,
+    zone: DropZone,
+    rawY: Float,
+    favTargetIdx: Int? = null,
+    shelfTargetIdx: Int? = null,
+    flowTargetIdx: Int? = null,
+    flowSnapshot: List<TabData> = emptyList(),
+    flowTargetAnchor: TabData? = null
+) {
+    when (zone.kind) {
+        DropZoneKind.FAV -> {
+            if (state.favorites.none { it.url == tab.url }) {
+                val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+                val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
+                val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
+                state.favorites.add(pos, entry)
+            }
+            saveState()
+            refreshSidebarDynamic()
+        }
+        DropZoneKind.SHELF -> {
+            val sp = space
+            tab.pinned = true
+            tab.folderId = null
+            val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
+            val pos = (shelfTargetIdx ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+            pinnedNow.add(pos, tab)
+            val rest = sp.tabs.filter { !it.pinned && it.id != tab.id }
+            sp.tabs.clear()
+            sp.tabs.addAll(pinnedNow)
+            sp.tabs.addAll(rest)
+            saveState()
+            refreshSidebarDynamic()
+        }
+        DropZoneKind.FOLDER -> {
+            val folder = zone.folder ?: return
+            val sp = space
+            sp.tabs.remove(tab)
+            tab.pinned = false
+            tab.folderId = folder.id
+            sp.tabs += tab
+            saveState()
+            refreshSidebarDynamic()
+        }
+        DropZoneKind.ROW, DropZoneKind.LIST -> {
+            val sp = space
+            if (flowTargetIdx != null) {
+                val remaining = flowSnapshot.filter { it.id != tab.id }.toMutableList()
+                val pos = flowTargetIdx.coerceIn(0, remaining.size)
+                tab.pinned = false
+                tab.folderId = remaining.getOrNull(pos - 1)?.folderId
+                    ?: remaining.getOrNull(pos)?.folderId
+                remaining.add(pos, tab)
+                val inFlow = remaining.map { it.id }.toHashSet()
+                val newTabs = mutableListOf<TabData>()
+                newTabs += sp.tabs.filter { it.pinned && it.id != tab.id }
+                newTabs += remaining
+                newTabs += sp.tabs.filter { !it.pinned && it.id !in inFlow && it.id != tab.id }
+                sp.tabs.clear()
+                sp.tabs.addAll(newTabs)
+                saveState()
+                refreshSidebarDynamic()
+                return
+            }
+            if (zone.kind == DropZoneKind.ROW) {
+                val anchor = zone.rowTab ?: return
+                val before = rawY < zone.rect.centerY()
+                sp.tabs.remove(tab)
+                if (!anchor.pinned) tab.pinned = false
+                if (!tab.pinned) tab.folderId = anchor.folderId
+                val idx = sp.tabs.indexOf(anchor)
+                if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
+                saveState()
+                refreshSidebarDynamic()
+            } else if (tab.pinned) {
+                sp.tabs.remove(tab)
+                tab.pinned = false
+                tab.folderId = flowTargetAnchor?.folderId
+                val idx = flowTargetAnchor?.let { sp.tabs.indexOf(it) } ?: -1
+                if (idx < 0) sp.tabs += tab else sp.tabs.add(idx, tab)
+                saveState()
+                refreshSidebarDynamic()
+            }
+        }
+        DropZoneKind.TILE -> Unit
+    }
+}
+
+private fun MainActivity.executeTileReorder(fav: FavoriteData, targetIndex: Int) {
+    val from = state.favorites.indexOf(fav)
+    if (from < 0) return
+    val dest = targetIndex.coerceIn(0, state.favorites.lastIndex)
+    if (from == dest) return
+    state.favorites.removeAt(from)
+    state.favorites.add(dest, fav)
+    saveState()
+    refreshSidebarDynamic()
+}
+
+private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int? = null) {
+    val sp = space
+    val existing = sp.tabs.firstOrNull { it.url == fav.url }
+    when {
+        existing != null && existing.pinned -> Unit
+        existing != null -> {
+            existing.pinned = true
+            existing.folderId = null
+            state.favorites.remove(fav)
+            if (insertIndex != null) {
+                val pinnedNow = sp.tabs.filter { it.pinned && it.id != existing.id }.toMutableList()
+                pinnedNow.add(insertIndex.coerceIn(0, pinnedNow.size), existing)
+                val rest = sp.tabs.filter { !it.pinned }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedNow)
+                sp.tabs.addAll(rest)
+            }
+        }
+        else -> {
+            val tab = TabData(state.newId(), fav.url, fav.name, pinned = true)
+            val pinnedNow = sp.tabs.filter { it.pinned }.toMutableList()
+            val pos = (insertIndex ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
+            pinnedNow.add(pos, tab)
+            val rest = sp.tabs.filter { !it.pinned }
+            sp.tabs.clear()
+            sp.tabs.addAll(pinnedNow)
+            sp.tabs.addAll(rest)
+            if (sp.activeTab() == null) sp.activeTabId = tab.id
+            state.favorites.remove(fav)
+        }
+    }
+    saveState()
+    refreshSidebarDynamic()
+}
