@@ -377,6 +377,15 @@ class BrowserState(
                             color = fo.optInt("color", DEFAULT_FOLDER_COLOR)
                         )
                     }
+                    // Repair any orphaned or section-mismatched folderId links so tabs never vanish.
+                    val folderPinnedById = space.folders.associate { it.id to it.pinned }
+                    for (t in space.tabs) {
+                        val fid = t.folderId ?: continue
+                        val folderPinned = folderPinnedById[fid]
+                        if (folderPinned == null || folderPinned != t.pinned) {
+                            t.folderId = null
+                        }
+                    }
                     val favsArr = so.optJSONArray("favorites") ?: JSONArray()
                     for (j in 0 until favsArr.length()) {
                         val fo = favsArr.getJSONObject(j)

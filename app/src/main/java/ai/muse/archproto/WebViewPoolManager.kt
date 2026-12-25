@@ -267,7 +267,9 @@ internal class WebViewPoolManager(
                     }
                 }
                 activity.saveState()
-                if (!activity.dragInProgress && activity.space.activeTab()?.id == tabId) {
+                if (!activity.dragInProgress && activity.openSwipeView == null &&
+                    activity.space.activeTab()?.id == tabId
+                ) {
                     activity.rebuildPinned()
                     activity.rebuildTabList()
                 }
@@ -278,7 +280,7 @@ internal class WebViewPoolManager(
             val host = Uri.parse(view.url ?: "").host
             if (host != null && icon != null) {
                 activity.faviconCache.put(host, icon)
-                if (!activity.dragInProgress) {
+                if (!activity.dragInProgress && activity.openSwipeView == null) {
                     activity.rebuildFavorites()
                     activity.rebuildPinned()
                     activity.rebuildTabList()
