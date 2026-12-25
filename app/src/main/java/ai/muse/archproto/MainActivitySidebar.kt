@@ -17,6 +17,13 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 internal fun MainActivity.openSidebar() {
+    if (isTwoPaneActive) {
+        sidebarOpen = true
+        scrim.visibility = View.GONE
+        sidebar.translationX = 0f
+        refreshSidebarDynamic()
+        return
+    }
     if (sidebarOpen) return
     sidebarOpen = true
     scrim.visibility = View.VISIBLE
@@ -25,10 +32,14 @@ internal fun MainActivity.openSidebar() {
 }
 
 internal fun MainActivity.closeSidebar() {
-    if (!sidebarOpen) return
-    sidebarOpen = false
     hideSettingsPage()
     hideHistoryPage()
+    if (isTwoPaneActive) {
+        hideKeyboard()
+        return
+    }
+    if (!sidebarOpen) return
+    sidebarOpen = false
     scrim.visibility = View.GONE
     sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(200).start()
     hideKeyboard()
@@ -62,14 +73,20 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 
     // Address pill at the very top of the sidebar (no redundant nav row).
     // The Site Control Center slider icon sits inside the pill's right end.
-    val addressRow = LinearLayout(this).apply {
+    // On wide screens (>= 560dp), a two-pane pin button appears beside it.
+    val topBarRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(tile, 13)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(4)
             bottomMargin = dp(14)
         }
+    }
+    val addressRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(tile, 13)
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
     addressEdit = EditText(this).apply {
         textSize = 15f
@@ -97,7 +114,21 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
         setOnClickListener { showSettingsPage() }
     })
-    bar.addView(addressRow)
+    topBarRow.addView(addressRow)
+
+    sidebarPinIcon = SidebarPinIconView(this, muted, initialPinned = sidebarPinnedTwoPane)
+    sidebarPinBtn = FrameLayout(this).apply {
+        contentDescription = "2ペイン表示を切り替え"
+        background = rounded(tile, 10)
+        visibility = if (canUseTwoPane()) View.VISIBLE else View.GONE
+        layoutParams = LinearLayout.LayoutParams(dp(38), dp(42)).apply {
+            leftMargin = dp(8)
+        }
+        addView(sidebarPinIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        setOnClickListener { toggleTwoPaneSidebar() }
+    }
+    topBarRow.addView(sidebarPinBtn)
+    bar.addView(topBarRow)
     // Swiping the pill left-to-right opens the history page (v8).
     // The detector sits on the EditText (which owns most of the
     // pill's surface) and on the row itself for its padding areas.
@@ -479,6 +510,16 @@ internal fun MainActivity.applySpaceThemeBackground() {
     }
     if (isPageProgressBarInitialized()) {
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
+    }
+    if (isSidebarPinInitialized()) {
+        val active = isTwoPaneActive
+        sidebarPinBtn.background = if (active) {
+            rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x33), 10, palette.accentColor, 1)
+        } else {
+            rounded(palette.tileBg, 10)
+        }
+        sidebarPinIcon.pinned = active
+        sidebarPinIcon.tintColor = if (active) palette.accentColor else muted
     }
     overlayPanels.forEach { it.applyTheme(palette) }
 }

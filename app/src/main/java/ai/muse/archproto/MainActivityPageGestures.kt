@@ -385,7 +385,10 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: android.gr
     // Back: snapshot ABOVE webContainer so outgoing page slides off to reveal destination.
     // Forward: snapshot BELOW webContainer so incoming page slides over the outgoing page.
     val insertIndex = if (backward) webIndex + 1 else webIndex
-    root.addView(overlay, insertIndex, FrameLayout.LayoutParams(-1, -1))
+    val snapLp = FrameLayout.LayoutParams(-1, -1).apply {
+        leftMargin = if (isTwoPaneActive) sidebarWidth else 0
+    }
+    root.addView(overlay, insertIndex, snapLp)
 
     val parallax = w * 0.28f
     val duration = 260L

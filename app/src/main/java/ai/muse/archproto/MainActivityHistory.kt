@@ -515,10 +515,12 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                                     mode = SidebarSwipeMode.SPACE_NEXT
                                     spaceContentBox.animate().cancel()
                                     spaceContentBox.translationX = dx * 0.65f
-                                } else {
+                                } else if (!isTwoPaneActive) {
                                     mode = SidebarSwipeMode.CLOSE_SIDEBAR
                                     sidebar.animate().cancel()
                                     sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                                } else {
+                                    mode = SidebarSwipeMode.IGNORED
                                 }
                             }
                             true
