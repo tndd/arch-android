@@ -1,6 +1,7 @@
 package ai.muse.archproto
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebView
@@ -32,12 +33,16 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var downRawY = 0f
     var mode = PageSwipeMode.UNDECIDED
     var fired = false
+    var pullArmed = false
+    val pullTriggerPx = dpF(76)
+    val pullMaxPx = dpF(112)
     targetWebView.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
                 mode = if (pageAnimBusy) PageSwipeMode.IGNORED else PageSwipeMode.UNDECIDED
                 fired = false
+                pullArmed = false
             }
             // A second finger means pinch zoom (or another
             // multi-touch page gesture), not a swipe: abort any
@@ -45,10 +50,12 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             // a fresh ACTION_DOWN arrives.
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (mode == PageSwipeMode.NEW_PAGE_DRAG) abortNewPageDrag()
+                if (mode == PageSwipeMode.PULL_TO_REFRESH) hidePullRefreshIndicator(triggerReload = false)
+                pullArmed = false
                 mode = PageSwipeMode.IGNORED
             }
             MotionEvent.ACTION_MOVE -> {
-                if (mode != PageSwipeMode.IGNORED && !sidebarOpen) {
+                if (mode != PageSwipeMode.IGNORED && !sidebarOpen && !commandBarVisible) {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (mode == PageSwipeMode.UNDECIDED) {
@@ -65,6 +72,12 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                                     beginNewPageDrag()
                                 }
                             }
+                        } else if (dy > dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                            dy > abs(dx) * 1.6f &&
+                            targetWebView.scrollY == 0 &&
+                            !targetWebView.canScrollVertically(-1)
+                        ) {
+                            mode = PageSwipeMode.PULL_TO_REFRESH
                         } else if (abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP)) {
                             mode = PageSwipeMode.IGNORED // vertical: the page's own scroll
                         }
@@ -75,6 +88,25 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                             openSidebar()
                         }
                         PageSwipeMode.NEW_PAGE_DRAG -> applyNewPageDrag(dx)
+                        PageSwipeMode.PULL_TO_REFRESH -> {
+                            if (targetWebView.scrollY > 0 || dy <= 0f) {
+                                pullArmed = false
+                                hidePullRefreshIndicator(triggerReload = false)
+                                if (targetWebView.scrollY > 0) mode = PageSwipeMode.IGNORED
+                            } else {
+                                val progress = (dy / pullTriggerPx).coerceIn(0f, 1.35f)
+                                val armedNow = dy >= pullTriggerPx
+                                if (armedNow && !pullArmed) {
+                                    hapticTick(targetWebView)
+                                }
+                                pullArmed = armedNow
+                                updatePullRefreshIndicator(
+                                    pullPx = (dy * 0.62f).coerceIn(0f, pullMaxPx),
+                                    progress = progress,
+                                    armed = armedNow
+                                )
+                            }
+                        }
                         PageSwipeMode.UNDECIDED, PageSwipeMode.IGNORED -> Unit
                     }
                 }
@@ -86,11 +118,87 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                     } else {
                         cancelNewPageDrag()
                     }
+                } else if (mode == PageSwipeMode.PULL_TO_REFRESH) {
+                    val shouldReload = ev.actionMasked == MotionEvent.ACTION_UP && pullArmed
+                    hidePullRefreshIndicator(triggerReload = shouldReload)
+                    if (shouldReload) {
+                        targetWebView.reload()
+                    }
                 }
+                pullArmed = false
                 mode = PageSwipeMode.UNDECIDED
             }
         }
         false
+    }
+}
+
+internal fun MainActivity.updatePullRefreshIndicator(pullPx: Float, progress: Float, armed: Boolean) {
+    if (!isPullRefreshInitialized()) return
+    val p = themePalette
+    pullRefreshBadge.animate().cancel()
+    pullRefreshIcon.animate().cancel()
+    if (pullRefreshBadge.visibility != View.VISIBLE) {
+        pullRefreshBadge.visibility = View.VISIBLE
+        pullRefreshBadge.bringToFront()
+    }
+    pullRefreshBadge.translationY = pullPx - dpF(28)
+    pullRefreshBadge.alpha = progress.coerceIn(0.15f, 1f)
+    val scale = (0.72f + 0.28f * progress.coerceIn(0f, 1f)) + if (armed) 0.06f else 0f
+    pullRefreshBadge.scaleX = scale
+    pullRefreshBadge.scaleY = scale
+    pullRefreshBadge.background = if (armed) {
+        rounded(p.accentColor, 20, Color.argb(0x66, 0xFF, 0xFF, 0xFF), 1)
+    } else {
+        rounded(p.tileSelectedBg, 20, ThemePaletteFactory.withAlpha(p.accentColor, 0x70), 1)
+    }
+    pullRefreshIcon.rotation = progress * 240f
+}
+
+internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
+    if (!isPullRefreshInitialized()) return
+    pullRefreshBadge.animate().cancel()
+    pullRefreshIcon.animate().cancel()
+    if (pullRefreshBadge.visibility != View.VISIBLE) return
+    if (triggerReload) {
+        pullRefreshIcon.animate().rotationBy(360f).setDuration(380).start()
+        pullRefreshBadge.animate()
+            .translationY(dpF(20))
+            .alpha(1f)
+            .scaleX(0.95f)
+            .scaleY(0.95f)
+            .setDuration(140)
+            .withEndAction {
+                pullRefreshBadge.animate()
+                    .translationY(-dpF(36))
+                    .alpha(0f)
+                    .scaleX(0.6f)
+                    .scaleY(0.6f)
+                    .setStartDelay(220)
+                    .setDuration(180)
+                    .withEndAction {
+                        pullRefreshBadge.visibility = View.GONE
+                        pullRefreshBadge.translationY = 0f
+                        pullRefreshBadge.scaleX = 1f
+                        pullRefreshBadge.scaleY = 1f
+                    }
+                    .start()
+            }
+            .start()
+    } else {
+        pullRefreshBadge.animate()
+            .translationY(-dpF(36))
+            .alpha(0f)
+            .scaleX(0.6f)
+            .scaleY(0.6f)
+            .setDuration(160)
+            .withEndAction {
+                pullRefreshBadge.visibility = View.GONE
+                pullRefreshBadge.translationY = 0f
+                pullRefreshBadge.scaleX = 1f
+                pullRefreshBadge.scaleY = 1f
+            }
+            .start()
     }
 }
 

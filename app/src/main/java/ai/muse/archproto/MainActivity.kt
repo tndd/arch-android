@@ -216,6 +216,8 @@ class MainActivity : Activity() {
     internal lateinit var root: FrameLayout
     internal lateinit var webContainer: FrameLayout
     internal lateinit var pageProgressBar: View
+    internal lateinit var pullRefreshBadge: FrameLayout
+    internal lateinit var pullRefreshIcon: View
     internal lateinit var webView: WebView
     internal lateinit var webViewManager: WebViewPoolManager
     internal val webViewPool: LinkedHashMap<Long, WebView> get() = webViewManager.pool
@@ -278,6 +280,7 @@ class MainActivity : Activity() {
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
     internal fun isFavBoxInitialized(): Boolean = ::favBox.isInitialized
+    internal fun isPullRefreshInitialized(): Boolean = ::pullRefreshBadge.isInitialized
     internal fun isPinnedBoxInitialized(): Boolean = ::pinnedBox.isInitialized
     internal fun isTabRecyclerInitialized(): Boolean = ::tabRecycler.isInitialized
     internal fun isTabScrollWrapInitialized(): Boolean = ::tabScrollWrap.isInitialized
@@ -357,7 +360,19 @@ class MainActivity : Activity() {
             alpha = 0f
             elevation = dpF(4)
         }
-        root.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        webContainer.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        pullRefreshIcon = ReloadIconView(this, textMain)
+        pullRefreshBadge = FrameLayout(this).apply {
+            background = rounded(tileSel, 20, ThemePaletteFactory.withAlpha(accent, 0x80), 1)
+            elevation = dpF(8)
+            visibility = View.GONE
+            alpha = 0f
+            addView(pullRefreshIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        }
+        webContainer.addView(
+            pullRefreshBadge,
+            FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        )
         val activeFav = state.activeFavorite()
         val initialTab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
             space.tabs += it
@@ -664,8 +679,10 @@ class MainActivity : Activity() {
             lastImeInset = imeInset
             webContainer.setPadding(0, topInset, 0, bottomInset)
             (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = topInset
-                pageProgressBar.layoutParams = lp
+                if (lp.topMargin != 0) {
+                    lp.topMargin = 0
+                    pageProgressBar.layoutParams = lp
+                }
             }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
             overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
