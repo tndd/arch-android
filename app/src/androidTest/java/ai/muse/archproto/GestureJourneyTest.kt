@@ -775,11 +775,29 @@ class GestureJourneyTest {
         }
 
         // Pull Moon downward out of Work into Flow list.
+        // Wait until Moon's row bounds settle in the top slot after the reorder rebuild
+        // so the press never lands on the wrong row or a mid-rebuild detached view.
+        var lastMoonBounds: Rect? = null
+        awaitCondition("Moon settled at top of Work") {
+            val moonObj = findSidebarText("Moon")
+            val googleObj2 = findSidebarText("google -")
+            if (!onScreen(moonObj) || !onScreen(googleObj2)) {
+                lastMoonBounds = null
+                return@awaitCondition false
+            }
+            val mb = moonObj!!.visibleBounds
+            val gb = googleObj2!!.visibleBounds
+            val ordered = mb.top < gb.top
+            val stable = ordered && lastMoonBounds == mb
+            lastMoonBounds = mb
+            stable
+        }
         val moonToPull = awaitObject("Moon to pull out") { findSidebarText("Moon") }.visibleBounds
         val rv = tabRecycler().visibleBounds
+        val dropY = (rv.bottom - rowHPx).coerceAtLeast(rv.top + rowHPx / 2)
         pressMoveDrag(
             moonToPull.centerX(), moonToPull.centerY(),
-            rv.centerX(), rv.bottom - rowHPx
+            rv.centerX(), dropY
         )
         awaitState("moon pulled out of Work to Flow") { s ->
             val moon = tabsOf(s).first { it.getString("url") == URL_MOON }

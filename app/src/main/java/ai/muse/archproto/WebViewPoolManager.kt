@@ -433,7 +433,9 @@ internal class WebViewPoolManager(
                 activity.saveState()
                 if (!activity.sidebarOpen) {
                     activity.sidebarDirty = true
-                } else if (!activity.dragInProgress && activity.openSwipeView == null &&
+                } else if (activity.sidebarInteractionBusy) {
+                    activity.sidebarRefreshDeferred = true
+                } else if (activity.openSwipeView == null &&
                     activity.state.activeDisplayTabId() == tabId
                 ) {
                     activity.rebuildPinned()
@@ -448,7 +450,9 @@ internal class WebViewPoolManager(
                 activity.faviconCache.put(host, icon)
                 if (!activity.sidebarOpen) {
                     activity.sidebarDirty = true
-                } else if (!activity.dragInProgress && activity.openSwipeView == null) {
+                } else if (activity.sidebarInteractionBusy) {
+                    activity.sidebarRefreshDeferred = true
+                } else if (activity.openSwipeView == null) {
                     activity.rebuildFavorites()
                     activity.rebuildPinned()
                     activity.rebuildTabList()

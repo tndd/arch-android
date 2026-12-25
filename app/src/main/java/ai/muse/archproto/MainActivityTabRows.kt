@@ -219,12 +219,39 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
     var decided = false
     var horizontal = false
     var dragging = false
+    var trackingTouch = false
+
+    fun beginTouch() {
+        if (!trackingTouch) {
+            trackingTouch = true
+            activeRowTouchCount++
+        }
+    }
+
+    fun endTouch(triggerDeferred: Boolean = true) {
+        if (trackingTouch) {
+            trackingTouch = false
+            activeRowTouchCount = (activeRowTouchCount - 1).coerceAtLeast(0)
+            if (triggerDeferred && !sidebarInteractionBusy && sidebarRefreshDeferred) {
+                sidebarRefreshDeferred = false
+                face.post { if (!sidebarInteractionBusy) refreshSidebarDynamic() }
+            }
+        }
+    }
+
+    face.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            endTouch(triggerDeferred = false)
+        }
+    })
 
     fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
 
     face.setOnTouchListener { v, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                beginTouch()
                 v.animate().cancel()
                 openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
                 downRawX = ev.rawX
@@ -296,28 +323,46 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 when {
                     dragging -> {
                         dragging = false
+                        endTouch(triggerDeferred = false)
                         endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                        if (!sidebarInteractionBusy && sidebarRefreshDeferred) {
+                            sidebarRefreshDeferred = false
+                            refreshSidebarDynamic()
+                        }
                         true
                     }
                     horizontal -> {
+                        endTouch(triggerDeferred = false)
                         swipeEnd()
                         true
                     }
-                    else -> false
+                    else -> {
+                        endTouch()
+                        false
+                    }
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
                 when {
                     dragging -> {
                         dragging = false
+                        endTouch(triggerDeferred = false)
                         cancelDrag()
+                        if (!sidebarInteractionBusy && sidebarRefreshDeferred) {
+                            sidebarRefreshDeferred = false
+                            refreshSidebarDynamic()
+                        }
                         true
                     }
                     horizontal -> {
+                        endTouch(triggerDeferred = false)
                         swipeEnd()
                         true
                     }
-                    else -> false
+                    else -> {
+                        endTouch()
+                        false
+                    }
                 }
             }
             else -> false

@@ -650,7 +650,11 @@ internal fun MainActivity.refreshSidebarDynamic() {
     // under the finger, killing the gesture (v11). Every drop
     // path clears its drag flag before calling this, so the
     // settled state is still rendered in full.
-    if (dragInProgress) return
+    if (sidebarInteractionBusy) {
+        sidebarRefreshDeferred = true
+        return
+    }
+    sidebarRefreshDeferred = false
     applySpaceThemeBackground()
     if (commandBarVisible) {
         applyCommandBarTheme()
