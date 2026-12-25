@@ -18,7 +18,8 @@ class TabData(
     var pinned: Boolean = false,
     var folderId: Long? = null,
     var lastActiveTime: Long = 0L,
-    var customTitle: String? = null
+    var customTitle: String? = null,
+    var pinnedUrl: String? = if (pinned && !isNewTabUrl(url)) url else null
 ) {
     val displayTitle: String
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
@@ -67,8 +68,17 @@ class FolderData(
 
 class FavoriteData(
     var name: String,
-    var url: String
-)
+    var url: String,
+    var tabId: Long = -1L,
+    var currentUrl: String = url,
+    var currentTitle: String = name
+) {
+    val effectiveUrl: String
+        get() = currentUrl.ifBlank { url }
+
+    val displayTitle: String
+        get() = currentTitle.ifBlank { name }
+}
 
 /** One visited page (title / url / epoch millis), newest first. */
 class HistoryEntry(
@@ -116,9 +126,50 @@ class BrowserState(
     val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),
+    var activeFavoriteTabId: Long = -1L,
     private var idSeq: Long = 1000L
 ) {
+    init {
+        ensureFavoriteTabIds()
+    }
+
     fun newId(): Long = idSeq++
+
+    /** Guarantees every favorite tile owns a unique persistent tab ID. */
+    fun ensureFavoriteTabIds() {
+        val used = mutableSetOf<Long>()
+        for (sp in spaces) {
+            for (t in sp.tabs) used += t.id
+        }
+        for (f in favorites) {
+            if (f.tabId <= 0L || f.tabId in used) {
+                var candidate = newId()
+                while (candidate in used) candidate = newId()
+                f.tabId = candidate
+            }
+            used += f.tabId
+            if (f.currentUrl.isBlank()) f.currentUrl = f.url
+            if (f.currentTitle.isBlank()) f.currentTitle = f.name
+        }
+        if (activeFavoriteTabId > 0L && favorites.none { it.tabId == activeFavoriteTabId }) {
+            activeFavoriteTabId = -1L
+        }
+    }
+
+    fun activeFavorite(): FavoriteData? =
+        if (activeFavoriteTabId > 0L) favorites.firstOrNull { it.tabId == activeFavoriteTabId } else null
+
+    fun findFavoriteByTabId(tabId: Long): FavoriteData? =
+        if (tabId > 0L) favorites.firstOrNull { it.tabId == tabId } else null
+
+    fun activeDisplayUrl(): String? =
+        activeFavorite()?.effectiveUrl ?: currentSpace().activeTab()?.url
+
+    fun activeDisplayTitle(): String? =
+        activeFavorite()?.displayTitle ?: currentSpace().activeTab()?.displayTitle
+
+    fun activeDisplayTabId(): Long? =
+        activeFavorite()?.tabId ?: currentSpace().activeTab()?.id
 
     /** Effective zoom for [url]: per-domain override if present, otherwise default [textZoom]. */
     fun effectiveTextZoomForUrl(url: String?): Int {
@@ -239,6 +290,7 @@ class BrowserState(
         }
         root.put("searchEngine", searchEngine)
         root.put("desktopMode", desktopMode)
+        if (activeFavoriteTabId > 0L) root.put("activeFavoriteTabId", activeFavoriteTabId)
         root.put("idSeq", idSeq)
         val histArr = JSONArray()
         for (h in history) {
@@ -263,6 +315,9 @@ class BrowserState(
             val fo = JSONObject()
             fo.put("name", f.name)
             fo.put("url", f.url)
+            if (f.tabId > 0L) fo.put("tabId", f.tabId)
+            if (f.currentUrl.isNotBlank() && f.currentUrl != f.url) fo.put("currentUrl", f.currentUrl)
+            if (f.currentTitle.isNotBlank() && f.currentTitle != f.name) fo.put("currentTitle", f.currentTitle)
             favsArr.put(fo)
         }
         root.put("favorites", favsArr)
@@ -284,6 +339,7 @@ class BrowserState(
                 else to.put("folderId", JSONObject.NULL)
                 if (t.lastActiveTime > 0L) to.put("lastActiveTime", t.lastActiveTime)
                 if (!t.customTitle.isNullOrBlank()) to.put("customTitle", t.customTitle!!)
+                if (!t.pinnedUrl.isNullOrBlank()) to.put("pinnedUrl", t.pinnedUrl!!)
                 tabsArr.put(to)
             }
             so.put("tabs", tabsArr)
@@ -356,14 +412,18 @@ class BrowserState(
                     val tabsArr = so.optJSONArray("tabs") ?: JSONArray()
                     for (j in 0 until tabsArr.length()) {
                         val to = tabsArr.getJSONObject(j)
+                        val tabUrl = to.optString("url", "about:blank")
+                        val isPinned = to.optBoolean("pinned", false)
+                        val rawPinnedUrl = to.optString("pinnedUrl", "").takeIf { it.isNotBlank() }
                         space.tabs += TabData(
                             id = to.getLong("id"),
-                            url = to.optString("url", "about:blank"),
+                            url = tabUrl,
                             title = to.optString("title", ""),
-                            pinned = to.optBoolean("pinned", false),
+                            pinned = isPinned,
                             folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
                             lastActiveTime = to.optLong("lastActiveTime", 0L),
-                            customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() }
+                            customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() },
+                            pinnedUrl = rawPinnedUrl ?: if (isPinned && !isNewTabUrl(tabUrl)) tabUrl else null
                         )
                     }
                     val foldersArr = so.optJSONArray("folders") ?: JSONArray()
@@ -422,9 +482,14 @@ class BrowserState(
                     val list = mutableListOf<FavoriteData>()
                     for (i in 0 until rootFavsArr.length()) {
                         val fo = rootFavsArr.getJSONObject(i)
+                        val favName = fo.optString("name", "")
+                        val favUrl = fo.optString("url", "")
                         list += FavoriteData(
-                            fo.optString("name", ""),
-                            fo.optString("url", "")
+                            name = favName,
+                            url = favUrl,
+                            tabId = fo.optLong("tabId", -1L),
+                            currentUrl = fo.optString("currentUrl", "").ifBlank { favUrl },
+                            currentTitle = fo.optString("currentTitle", "").ifBlank { favName }
                         )
                     }
                     list
@@ -466,6 +531,7 @@ class BrowserState(
                     favorites = favorites,
                     history = history,
                     archive = archive,
+                    activeFavoriteTabId = root.optLong("activeFavoriteTabId", -1L),
                     idSeq = root.optLong("idSeq", 1000L)
                 )
             } catch (e: Exception) {

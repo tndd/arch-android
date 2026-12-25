@@ -219,4 +219,39 @@ class BrowserStateTest {
         assertEquals(null, tabs[23L]?.folderId)
         assertEquals(null, tabs[24L]?.folderId)
     }
+
+    @Test
+    fun persistentFavoritesAndStockPinnedUrl_roundTripAndMigrate() {
+        val state = BrowserState.seedForTest()
+        // Every default favorite gets a unique persistent tabId distinct from space tabs
+        val spaceTabIds = state.spaces.flatMap { it.tabs }.map { it.id }.toSet()
+        val favTabIds = state.favorites.map { it.tabId }
+        assertEquals(favTabIds.size, favTabIds.toSet().size)
+        assertTrue(favTabIds.all { it > 0L && it !in spaceTabIds })
+
+        // Favorite preserves home url while navigating currentUrl/currentTitle
+        val yt = state.favorites.first()
+        yt.currentUrl = "https://m.youtube.com/watch?v=abc123"
+        yt.currentTitle = "Cool Video"
+        state.activeFavoriteTabId = yt.tabId
+        assertEquals(yt, state.activeFavorite())
+        assertEquals("https://m.youtube.com/watch?v=abc123", state.activeDisplayUrl())
+        assertEquals("Cool Video", state.activeDisplayTitle())
+
+        // Stock tab preserves pinnedUrl while navigating url
+        val stockTab = state.currentSpace().tabs.first { it.pinned }
+        assertEquals("https://github.com/tndd/arch", stockTab.pinnedUrl)
+        stockTab.url = "https://github.com/tndd/arch/issues/22"
+
+        val restored = BrowserState.fromJson(state.toJson())!!
+        assertEquals(yt.tabId, restored.activeFavoriteTabId)
+        val restoredYt = restored.activeFavorite()!!
+        assertEquals("https://www.youtube.com/", restoredYt.url)
+        assertEquals("https://m.youtube.com/watch?v=abc123", restoredYt.currentUrl)
+        assertEquals("Cool Video", restoredYt.currentTitle)
+
+        val restoredStock = restored.currentSpace().tabs.first { it.id == stockTab.id }
+        assertEquals("https://github.com/tndd/arch", restoredStock.pinnedUrl)
+        assertEquals("https://github.com/tndd/arch/issues/22", restoredStock.url)
+    }
 }
