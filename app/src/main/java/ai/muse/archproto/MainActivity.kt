@@ -623,6 +623,7 @@ class MainActivity : Activity() {
         val display = Uri.parse(url).host?.ifBlank { null } ?: url
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (url.startsWith("http://") || url.startsWith("https://")) {
+            actions += "Peek（プレビュー）" to { showPeekSheet(url) }
             actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
             actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
         }
@@ -688,6 +689,9 @@ class MainActivity : Activity() {
             overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
             if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
+            } else if (activeSheetCard?.tag == PEEK_SHEET_TAG) {
+                activeSheetOverlay?.setPadding(0, 0, 0, 0)
+                activeSheetCard?.setPadding(0, dp(4), 0, maxOf(bottomInset, imeInset))
             } else {
                 activeSheetOverlay?.setPadding(0, 0, 0, 0)
                 activeSheetCard?.setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(bottomInset, imeInset))

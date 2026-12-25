@@ -72,6 +72,7 @@ internal class BottomSheetCardLayout(context: Context) : LinearLayout(context) {
     var onDismiss: (() -> Unit)? = null
     var handleArea: View? = null
     var nestedScrollView: ScrollView? = null
+    var canStartDrag: (() -> Boolean)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val density = context.resources.displayMetrics.density
@@ -88,6 +89,7 @@ internal class BottomSheetCardLayout(context: Context) : LinearLayout(context) {
 
     private fun canDragDown(): Boolean {
         if (startedOnHandle) return true
+        canStartDrag?.let { return it() }
         val sv = nestedScrollView ?: return true
         return sv.scrollY <= 0
     }
