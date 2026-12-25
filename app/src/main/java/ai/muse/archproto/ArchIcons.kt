@@ -312,6 +312,135 @@ internal class ReloadIconView(
     }
 }
 
+/**
+ * iOS-style 12-spoke radial activity indicator for pull-to-refresh.
+ *
+ * Shows staged clockwise tick reveal as [progress] advances from 0 to 1,
+ * switches to [armedColor] when fully pulled, and animates a rotating
+ * fading trail while [spinning] is true.
+ */
+internal class IOSRefreshSpinnerView(
+    context: Context,
+    private var idleColor: Int,
+    private var armedColor: Int
+) : View(context) {
+    private val tickCount = 12
+    private var progress: Float = 0f
+    private var armed: Boolean = false
+    private var spinning: Boolean = false
+    private var spinStep: Int = 0
+    private var spinAnimator: android.animation.ValueAnimator? = null
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    fun updateColors(idleColor: Int, armedColor: Int) {
+        this.idleColor = idleColor
+        this.armedColor = armedColor
+        invalidate()
+    }
+
+    fun setProgress(progress: Float, armed: Boolean) {
+        if (spinning) return
+        val clamped = progress.coerceIn(0f, 1f)
+        if (this.progress == clamped && this.armed == armed) return
+        this.progress = clamped
+        this.armed = armed
+        invalidate()
+    }
+
+    fun setSpinning(active: Boolean) {
+        if (spinning == active) return
+        spinning = active
+        if (active) {
+            progress = 1f
+            armed = true
+            spinAnimator?.cancel()
+            spinAnimator = android.animation.ValueAnimator.ofInt(0, tickCount).apply {
+                duration = 780L
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { anim ->
+                    val next = (anim.animatedValue as Int) % tickCount
+                    if (next != spinStep) {
+                        spinStep = next
+                        invalidate()
+                    }
+                }
+                start()
+            }
+        } else {
+            spinAnimator?.cancel()
+            spinAnimator = null
+            spinStep = 0
+        }
+        invalidate()
+    }
+
+    fun reset() {
+        setSpinning(false)
+        progress = 0f
+        armed = false
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        spinAnimator?.cancel()
+        spinAnimator = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val outerR = minOf(cx, cy) * 0.90f
+        val innerR = outerR * 0.48f
+        val d = resources.displayMetrics.density
+        paint.strokeWidth = (if (armed || spinning) 2.15f else 1.85f) * d
+        val baseColor = if (armed || spinning) armedColor else idleColor
+        val baseAlpha = android.graphics.Color.alpha(baseColor).coerceAtLeast(1)
+
+        val exactTicks = progress * tickCount
+
+        for (i in 0 until tickCount) {
+            val alphaFraction = if (spinning) {
+                val distance = (spinStep - i + tickCount) % tickCount
+                // Leading spoke bright, trailing spokes smoothly decay like UIActivityIndicatorView.
+                1f - (distance.toFloat() / tickCount) * 0.80f
+            } else {
+                when {
+                    i + 1 <= exactTicks -> 1f
+                    i < exactTicks -> (exactTicks - i).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+            }
+            if (alphaFraction <= 0.02f) continue
+
+            val angleDeg = -90.0 + i * (360.0 / tickCount)
+            val rad = Math.toRadians(angleDeg)
+            val cosA = Math.cos(rad).toFloat()
+            val sinA = Math.sin(rad).toFloat()
+
+            paint.color = android.graphics.Color.argb(
+                (baseAlpha * alphaFraction).toInt().coerceIn(0, 255),
+                android.graphics.Color.red(baseColor),
+                android.graphics.Color.green(baseColor),
+                android.graphics.Color.blue(baseColor)
+            )
+            canvas.drawLine(
+                cx + cosA * innerR,
+                cy + sinA * innerR,
+                cx + cosA * outerR,
+                cy + sinA * outerR,
+                paint
+            )
+        }
+    }
+}
+
 /** Vector overlapping squares icon for Copy action. */
 internal class CopyIconView(
     context: Context,

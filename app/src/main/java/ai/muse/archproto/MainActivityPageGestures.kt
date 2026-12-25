@@ -36,16 +36,19 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var pullArmed = false
     var overscrollStartDy = 0f
     var momentumBusy = false
-    val pullTriggerPx = dpF(88)
-    val resistanceDim = dpF(340)
+    val pullTriggerPx = dpF(112)
 
-    fun reboundWebView(durationMs: Long = 440L) {
+    fun resistanceDim(): Float =
+        targetWebView.height.toFloat().coerceAtLeast(dpF(640))
+
+    fun reboundWebView(durationMs: Long = 540L) {
         if (targetWebView.translationY == 0f) return
         targetWebView.animate().cancel()
         targetWebView.animate()
             .translationY(0f)
+            .setStartDelay(0)
             .setDuration(durationMs)
-            .setInterpolator(SpringMotion.bounceBack)
+            .setInterpolator(SpringMotion.overscrollSettle)
             .start()
     }
 
@@ -56,18 +59,20 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         targetWebView.onEdgeOverscroll = { deltaY, atBottom ->
             if (!momentumBusy && !sidebarOpen && !commandBarVisible && abs(targetWebView.translationY) < 1f) {
                 momentumBusy = true
-                val maxBump = dpF(26)
-                val bump = (abs(deltaY) * 0.45f).coerceIn(dpF(6), maxBump) * (if (atBottom) -1f else 1f)
+                val maxBump = dpF(40)
+                val bump = (abs(deltaY) * 0.55f).coerceIn(dpF(8), maxBump) * (if (atBottom) -1f else 1f)
                 targetWebView.animate().cancel()
                 targetWebView.animate()
                     .translationY(bump)
-                    .setDuration(110)
+                    .setStartDelay(0)
+                    .setDuration(140)
                     .setInterpolator(android.view.animation.DecelerateInterpolator())
                     .withEndAction {
                         targetWebView.animate()
                             .translationY(0f)
-                            .setDuration(420)
-                            .setInterpolator(SpringMotion.bounceBack)
+                            .setStartDelay(0)
+                            .setDuration(540)
+                            .setInterpolator(SpringMotion.overscrollSettle)
                             .withEndAction { momentumBusy = false }
                             .start()
                     }
@@ -127,13 +132,13 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                             !targetWebView.canScrollVertically(-1)
                         ) {
                             mode = PageSwipeMode.PULL_TO_REFRESH
-                            overscrollStartDy = dy
+                            overscrollStartDy = dpF(GestureThresholds.SWIPE_SLOP_DP)
                         } else if (dy < -dpF(GestureThresholds.SWIPE_SLOP_DP) &&
                             abs(dy) > abs(dx) * 1.45f &&
                             !targetWebView.canScrollVertically(1)
                         ) {
                             mode = PageSwipeMode.OVERSCROLL_BOTTOM
-                            overscrollStartDy = dy
+                            overscrollStartDy = -dpF(GestureThresholds.SWIPE_SLOP_DP)
                         } else if (abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP)) {
                             mode = PageSwipeMode.IGNORED // vertical: the page's own scroll
                         }
@@ -149,14 +154,15 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                             if (targetWebView.scrollY > 0 || pullRaw <= 0f) {
                                 pullArmed = false
                                 targetWebView.translationY = 0f
-                                hidePullRefreshIndicator(triggerReload = false)
+                                resetPullRefreshIndicatorImmediate()
                                 if (targetWebView.scrollY > 0) mode = PageSwipeMode.IGNORED
                             } else {
-                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim, 0.55f)
-                                val progress = (pullRaw / pullTriggerPx).coerceIn(0f, 1.35f)
+                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim(), 0.55f)
+                                val progress = (pullRaw / pullTriggerPx).coerceIn(0f, 1f)
                                 val armedNow = pullRaw >= pullTriggerPx
                                 if (armedNow && !pullArmed) {
                                     hapticTick(targetWebView)
+                                    pulsePullRefreshArmed()
                                 }
                                 pullArmed = armedNow
                                 targetWebView.animate().cancel()
@@ -174,7 +180,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                                 targetWebView.translationY = 0f
                                 if (pullRaw >= 0f) mode = PageSwipeMode.IGNORED
                             } else {
-                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim, 0.55f)
+                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim(), 0.55f)
                                 targetWebView.animate().cancel()
                                 targetWebView.translationY = visualY
                             }
@@ -194,29 +200,31 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                     val shouldReload = ev.actionMasked == MotionEvent.ACTION_UP && pullArmed
                     hidePullRefreshIndicator(triggerReload = shouldReload)
                     if (shouldReload) {
-                        // Brief hold at a resting bounce offset before springing closed.
+                        val gen = pullRefreshGeneration
                         targetWebView.animate().cancel()
                         targetWebView.animate()
-                            .translationY(dpF(54))
-                            .setDuration(150)
+                            .translationY(dpF(56))
+                            .setStartDelay(0)
+                            .setDuration(180)
                             .setInterpolator(android.view.animation.DecelerateInterpolator())
                             .withEndAction {
+                                if (gen != pullRefreshGeneration) return@withEndAction
                                 targetWebView.animate()
                                     .translationY(0f)
-                                    .setStartDelay(220)
-                                    .setDuration(460)
-                                    .setInterpolator(SpringMotion.bounceBack)
+                                    .setStartDelay(520)
+                                    .setDuration(540)
+                                    .setInterpolator(SpringMotion.overscrollSettle)
                                     .start()
                             }
                             .start()
                         targetWebView.reload()
                     } else {
-                        reboundWebView(durationMs = 460L)
+                        reboundWebView(durationMs = 540L)
                     }
                 } else if (mode == PageSwipeMode.OVERSCROLL_BOTTOM) {
-                    reboundWebView(durationMs = 460L)
+                    reboundWebView(durationMs = 540L)
                 } else if (targetWebView.translationY != 0f && mode != PageSwipeMode.NEW_PAGE_DRAG) {
-                    reboundWebView()
+                    reboundWebView(durationMs = 460L)
                 }
                 pullArmed = false
                 overscrollStartDy = 0f
@@ -227,53 +235,104 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     }
 }
 
+private var pullRefreshGeneration = 0
+
+internal fun MainActivity.resetPullRefreshIndicatorImmediate() {
+    if (!isPullRefreshInitialized()) return
+    pullRefreshGeneration++
+    pullRefreshBadge.animate().cancel()
+    pullRefreshIcon.animate().cancel()
+    (pullRefreshIcon as? IOSRefreshSpinnerView)?.reset()
+    pullRefreshBadge.visibility = View.GONE
+    pullRefreshBadge.alpha = 0f
+    pullRefreshBadge.translationY = -dpF(36)
+    pullRefreshBadge.scaleX = 0.72f
+    pullRefreshBadge.scaleY = 0.72f
+}
+
+internal fun MainActivity.pulsePullRefreshArmed() {
+    if (!isPullRefreshInitialized()) return
+    pullRefreshBadge.animate().cancel()
+    pullRefreshBadge.animate()
+        .scaleX(1.16f)
+        .scaleY(1.16f)
+        .setStartDelay(0)
+        .setDuration(110)
+        .setInterpolator(android.view.animation.DecelerateInterpolator())
+        .withEndAction {
+            pullRefreshBadge.animate()
+                .scaleX(1.0f)
+                .scaleY(1.0f)
+                .setStartDelay(0)
+                .setDuration(200)
+                .setInterpolator(SpringMotion.overscrollSettle)
+                .start()
+        }
+        .start()
+}
+
 internal fun MainActivity.updatePullRefreshIndicator(pullPx: Float, progress: Float, armed: Boolean) {
     if (!isPullRefreshInitialized()) return
     val p = themePalette
+    pullRefreshGeneration++
     pullRefreshBadge.animate().cancel()
     pullRefreshIcon.animate().cancel()
+    val spinner = pullRefreshIcon as? IOSRefreshSpinnerView
+    spinner?.updateColors(muted, p.accentColor)
+    spinner?.setSpinning(false)
+    spinner?.setProgress(progress, armed)
     if (pullRefreshBadge.visibility != View.VISIBLE) {
         pullRefreshBadge.visibility = View.VISIBLE
         pullRefreshBadge.bringToFront()
     }
-    // Center the badge gracefully inside the rubber-band gap above the pulled WebView.
-    pullRefreshBadge.translationY = (pullPx * 0.5f - dpF(20)).coerceAtLeast(-dpF(34))
-    pullRefreshBadge.alpha = progress.coerceIn(0.15f, 1f)
-    val scale = (0.68f + 0.32f * progress.coerceIn(0f, 1f)) + if (armed) 0.10f else 0f
-    pullRefreshBadge.scaleX = scale
-    pullRefreshBadge.scaleY = scale
-    pullRefreshBadge.background = if (armed) {
-        rounded(p.accentColor, 20, Color.argb(0x70, 0xFF, 0xFF, 0xFF), 1)
-    } else {
-        rounded(p.tileSelectedBg, 20, ThemePaletteFactory.withAlpha(p.accentColor, 0x70), 1)
+    // Keep the badge centered inside the rubber-band gap directly below the top inset.
+    pullRefreshBadge.translationY = (pullPx * 0.5f - dpF(20)).coerceAtLeast(-dpF(30))
+    pullRefreshBadge.alpha = (progress * 1.4f).coerceIn(0.18f, 1f)
+    if (!armed) {
+        val scale = 0.72f + 0.28f * progress.coerceIn(0f, 1f)
+        pullRefreshBadge.scaleX = scale
+        pullRefreshBadge.scaleY = scale
     }
-    pullRefreshIcon.rotation = progress * 260f
+    pullRefreshBadge.background = if (armed) {
+        rounded(p.tileSelectedBg, 20, ThemePaletteFactory.withAlpha(p.accentColor, 0xCC), 1)
+    } else {
+        rounded(p.tileSelectedBg, 20, ThemePaletteFactory.withAlpha(p.accentColor, 0x48), 1)
+    }
 }
 
 internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
     if (!isPullRefreshInitialized()) return
+    val gen = ++pullRefreshGeneration
     pullRefreshBadge.animate().cancel()
     pullRefreshIcon.animate().cancel()
-    if (pullRefreshBadge.visibility != View.VISIBLE) return
+    val spinner = pullRefreshIcon as? IOSRefreshSpinnerView
+    if (pullRefreshBadge.visibility != View.VISIBLE) {
+        spinner?.reset()
+        return
+    }
     if (triggerReload) {
-        pullRefreshIcon.animate().rotationBy(380f).setDuration(420).start()
+        spinner?.setSpinning(true)
         pullRefreshBadge.animate()
             .translationY(dpF(8))
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(150)
-            .setInterpolator(SpringMotion.bounceBack)
+            .setStartDelay(0)
+            .setDuration(180)
+            .setInterpolator(SpringMotion.overscrollSettle)
             .withEndAction {
+                if (gen != pullRefreshGeneration) return@withEndAction
                 pullRefreshBadge.animate()
-                    .translationY(-dpF(40))
+                    .translationY(-dpF(38))
                     .alpha(0f)
-                    .scaleX(0.55f)
-                    .scaleY(0.55f)
-                    .setStartDelay(220)
-                    .setDuration(220)
+                    .scaleX(0.65f)
+                    .scaleY(0.65f)
+                    .setStartDelay(520)
+                    .setDuration(260)
                     .setInterpolator(android.view.animation.DecelerateInterpolator())
                     .withEndAction {
+                        if (gen != pullRefreshGeneration) return@withEndAction
+                        spinner?.reset()
                         pullRefreshBadge.visibility = View.GONE
                         pullRefreshBadge.translationY = 0f
                         pullRefreshBadge.scaleX = 1f
@@ -283,14 +342,18 @@ internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
             }
             .start()
     } else {
+        spinner?.setSpinning(false)
         pullRefreshBadge.animate()
-            .translationY(-dpF(40))
+            .translationY(-dpF(38))
             .alpha(0f)
-            .scaleX(0.55f)
-            .scaleY(0.55f)
-            .setDuration(240)
-            .setInterpolator(SpringMotion.bounceBack)
+            .scaleX(0.65f)
+            .scaleY(0.65f)
+            .setStartDelay(0)
+            .setDuration(260)
+            .setInterpolator(SpringMotion.overscrollSettle)
             .withEndAction {
+                if (gen != pullRefreshGeneration) return@withEndAction
+                spinner?.reset()
                 pullRefreshBadge.visibility = View.GONE
                 pullRefreshBadge.translationY = 0f
                 pullRefreshBadge.scaleX = 1f
@@ -338,8 +401,8 @@ private fun MainActivity.commitNewPage() {
     val preview = newPagePreview ?: return
     pageAnimBusy = true
     val w = pageWidth().toFloat()
-    preview.animate().translationX(0f).setDuration(160).start()
-    webView.animate().translationX(-w).setDuration(160)
+    preview.animate().setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).translationX(0f).setDuration(160).start()
+    webView.animate().setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).translationX(-w).setDuration(160)
         .withEndAction {
             // Swap under the already-visible command bar: create the tab
             // for real only now, point the active state at it, and focus
@@ -382,8 +445,8 @@ private fun MainActivity.cancelNewPageDrag() {
     }
     pageAnimBusy = true
     val w = pageWidth().toFloat()
-    preview.animate().translationX(w).setDuration(160).start()
-    webView.animate().translationX(0f).setDuration(160)
+    preview.animate().setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).translationX(w).setDuration(160).start()
+    webView.animate().setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).translationX(0f).setDuration(160)
         .withEndAction {
             preview.translationX = 0f
             if (preview === commandBarOverlay) {
@@ -424,7 +487,7 @@ internal fun MainActivity.animatePageFade() {
     webView.animate().cancel()
     webView.translationX = 0f
     webView.alpha = 0f
-    webView.animate().alpha(1f).setDuration(200).start()
+    webView.animate().alpha(1f).setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(200).start()
 }
 
 /**
@@ -464,7 +527,7 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: android.gr
         val dist = w * 0.35f
         webView.translationX = if (backward) -dist else dist
         webView.alpha = 0.55f
-        webView.animate().translationX(0f).alpha(1f).setDuration(220)
+        webView.animate().translationX(0f).alpha(1f).setStartDelay(0).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(220)
             .withEndAction {
                 webView.translationX = 0f
                 webView.alpha = 1f
@@ -496,8 +559,8 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: android.gr
         overlay.translationX = 0f
         webView.translationX = -parallax
         webView.alpha = 1f
-        overlay.animate().translationX(w).setDuration(duration).setInterpolator(interp).start()
-        webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+        overlay.animate().translationX(w).setStartDelay(0).setDuration(duration).setInterpolator(interp).start()
+        webView.animate().translationX(0f).setStartDelay(0).setDuration(duration).setInterpolator(interp)
             .withEndAction {
                 root.removeView(overlay)
                 if (navSnapshotView === overlay) navSnapshotView = null
@@ -508,8 +571,8 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: android.gr
         overlay.translationX = 0f
         webView.translationX = w
         webView.alpha = 1f
-        overlay.animate().translationX(-parallax).setDuration(duration).setInterpolator(interp).start()
-        webView.animate().translationX(0f).setDuration(duration).setInterpolator(interp)
+        overlay.animate().translationX(-parallax).setStartDelay(0).setDuration(duration).setInterpolator(interp).start()
+        webView.animate().translationX(0f).setStartDelay(0).setDuration(duration).setInterpolator(interp)
             .withEndAction {
                 root.removeView(overlay)
                 if (navSnapshotView === overlay) navSnapshotView = null

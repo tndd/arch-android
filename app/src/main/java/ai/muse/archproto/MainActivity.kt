@@ -373,13 +373,13 @@ class MainActivity : Activity() {
             elevation = dpF(4)
         }
         webContainer.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
-        pullRefreshIcon = ReloadIconView(this, textMain)
+        pullRefreshIcon = IOSRefreshSpinnerView(this, muted, accent)
         pullRefreshBadge = FrameLayout(this).apply {
-            background = rounded(tileSel, 20, ThemePaletteFactory.withAlpha(accent, 0x80), 1)
+            background = rounded(tileSel, 20, ThemePaletteFactory.withAlpha(accent, 0x60), 1)
             elevation = dpF(8)
             visibility = View.GONE
             alpha = 0f
-            addView(pullRefreshIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            addView(pullRefreshIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
         }
         webContainer.addView(
             pullRefreshBadge,
