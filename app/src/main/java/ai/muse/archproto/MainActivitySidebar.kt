@@ -272,7 +272,7 @@ internal val MainActivity.themePalette: ThemePalette
 
 private fun MainActivity.favoriteTile(fav: FavoriteData): View {
     val host = Uri.parse(fav.url).host ?: ""
-    val sel = urlMatchesFavorite(space.activeTab()?.url ?: "", fav.url)
+    val sel = state.activeFavoriteTabId == fav.tabId
     val palette = themePalette
     val brandTint = ThemePaletteFactory.favoriteBrandTint(host)
     val baseTileColor = if (brandTint != null) {
@@ -300,7 +300,7 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         }
         inner.addView(favoriteGlyph(fav))
         addView(inner)
-        setOnClickListener { openInActiveTab(fav.url) }
+        setOnClickListener { selectFavorite(fav) }
         // installFavDrag arms the drag from the framework
         // long-press listener (v11) and turns the press into a
         // drag (or the remove menu, on a stationary release).
@@ -531,6 +531,7 @@ internal fun MainActivity.switchSpaceAnimated(target: SpaceData, direction: Int)
     spaceContentBox.animate().cancel()
     spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
         .withEndAction {
+            state.activeFavoriteTabId = -1L
             state.currentSpaceId = target.id
             target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
             saveState()
@@ -668,9 +669,9 @@ internal fun MainActivity.refreshSidebarDynamic() {
     // lists, current space header); returning early here left the
     // previous space's rows on screen. Only the address text needs
     // an active tab.
-    val cur = space.activeTab()
-    if (cur != null && !addressEdit.hasFocus()) {
-        val display = if (isNewTabUrl(cur.url)) "" else (Uri.parse(cur.url).host ?: cur.url)
+    val displayUrl = state.activeDisplayUrl()
+    if (displayUrl != null && !addressEdit.hasFocus()) {
+        val display = if (isNewTabUrl(displayUrl)) "" else (Uri.parse(displayUrl).host ?: displayUrl)
         addressEdit.setText(display)
     }
     rebuildFavorites()

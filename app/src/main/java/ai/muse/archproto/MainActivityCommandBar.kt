@@ -21,31 +21,47 @@ import kotlin.math.abs
 
 // ---- Arc-style Command Bar (New Tab page) ----------------------------------
 
-internal fun MainActivity.findCommandBarOriginTab(): Pair<SpaceData, TabData>? {
+internal sealed class CommandBarOrigin {
+    data class SpaceTab(val space: SpaceData, val tab: TabData) : CommandBarOrigin()
+    data class FavoriteTab(val favorite: FavoriteData) : CommandBarOrigin()
+
+    val tabId: Long
+        get() = when (this) {
+            is SpaceTab -> tab.id
+            is FavoriteTab -> favorite.tabId
+        }
+}
+
+internal fun MainActivity.findCommandBarOriginTab(): CommandBarOrigin? {
+    if (commandBarOriginFavoriteTabId > 0L) {
+        state.findFavoriteByTabId(commandBarOriginFavoriteTabId)?.let {
+            return CommandBarOrigin.FavoriteTab(it)
+        }
+    }
     val activeId = space.activeTab()?.id
     if (commandBarOriginSpaceId != -1L && commandBarOriginTabId != -1L) {
         val sp = state.spaces.firstOrNull { it.id == commandBarOriginSpaceId }
         val tb = sp?.tabs?.firstOrNull {
             it.id == commandBarOriginTabId && it.id != activeId && !isNewTabUrl(it.url)
         }
-        if (sp != null && tb != null) return sp to tb
+        if (sp != null && tb != null) return CommandBarOrigin.SpaceTab(sp, tb)
     }
     // Fallback: most recently active non-new-tab in current space, then any space.
     val sameSpaceTab = space.tabs
         .filter { it.id != activeId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
         .maxByOrNull { it.lastActiveTime }
-    if (sameSpaceTab != null) return space to sameSpaceTab
+    if (sameSpaceTab != null) return CommandBarOrigin.SpaceTab(space, sameSpaceTab)
     for (sp in state.spaces) {
         val tb = sp.tabs
             .filter { it.id != activeId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
             .maxByOrNull { it.lastActiveTime }
-        if (tb != null) return sp to tb
+        if (tb != null) return CommandBarOrigin.SpaceTab(sp, tb)
     }
     return null
 }
 
-internal fun MainActivity.prepareOriginWebViewUnderCommandBar(originTab: TabData) {
-    val wv = webViewPool[originTab.id] ?: return
+internal fun MainActivity.prepareOriginWebViewUnderCommandBar(origin: CommandBarOrigin) {
+    val wv = webViewPool[origin.tabId] ?: return
     if (isWebViewInitialized() && webView !== wv) {
         webView.visibility = View.GONE
         if (!webViewManager.shouldKeepPlaying(webView)) {
@@ -60,14 +76,14 @@ internal fun MainActivity.prepareOriginWebViewUnderCommandBar(originTab: TabData
     wv.alpha = 1f
 }
 
-internal fun MainActivity.commitDismissCommandBarToOrigin(originSpace: SpaceData, originTab: TabData) {
+internal fun MainActivity.commitDismissCommandBarToOrigin(origin: CommandBarOrigin) {
     pageAnimBusy = true
     val w = pageWidth().toFloat()
     hideKeyboard()
-    webViewPool[originTab.id]?.animate()?.translationX(0f)?.setDuration(160)?.start()
+    webViewPool[origin.tabId]?.animate()?.translationX(0f)?.setDuration(160)?.start()
     commandBarOverlay.animate().translationX(w).setDuration(160)
         .withEndAction {
-            val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != originTab.id }
+            val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != origin.tabId }
             val currentSpace = space
             if (emptyNewTab != null) {
                 currentSpace.tabs.remove(emptyNewTab)
@@ -77,12 +93,22 @@ internal fun MainActivity.commitDismissCommandBarToOrigin(originSpace: SpaceData
                     swipeGuardUrl = null
                 }
             }
-            state.currentSpaceId = originSpace.id
-            originSpace.activeTabId = originTab.id
             commandBarOriginSpaceId = -1L
             commandBarOriginTabId = -1L
+            commandBarOriginFavoriteTabId = -1L
             hideCommandBar()
-            showTabWebView(originTab, quietInitialLoad = true)
+            when (origin) {
+                is CommandBarOrigin.SpaceTab -> {
+                    state.activeFavoriteTabId = -1L
+                    state.currentSpaceId = origin.space.id
+                    origin.space.activeTabId = origin.tab.id
+                    showTabWebView(origin.tab, quietInitialLoad = true)
+                }
+                is CommandBarOrigin.FavoriteTab -> {
+                    state.activeFavoriteTabId = origin.favorite.tabId
+                    showFavoriteWebView(origin.favorite, quietInitialLoad = true)
+                }
+            }
             saveState()
             refreshSidebarDynamic()
             pageAnimBusy = false
@@ -90,10 +116,10 @@ internal fun MainActivity.commitDismissCommandBarToOrigin(originSpace: SpaceData
         .start()
 }
 
-internal fun MainActivity.cancelDismissCommandBarToOrigin(originTab: TabData?) {
+internal fun MainActivity.cancelDismissCommandBarToOrigin(origin: CommandBarOrigin?) {
     pageAnimBusy = true
     val w = pageWidth().toFloat()
-    val originWv = originTab?.let { webViewPool[it.id] }
+    val originWv = origin?.let { webViewPool[it.tabId] }
     originWv?.animate()?.translationX(-w)?.setDuration(160)?.start()
     commandBarOverlay.animate().translationX(0f).setDuration(160)
         .withEndAction {
@@ -117,7 +143,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         private var downX = 0f
         private var downY = 0f
         private var gestureMode = CommandBarGestureMode.UNDECIDED
-        private var originTarget: Pair<SpaceData, TabData>? = null
+        private var originTarget: CommandBarOrigin? = null
         private var sidebarFired = false
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -135,7 +161,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     if (gestureMode == CommandBarGestureMode.DISMISS_DRAG) {
-                        cancelDismissCommandBarToOrigin(originTarget?.second)
+                        cancelDismissCommandBarToOrigin(originTarget)
                         gestureMode = CommandBarGestureMode.IGNORED
                         originTarget = null
                         return true
@@ -155,7 +181,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                                 if (target != null) {
                                     gestureMode = CommandBarGestureMode.DISMISS_DRAG
                                     hideKeyboard()
-                                    prepareOriginWebViewUnderCommandBar(target.second)
+                                    prepareOriginWebViewUnderCommandBar(target)
                                     val cancel = MotionEvent.obtain(ev)
                                     cancel.action = MotionEvent.ACTION_CANCEL
                                     super.dispatchTouchEvent(cancel)
@@ -163,7 +189,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                                     val w = pageWidth().toFloat()
                                     val m = dx.coerceIn(0f, w)
                                     translationX = m
-                                    webViewPool[target.second.id]?.translationX = m - w
+                                    webViewPool[target.tabId]?.translationX = m - w
                                     return true
                                 } else {
                                     gestureMode = CommandBarGestureMode.SIDEBAR_FALLBACK
@@ -188,7 +214,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                             val w = pageWidth().toFloat()
                             val m = dx.coerceIn(0f, w)
                             translationX = m
-                            originTarget?.second?.id?.let { webViewPool[it]?.translationX = m - w }
+                            originTarget?.tabId?.let { webViewPool[it]?.translationX = m - w }
                             return true
                         }
                         CommandBarGestureMode.SIDEBAR_FALLBACK -> {
@@ -220,9 +246,9 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                         gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = null
                         if (target != null && ev.actionMasked == MotionEvent.ACTION_UP && dx >= threshold) {
-                            commitDismissCommandBarToOrigin(target.first, target.second)
+                            commitDismissCommandBarToOrigin(target)
                         } else {
-                            cancelDismissCommandBarToOrigin(target?.second)
+                            cancelDismissCommandBarToOrigin(target)
                         }
                         return true
                     }
@@ -660,6 +686,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
                     originSpace.tabs.remove(emptyNewTab)
                     destroyTabWebView(emptyNewTab.id)
                 }
+                state.activeFavoriteTabId = -1L
                 state.currentSpaceId = targetSpace.id
                 targetSpace.activeTabId = targetTab.id
                 if (swipeGuardId == emptyNewTab?.id) {

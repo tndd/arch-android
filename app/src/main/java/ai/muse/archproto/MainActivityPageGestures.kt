@@ -138,13 +138,22 @@ private fun MainActivity.commitNewPage() {
             // Swap under the already-visible command bar: create the tab
             // for real only now, point the active state at it, and focus
             // the input without rebuilding a different screen.
+            val activeFav = state.activeFavorite()
             val originSpaceId = space.id
             val originTabId = space.activeTab()?.id ?: -1L
             val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+            state.activeFavoriteTabId = -1L
             space.tabs += tab
             space.activeTabId = tab.id
-            commandBarOriginSpaceId = originSpaceId
-            commandBarOriginTabId = originTabId
+            if (activeFav != null) {
+                commandBarOriginFavoriteTabId = activeFav.tabId
+                commandBarOriginSpaceId = -1L
+                commandBarOriginTabId = -1L
+            } else {
+                commandBarOriginFavoriteTabId = -1L
+                commandBarOriginSpaceId = originSpaceId
+                commandBarOriginTabId = originTabId
+            }
             swipeGuardId = tab.id
             swipeGuardUrl = tab.url
             webView.translationX = 0f
