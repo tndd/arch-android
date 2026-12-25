@@ -19,7 +19,7 @@ private fun MainActivity.tabRowFace(tab: TabData): View {
     val face = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(4), 0, dp(4), 0)
+        setPadding(dp(12), 0, dp(8), 0)
     }
     face.addView(faviconDot(tab.url))
     face.addView(TextView(this).apply {
@@ -593,8 +593,10 @@ private fun MainActivity.executeTabToFolderAt(
     tab.folderId = folder.id
     if (folder.pinned) {
         if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) tab.pinnedUrl = tab.url
+        if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) tab.pinnedTitle = tab.title
     } else {
         tab.pinnedUrl = null
+        tab.pinnedTitle = null
     }
 
     val remaining = folderSnapshot.filter { it.id != tab.id }.toMutableList()
@@ -637,6 +639,7 @@ private fun MainActivity.executeTabToUnfiledShelf(
     tab.pinned = true
     tab.folderId = null
     if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) tab.pinnedUrl = tab.url
+    if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) tab.pinnedTitle = tab.title
 
     val remainingUnfiled = shelfSnapshot.filter { it.id != tab.id }.toMutableList()
     val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
@@ -673,6 +676,7 @@ private fun MainActivity.executeTabToUnfiledFlow(
     tab.pinned = false
     tab.folderId = null
     tab.pinnedUrl = null
+    tab.pinnedTitle = null
 
     val remainingUnfiled = flowSnapshot.filter { it.id != tab.id }.toMutableList()
     val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
@@ -712,8 +716,10 @@ private fun MainActivity.executeFolderSlotDrop(
             it.pinned = newPinned
             if (newPinned) {
                 if (it.pinnedUrl.isNullOrBlank() && !isNewTabUrl(it.url)) it.pinnedUrl = it.url
+                if (it.pinnedTitle.isNullOrBlank() && it.title.isNotBlank()) it.pinnedTitle = it.title
             } else {
                 it.pinnedUrl = null
+                it.pinnedTitle = null
             }
         }
     }
@@ -805,7 +811,8 @@ private fun MainActivity.executeTileToFolder(fav: FavoriteData, folder: FolderDa
             fav.name,
             pinned = folder.pinned,
             folderId = folder.id,
-            pinnedUrl = if (folder.pinned) fav.url else null
+            pinnedUrl = if (folder.pinned) fav.url else null,
+            pinnedTitle = if (folder.pinned) fav.name else null
         )
         sp.tabs += tab
         if (sp.activeTab() == null) sp.activeTabId = tab.id
@@ -849,7 +856,7 @@ private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int?
             }
         }
         else -> {
-            val tab = TabData(state.newId(), fav.url, fav.name, pinned = true, pinnedUrl = fav.url)
+            val tab = TabData(state.newId(), fav.url, fav.name, pinned = true, pinnedUrl = fav.url, pinnedTitle = fav.name)
             val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null }
             val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null }.toMutableList()
             val pos = (insertIndex ?: unfiledPinned.size).coerceIn(0, unfiledPinned.size)

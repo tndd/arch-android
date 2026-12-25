@@ -283,4 +283,31 @@ class BrowserStateTest {
         assertTrue(restored.adBlockDisabledDomains.isEmpty())
         assertTrue(restored.domainDesktopModes.isEmpty())
     }
+
+    @Test
+    fun stockTab_hasDriftedFromPinnedUrl_detectsNavigationAndIgnoresTrailingSlash() {
+        val stock = TabData(
+            id = 10L,
+            url = "https://github.com/tndd/arch",
+            title = "tndd/arch",
+            pinned = true
+        )
+        assertFalse(stock.hasDriftedFromPinnedUrl())
+
+        // Trailing slash or host case difference is NOT drift
+        stock.url = "https://GitHub.com/tndd/arch/"
+        assertFalse(stock.hasDriftedFromPinnedUrl())
+
+        // Subpath, query, or different host IS drift
+        stock.url = "https://github.com/tndd/arch/issues/22"
+        assertTrue(stock.hasDriftedFromPinnedUrl())
+        assertEquals("tndd/arch", stock.pinnedTitle)
+
+        stock.url = "https://example.com/"
+        assertTrue(stock.hasDriftedFromPinnedUrl())
+
+        // Non-pinned tabs never report stock drift
+        val flow = TabData(id = 11L, url = "https://example.com/", title = "Ex", pinned = false)
+        assertFalse(flow.hasDriftedFromPinnedUrl())
+    }
 }

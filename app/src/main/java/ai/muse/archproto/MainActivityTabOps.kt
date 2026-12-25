@@ -61,11 +61,15 @@ internal fun MainActivity.togglePin(tab: TabData) {
         tab.pinned = false
         tab.folderId = null
         tab.pinnedUrl = null
+        tab.pinnedTitle = null
     } else {
         tab.pinned = true
         tab.folderId = null
         if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) {
             tab.pinnedUrl = tab.url
+        }
+        if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) {
+            tab.pinnedTitle = tab.title
         }
     }
     saveState()
@@ -172,22 +176,32 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
     animatePageFade()
 }
 
+internal fun MainActivity.resetStockTabToHome(tab: TabData) {
+    val home = tab.pinnedUrl?.takeIf { it.isNotBlank() && !isNewTabUrl(it) } ?: return
+    tab.url = home
+    tab.pinnedTitle?.takeIf { it.isNotBlank() }?.let { tab.title = it }
+    val isActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
+    if (isActive) {
+        val target = acquireWebViewForTab(tab.id)
+        webView = target
+        target.visibility = View.VISIBLE
+        target.onResume()
+        target.loadUrl(home)
+    } else {
+        // Release drifted background WebView so next tap loads the registered URL fresh.
+        destroyTabWebView(tab.id)
+    }
+    hapticTick(pinnedBox)
+    Toast.makeText(this, "登録ページに戻しました", Toast.LENGTH_SHORT).show()
+    saveState()
+    refreshSidebarDynamic()
+}
+
 internal fun MainActivity.selectTab(tab: TabData) {
     val alreadyActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
     if (alreadyActive && tab.pinned) {
-        val home = tab.pinnedUrl?.takeIf { it.isNotBlank() && !isNewTabUrl(it) }
-        val liveUrl = if (isWebViewInitialized()) webView.url else tab.url
-        if (home != null && (tab.url != home || liveUrl != home)) {
-            tab.url = home
-            val target = acquireWebViewForTab(tab.id)
-            webView = target
-            target.visibility = View.VISIBLE
-            target.onResume()
-            target.loadUrl(home)
-            hapticTick(pinnedBox)
-            Toast.makeText(this, "ストック元のページに戻しました", Toast.LENGTH_SHORT).show()
-            saveState()
-            refreshSidebarDynamic()
+        if (tab.hasDriftedFromPinnedUrl()) {
+            resetStockTabToHome(tab)
         }
         closeSidebar()
         return
