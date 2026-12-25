@@ -16,8 +16,9 @@ import java.util.concurrent.Executors
 /**
  * Memory + disk favicon cache with background fetch.
  * Icons pushed from WebChromeClient.onReceivedIcon take priority;
- * unvisited hosts fall back to Google's favicon service and cache
- * locally under cacheDir/favicons.
+ * unvisited public hosts try the origin's own /favicon.ico first before
+ * falling back to Google's favicon service, while local/private hosts
+ * never leave the device.
  */
 class FaviconCache(context: Context) {
     private val cacheDir = File(context.cacheDir, "favicons").apply { mkdirs() }
@@ -26,7 +27,7 @@ class FaviconCache(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val inFlight = mutableMapOf<String, MutableList<(Bitmap) -> Unit>>()
-    private val failedHosts = mutableSetOf<String>()
+    private val failedHostAt = mutableMapOf<String, Long>()
 
     private fun keyFor(host: String): String = host.lowercase().removePrefix("www.")
 
@@ -45,12 +46,14 @@ class FaviconCache(context: Context) {
         if (host.isNullOrBlank() || bitmap == null || bitmap.width <= 0) return
         val key = keyFor(host)
         mem.put(key, bitmap)
-        synchronized(lock) { failedHosts.remove(key) }
+        synchronized(lock) { failedHostAt.remove(key) }
+        if (exec.isShutdown) return
         exec.execute {
             try {
                 FileOutputStream(fileFor(key)).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
                 }
+                pruneDiskCacheIfNeeded()
             } catch (_: Exception) {
                 // Disk caching is best-effort.
             }
@@ -58,15 +61,20 @@ class FaviconCache(context: Context) {
     }
 
     fun fetch(host: String?, onReady: (Bitmap) -> Unit) {
-        if (host.isNullOrBlank()) return
+        if (host.isNullOrBlank() || exec.isShutdown) return
         val key = keyFor(host)
         mem.get(key)?.let {
             onReady(it)
             return
         }
+        val now = System.currentTimeMillis()
         val shouldStart: Boolean
         synchronized(lock) {
-            if (key in failedHosts) return
+            val failedTs = failedHostAt[key]
+            if (failedTs != null) {
+                if (now - failedTs < FAILED_RETRY_TTL_MS) return
+                failedHostAt.remove(key)
+            }
             val waiting = inFlight[key]
             if (waiting != null) {
                 waiting += onReady
@@ -82,7 +90,7 @@ class FaviconCache(context: Context) {
             val callbacks: List<(Bitmap) -> Unit>
             synchronized(lock) {
                 callbacks = inFlight.remove(key) ?: emptyList()
-                if (bmp == null) failedHosts += key
+                if (bmp == null) failedHostAt[key] = System.currentTimeMillis()
             }
             if (bmp != null) {
                 mem.put(key, bmp)
@@ -93,21 +101,55 @@ class FaviconCache(context: Context) {
         }
     }
 
+    fun clearAll() {
+        mem.evictAll()
+        synchronized(lock) {
+            failedHostAt.clear()
+        }
+        if (exec.isShutdown) return
+        exec.execute {
+            try {
+                cacheDir.listFiles()?.forEach { it.delete() }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun shutdown() {
+        synchronized(lock) {
+            inFlight.clear()
+        }
+        exec.shutdownNow()
+    }
+
     private fun loadFromDisk(key: String): Bitmap? {
         val f = fileFor(key)
         if (!f.exists()) return null
         return try {
+            f.setLastModified(System.currentTimeMillis())
             BitmapFactory.decodeFile(f.absolutePath)
         } catch (_: Exception) {
             null
         }
     }
 
+    private fun pruneDiskCacheIfNeeded() {
+        val files = cacheDir.listFiles() ?: return
+        if (files.size <= MAX_DISK_FILES) return
+        files.sortBy { it.lastModified() }
+        val toRemove = files.size - MAX_DISK_FILES
+        for (i in 0 until toRemove) {
+            files[i].delete()
+        }
+    }
+
     private fun downloadFavicon(key: String): Bitmap? {
-        val urls = listOf(
-            "https://www.google.com/s2/favicons?sz=64&domain=$key",
-            "https://$key/favicon.ico"
-        )
+        val urls = buildList {
+            add("https://$key/favicon.ico")
+            if (!isPrivateOrLocalHost(key)) {
+                add("https://www.google.com/s2/favicons?sz=64&domain=$key")
+            }
+        }
         for (u in urls) {
             var conn: HttpURLConnection? = null
             try {
@@ -124,6 +166,7 @@ class FaviconCache(context: Context) {
                             FileOutputStream(fileFor(key)).use { out ->
                                 bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
                             }
+                            pruneDiskCacheIfNeeded()
                         } catch (_: Exception) {
                         }
                         return bmp
@@ -136,5 +179,26 @@ class FaviconCache(context: Context) {
             }
         }
         return null
+    }
+
+    companion object {
+        private const val FAILED_RETRY_TTL_MS = 5 * 60 * 1000L
+        private const val MAX_DISK_FILES = 200
+        private val IPV4_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}$")
+
+        internal fun isPrivateOrLocalHost(host: String): Boolean {
+            val h = host.trim().lowercase().removeSuffix(".")
+            if (h.isEmpty()) return true
+            if (h == "localhost" || h.endsWith(".localhost") ||
+                h.endsWith(".local") || h.endsWith(".lan") ||
+                h.endsWith(".home.arpa") || h.endsWith(".internal")
+            ) {
+                return true
+            }
+            if (!h.contains('.')) return true // single-label intranet hostname
+            if (h.contains(':')) return true  // IPv6 literal
+            if (IPV4_REGEX.matches(h)) return true
+            return false
+        }
     }
 }
