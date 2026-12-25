@@ -126,7 +126,7 @@ internal fun MainActivity.buildFolderPillFace(
     row.addView(folderAddTabButton(folder.color) { onAddTab?.invoke() })
     if (showCount) {
         row.addView(TextView(this).apply {
-            text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned && !state.isFavoriteUrl(it.url) }.toString()
+            text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned }.toString()
             textSize = 14.5f
             setTextColor(fg)
             gravity = Gravity.CENTER
@@ -165,7 +165,7 @@ private fun MainActivity.tabRow(
     folderColor: Int? = null,
     isLastInFolder: Boolean = false
 ): View {
-    val isActive = space.activeTab()?.id == tab.id
+    val isActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
     val inFolder = folderColor != null
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -254,7 +254,7 @@ internal fun MainActivity.rebuildPinned() {
     sp.folders.filter { it.pinned }.forEach { folder ->
         pinnedBox.addView(createPinnedFolderRowView(folder))
         if (folder.expanded) {
-            val children = sp.tabs.filter { it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+            val children = sp.tabs.filter { it.pinned && it.folderId == folder.id }
             children.forEachIndexed { idx, tab ->
                 pinnedBox.addView(
                     tabRow(
@@ -267,7 +267,7 @@ internal fun MainActivity.rebuildPinned() {
             }
         }
     }
-    sp.tabs.filter { it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
+    sp.tabs.filter { it.pinned && it.folderId == null }
         .forEach { pinnedBox.addView(tabRow(it)) }
     pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
 }
@@ -284,7 +284,7 @@ internal fun MainActivity.rebuildTabList() {
 private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
     val items = mutableListOf<TabListItem>()
     val sp = space
-    val activeId = sp.activeTab()?.id
+    val activeId = if (state.activeFavoriteTabId == -1L) sp.activeTab()?.id else null
     fun makeTabItem(tab: TabData, indent: Int, folderColor: Int? = null, isLastInFolder: Boolean = false): TabListItem.TabItem {
         val host = Uri.parse(tab.url).host ?: ""
         val hasCached = isFaviconCacheInitialized() && faviconCache.getCached(host) != null
@@ -301,7 +301,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
         )
     }
     for (folder in sp.folders.filter { !it.pinned }) {
-        val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+        val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id }
         items += TabListItem.FolderItem(
             folder = folder,
             name = folder.name,
@@ -320,7 +320,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             }
         }
     }
-    sp.tabs.filter { !it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
+    sp.tabs.filter { !it.pinned && it.folderId == null }
         .forEach { items += makeTabItem(it, indent = 0) }
     return items
 }
@@ -473,7 +473,7 @@ internal class FolderRowHolder(private val activity: MainActivity, val row: Line
         nameText.setTextColor(fg)
         addIcon.tintColor = fg
         countText.text =
-            activity.space.tabs.count { !it.pinned && it.folderId == f.id && !activity.state.isFavoriteUrl(it.url) }.toString()
+            activity.space.tabs.count { !it.pinned && it.folderId == f.id }.toString()
         countText.setTextColor(fg)
     }
 }
@@ -595,7 +595,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         // previous occupant was doing.
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
-        val isActive = activity.space.activeTab()?.id == t.id
+        val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
         face.background = if (isActive) activity.rounded(activity.tileSel, 10) else null
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor

@@ -34,7 +34,7 @@ import java.io.ByteArrayInputStream
 internal class WebViewPoolManager(
     private val activity: MainActivity,
     val container: FrameLayout,
-    private val maxPooledWebViews: Int = 6
+    private val maxPooledWebViews: Int = 8
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
@@ -182,7 +182,9 @@ internal class WebViewPoolManager(
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = true
-            settings.textZoom = activity.state.effectiveTextZoomForUrl(activity.findTabById(tabId)?.url)
+            settings.textZoom = activity.state.effectiveTextZoomForUrl(
+                activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
+            )
             if (activity.state.desktopMode) {
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
@@ -312,14 +314,16 @@ internal class WebViewPoolManager(
             suppressHistoryTabs.remove(tabId)
             container.removeView(view)
             try { view.destroy() } catch (_: Exception) {}
-            val isActive = activity.isStateInitialized() && activity.space.activeTab()?.id == tabId
-            val tab = if (activity.isStateInitialized()) activity.findTabById(tabId) else null
-            if (isActive && tab != null && !isNewTabUrl(tab.url)) {
+            val isActive = activity.isStateInitialized() && activity.state.activeDisplayTabId() == tabId
+            val reloadUrl = if (activity.isStateInitialized()) {
+                activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
+            } else null
+            if (isActive && !reloadUrl.isNullOrBlank() && !isNewTabUrl(reloadUrl)) {
                 val fresh = acquire(tabId)
                 activity.webView = fresh
                 fresh.visibility = View.VISIBLE
                 fresh.onResume()
-                fresh.loadUrl(tab.url)
+                fresh.loadUrl(reloadUrl)
                 Toast.makeText(activity, "ページを復帰しました", Toast.LENGTH_SHORT).show()
             }
             return true
@@ -329,13 +333,19 @@ internal class WebViewPoolManager(
             if (isNewTabUrl(url)) return
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
-            activity.findTabById(tabId)?.let { t ->
-                if (t.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
+            val tab = activity.findTabById(tabId)
+            if (tab != null) {
+                if (tab.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
                     activity.swipeGuardId = -1L
                     activity.swipeGuardUrl = null
                 }
-                t.url = url
-                if (!view.title.isNullOrBlank()) t.title = view.title!!
+                tab.url = url
+                if (!view.title.isNullOrBlank()) tab.title = view.title!!
+            } else {
+                activity.state.findFavoriteByTabId(tabId)?.let { fav ->
+                    fav.currentUrl = url
+                    if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
+                }
             }
             if (suppressHistoryTabs.remove(tabId) || activity.suppressNextHistory) {
                 activity.suppressNextHistory = false
@@ -345,7 +355,7 @@ internal class WebViewPoolManager(
                 activity.state.addHistory(hTitle, url, System.currentTimeMillis())
             }
             activity.saveState()
-            if (activity.space.activeTab()?.id == tabId) {
+            if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
             }
         }
@@ -362,24 +372,32 @@ internal class WebViewPoolManager(
 
     private fun buildWebChromeClient(tabId: Long): WebChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
-            if (activity.space.activeTab()?.id == tabId) {
+            if (activity.state.activeDisplayTabId() == tabId) {
                 activity.updatePageProgress(newProgress)
             }
         }
 
         override fun onReceivedTitle(view: WebView, title: String?) {
             if (!title.isNullOrBlank()) {
-                activity.findTabById(tabId)?.let { t ->
-                    t.title = title
+                val tab = activity.findTabById(tabId)
+                if (tab != null) {
+                    tab.title = title
                     activity.state.history.firstOrNull()?.let { h ->
-                        if (h.url == t.url) h.title = title
+                        if (h.url == tab.url) h.title = title
+                    }
+                } else {
+                    activity.state.findFavoriteByTabId(tabId)?.let { fav ->
+                        fav.currentTitle = title
+                        activity.state.history.firstOrNull()?.let { h ->
+                            if (h.url == fav.effectiveUrl) h.title = title
+                        }
                     }
                 }
                 activity.saveState()
                 if (!activity.sidebarOpen) {
                     activity.sidebarDirty = true
                 } else if (!activity.dragInProgress && activity.openSwipeView == null &&
-                    activity.space.activeTab()?.id == tabId
+                    activity.state.activeDisplayTabId() == tabId
                 ) {
                     activity.rebuildPinned()
                     activity.rebuildTabList()
@@ -412,6 +430,7 @@ internal class WebViewPoolManager(
                 activity.state.newId(), "about:blank", "新しいタブ",
                 lastActiveTime = System.currentTimeMillis()
             )
+            activity.state.activeFavoriteTabId = -1L
             activity.space.tabs += newTab
             activity.space.activeTabId = newTab.id
             val childWv = acquire(newTab.id)
@@ -499,6 +518,32 @@ internal class WebViewPoolManager(
         }
         pool.clear()
         suppressHistoryTabs.clear()
+    }
+
+    /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */
+    fun showFavorite(fav: FavoriteData, quietInitialLoad: Boolean = false) {
+        if (activity.isFindInPageShown()) activity.hideFindInPage()
+        activity.hideCommandBar()
+        val alreadyPooled = pool.containsKey(fav.tabId)
+        val prev = if (activity.isWebViewInitialized()) activity.webView else null
+        val target = acquire(fav.tabId)
+        if (prev != null && prev !== target) {
+            prev.visibility = View.GONE
+            if (!shouldKeepPlaying(prev)) {
+                prev.onPause()
+            }
+        }
+        activity.webView = target
+        target.visibility = View.VISIBLE
+        target.onResume()
+        target.translationX = 0f
+        target.alpha = 1f
+        val loadUrl = fav.effectiveUrl
+        activity.applyTextZoomForWebView(target, target.url?.takeIf { it.isNotBlank() } ?: loadUrl)
+        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
+            if (quietInitialLoad) suppressHistoryTabs += fav.tabId
+            target.loadUrl(loadUrl)
+        }
     }
 
     /** Switch visible WebView to [tab], preserving page state & history when pooled. */

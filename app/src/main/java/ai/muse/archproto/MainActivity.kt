@@ -267,6 +267,7 @@ class MainActivity : Activity() {
     internal var commandBarVisible = false
     internal var commandBarOriginSpaceId: Long = -1L
     internal var commandBarOriginTabId: Long = -1L
+    internal var commandBarOriginFavoriteTabId: Long = -1L
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
@@ -357,11 +358,12 @@ class MainActivity : Activity() {
             elevation = dpF(4)
         }
         root.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        val activeFav = state.activeFavorite()
         val initialTab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
             space.tabs += it
             space.activeTabId = it.id
         }
-        webView = acquireWebViewForTab(initialTab.id)
+        webView = acquireWebViewForTab(activeFav?.tabId ?: initialTab.id)
         webView.visibility = View.VISIBLE
 
         overlayPanels.clear()
@@ -422,6 +424,8 @@ class MainActivity : Activity() {
             )
         ) {
             openStartupNewTab()
+        } else if (activeFav != null) {
+            showFavoriteWebView(activeFav, quietInitialLoad = true)
         } else {
             showTabWebView(initialTab, quietInitialLoad = true)
         }
@@ -706,6 +710,10 @@ class MainActivity : Activity() {
 
     internal fun showTabWebView(tab: TabData, quietInitialLoad: Boolean = true) {
         webViewManager.showTab(tab, quietInitialLoad)
+    }
+
+    internal fun showFavoriteWebView(fav: FavoriteData, quietInitialLoad: Boolean = false) {
+        webViewManager.showFavorite(fav, quietInitialLoad)
     }
 
     override fun onDestroy() {

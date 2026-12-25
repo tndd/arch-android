@@ -138,6 +138,7 @@ internal fun MainActivity.swipeActionButton(
 internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
 
 internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
+    if (state.activeFavoriteTabId != -1L) return false
     val tab = (face.tag as? TabData)
         ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
         ?: ((face.parent?.parent as? View)?.tag as? TabRowHolder)?.tab

@@ -545,8 +545,8 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
     private fun refreshQuickSheet() {
         quickBody.removeAllViews()
         val palette = activity.themePalette
-        val cur = activity.space.activeTab()
-        val curUrl = cur?.url ?: ""
+        val curUrl = activity.state.activeDisplayUrl() ?: ""
+        val curTitle = activity.state.activeDisplayTitle()
         val curHost = Uri.parse(curUrl).host?.ifBlank { null } ?: curUrl
         val isHttps = curUrl.startsWith("https://")
         val iconTint = ThemePaletteFactory.withAlpha(activity.textMain, 0xDC)
@@ -569,7 +569,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         siteTexts.addView(TextView(activity).apply {
-            text = cur?.title?.ifBlank { curHost } ?: "Site Control Center"
+            text = curTitle?.ifBlank { curHost } ?: "Site Control Center"
             textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(activity.textMain)
@@ -624,7 +624,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             hideQuickSheet()
         }, quickLp(false))
         quickRow.addView(quickActionTile(ShareIconView(activity, iconTint), "共有") {
-            if (curUrl.isNotBlank()) activity.shareUrl(curUrl, cur?.title)
+            if (curUrl.isNotBlank()) activity.shareUrl(curUrl, curTitle)
             hideQuickSheet()
         }, quickLp(false))
         quickRow.addView(quickActionTile(
@@ -820,7 +820,9 @@ internal fun MainActivity.applyTextZoomForWebView(wv: WebView, url: String?) {
 
 internal fun MainActivity.applyTextZoom() {
     for ((tabId, wv) in webViewPool) {
-        val url = wv.url?.takeIf { it.isNotBlank() } ?: findTabById(tabId)?.url
+        val url = wv.url?.takeIf { it.isNotBlank() }
+            ?: findTabById(tabId)?.url
+            ?: state.findFavoriteByTabId(tabId)?.effectiveUrl
         applyTextZoomForWebView(wv, url)
     }
 }

@@ -672,7 +672,8 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
 }
 
 internal fun MainActivity.switchSpace(target: SpaceData) {
-    if (target.id == state.currentSpaceId) return
+    if (target.id == state.currentSpaceId && state.activeFavoriteTabId == -1L) return
+    state.activeFavoriteTabId = -1L
     state.currentSpaceId = target.id
     target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
     saveState()
