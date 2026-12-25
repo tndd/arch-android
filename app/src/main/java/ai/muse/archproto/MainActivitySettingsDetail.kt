@@ -164,6 +164,19 @@ internal fun SettingsController.refreshDetailedSettings() {
     // 5. Data
     detailBody.addView(sectionLabel("データ"))
     detailBody.addView(cardGroup(
+        navRow("設定・スペースを書き出す (JSON)") {
+            activity.launchExportStateBackup()
+        },
+        navRow("設定・スペースを読み込む (JSON)") {
+            val msg = TextView(activity).apply {
+                text = "現在のスペース・お気に入り・設定をバックアップファイルの内容で上書きしますか？"
+                textSize = 14.5f
+                setTextColor(activity.muted)
+            }
+            activity.showDarkDialog("バックアップを読み込む", msg, positiveLabel = "ファイルを選択") {
+                activity.launchImportStateBackup()
+            }
+        },
         navRow("閲覧データ・Cookie を消去", danger = true) {
             val msg = TextView(activity).apply {
                 text = "Cookie・キャッシュ・履歴をすべて消去しますか？"
