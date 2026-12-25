@@ -135,7 +135,14 @@ internal fun SettingsController.refreshDetailedSettings() {
         activity.saveState()
         refreshDetailedSettings()
     }
-    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow))
+    val atcCount = activity.state.airTrafficRules.size
+    val airTrafficRow = navRow(
+        title = "Air Traffic Control",
+        valueText = if (atcCount == 0) "なし" else "${atcCount}件"
+    ) {
+        showAirTrafficRulesManager()
+    }
+    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow, airTrafficRow))
 
     // 4. General
     detailBody.addView(sectionLabel("一般"))
@@ -267,4 +274,108 @@ internal fun SettingsController.showDomainDesktopManager() {
         if (activity.isWebViewInitialized()) activity.webView.reload()
         refreshDetailedSettings()
     }
+}
+
+internal fun SettingsController.showAirTrafficRulesManager() {
+    val rules = activity.state.airTrafficRules.sortedBy { it.domainPattern }
+    val spaceNames = activity.state.spaces.associate { it.id to it.name }
+    val items = mutableListOf("＋ ルールを追加")
+    for (r in rules) {
+        val targetName = spaceNames[r.spaceId] ?: "不明なスペース"
+        items += "${r.domainPattern} → $targetName（削除）"
+    }
+    activity.showDarkMenuDialog("Air Traffic Control", items) { which ->
+        if (which == 0) {
+            promptAddAirTrafficRule()
+        } else {
+            val target = rules[which - 1]
+            activity.state.removeAirTrafficRule(target.domainPattern)
+            activity.saveState()
+            Toast.makeText(activity, "${target.domainPattern} のルールを削除しました", Toast.LENGTH_SHORT).show()
+            refreshDetailedSettings()
+        }
+    }
+}
+
+private fun SettingsController.promptAddAirTrafficRule() {
+    val curDomain = normalizeZoomDomain(activity.state.activeDisplayUrl()) ?: ""
+    val domainInput = activity.darkDialogInput("ドメイン（例: github.com）", curDomain)
+    val spaces = activity.state.spaces
+    if (spaces.isEmpty()) return
+    var selectedSpaceId = spaces.firstOrNull { it.id == activity.state.currentSpaceId }?.id ?: spaces.first().id
+    val spaceChips = mutableListOf<Pair<Long, TextView>>()
+    val palette = activity.themePalette
+
+    fun refreshChips() {
+        for ((sid, chip) in spaceChips) {
+            val selected = sid == selectedSpaceId
+            chip.background = if (selected) {
+                activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x44), 10, palette.accentColor, 1)
+            } else {
+                activity.rounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x62), 10)
+            }
+            chip.setTextColor(if (selected) activity.textMain else activity.muted)
+        }
+    }
+
+    val chipRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setPadding(0, activity.dp(12), 0, 0)
+    }
+    spaces.forEachIndexed { idx, sp ->
+        val chip = TextView(activity).apply {
+            text = sp.name
+            textSize = 13.5f
+            setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                if (idx > 0) leftMargin = activity.dp(8)
+            }
+            setOnClickListener {
+                selectedSpaceId = sp.id
+                refreshChips()
+            }
+        }
+        spaceChips += sp.id to chip
+        chipRow.addView(chip)
+    }
+    refreshChips()
+
+    val chipScroll = android.widget.HorizontalScrollView(activity).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(chipRow)
+    }
+
+    val body = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(TextView(activity).apply {
+            text = "外部リンクのドメインが一致したときに自動で開くスペースを選択します。"
+            textSize = 12.5f
+            setTextColor(activity.muted)
+            setPadding(0, 0, 0, activity.dp(10))
+        })
+        addView(domainInput)
+        addView(TextView(activity).apply {
+            text = "振り分け先スペース"
+            textSize = 12f
+            setTextColor(activity.muted)
+            setPadding(0, activity.dp(12), 0, 0)
+        })
+        addView(chipScroll)
+    }
+    activity.showDarkDialog("振り分けルールを追加", body, positiveLabel = "保存") {
+        val raw = domainInput.text.toString()
+        if (activity.state.setAirTrafficRule(raw, selectedSpaceId)) {
+            activity.saveState()
+            val spaceName = spaces.firstOrNull { it.id == selectedSpaceId }?.name ?: ""
+            Toast.makeText(
+                activity,
+                "${normalizeAirTrafficPattern(raw)} → $spaceName を追加しました",
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshDetailedSettings()
+        } else {
+            Toast.makeText(activity, "有効なドメインを入力してください（例: github.com）", Toast.LENGTH_SHORT).show()
+        }
+    }
+    activity.showKeyboard(domainInput)
 }
