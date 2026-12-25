@@ -97,7 +97,7 @@ internal fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
 
     for ((child, rect) in ordered) {
         when (val holder = tabRecycler.getChildViewHolder(child)) {
-            is MainActivity.FolderRowHolder -> {
+            is FolderRowHolder -> {
                 val f = holder.folder
                 if (f != null) {
                     flush()
@@ -108,7 +108,7 @@ internal fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
                     flush()
                 }
             }
-            is MainActivity.TabRowHolder -> {
+            is TabRowHolder -> {
                 val t = holder.tab
                 if (curFolder != null && t != null && t.folderId == curFolder!!.id) {
                     curChildren += child
@@ -144,7 +144,7 @@ private fun MainActivity.collectFlowUnfiledTabs(): List<Triple<View, Rect, TabDa
     val out = mutableListOf<Triple<View, Rect, TabData>>()
     for (i in 0 until tabRecycler.childCount) {
         val child = tabRecycler.getChildAt(i)
-        val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+        val holder = tabRecycler.getChildViewHolder(child) as? TabRowHolder ?: continue
         val t = holder.tab ?: continue
         if (t.folderId == null) {
             out += Triple(child, screenRect(child), t)
@@ -171,7 +171,7 @@ private fun MainActivity.collectFolderChildTabs(folderId: Long, pinned: Boolean)
         if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
         for (i in 0 until tabRecycler.childCount) {
             val child = tabRecycler.getChildAt(i)
-            val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+            val holder = tabRecycler.getChildViewHolder(child) as? TabRowHolder ?: continue
             val t = holder.tab ?: continue
             if (t.folderId == folderId) {
                 out += Triple(child, screenRect(child), t)

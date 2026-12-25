@@ -650,18 +650,6 @@ internal fun MainActivity.showSpaceManageMenu() {
     }
 }
 
-internal fun MainActivity.promptRenameSpace(target: SpaceData) {
-    val input = darkDialogInput("スペース名", target.name)
-    showDarkDialog("スペース名を変更", input, positiveLabel = "保存") {
-        val name = input.text.toString().trim()
-        if (name.isNotEmpty()) {
-            target.name = name
-            saveState()
-            refreshSidebarDynamic()
-        }
-    }
-}
-
 internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
     if (state.spaces.size <= 1) return
     val msg = TextView(this).apply {
@@ -680,15 +668,6 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
             saveState()
             refreshSidebarDynamic()
         }
-    }
-}
-
-internal fun MainActivity.showSpaceChooser() {
-    val names = state.spaces.map {
-        if (it.id == state.currentSpaceId) "● ${it.name}" else "○ ${it.name}"
-    }
-    showDarkMenuDialog("スペース", names) { which ->
-        switchSpace(state.spaces[which])
     }
 }
 
@@ -738,17 +717,6 @@ internal fun MainActivity.promptNewSpace() {
         fresh.activeTabId = tab.id
         state.spaces += fresh
         switchSpace(fresh)
-    }
-}
-
-internal fun MainActivity.promptDeleteSpace() {
-    val deletable = state.spaces.filter { it.id != state.currentSpaceId }
-    if (deletable.isEmpty()) return
-    showDarkMenuDialog("スペースを削除", deletable.map { it.name }) { which ->
-        deletable[which].tabs.forEach { destroyTabWebView(it.id) }
-        state.spaces.remove(deletable[which])
-        saveState()
-        refreshSidebarDynamic()
     }
 }
 
