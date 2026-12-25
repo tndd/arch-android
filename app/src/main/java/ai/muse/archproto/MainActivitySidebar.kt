@@ -191,6 +191,12 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(11), dp(10), dp(8), dp(10))
         setOnClickListener { addTab() }
+        setOnLongClickListener {
+            showDarkMenuDialog("新しいタブ", listOf("通常のタブを開く", "シークレットタブを開く")) { which ->
+                if (which == 0) addTab() else addIncognitoTab()
+            }
+            true
+        }
     }
     newTabRow.addView(TextView(this).apply {
         text = "+"
@@ -715,6 +721,12 @@ internal fun MainActivity.refreshSidebarDynamic() {
     // previous space's rows on screen. Only the address text needs
     // an active tab.
     val displayUrl = state.activeDisplayUrl()
+    val activeIncognito = state.activeFavoriteTabId == -1L && space.activeTab()?.incognito == true
+    (addressEdit.parent as? View)?.background = if (activeIncognito) {
+        rounded(Color.rgb(0x31, 0x24, 0x4A), 13, Color.argb(0xCC, 0xB8, 0x94, 0xF5), 1)
+    } else {
+        rounded(tile, 13)
+    }
     if (displayUrl != null && !addressEdit.hasFocus()) {
         val display = if (isNewTabUrl(displayUrl)) "" else (Uri.parse(displayUrl).host ?: displayUrl)
         addressEdit.setText(display)

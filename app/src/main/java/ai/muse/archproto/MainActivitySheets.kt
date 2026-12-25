@@ -620,6 +620,7 @@ internal fun MainActivity.showSpaceActionsMenu() {
     val canDelete = state.spaces.size > 1
     val items = mutableListOf(
         "スペースを追加",
+        "シークレットタブを開く",
         "フォルダを作成",
         "スペース名を変更"
     )
@@ -627,6 +628,7 @@ internal fun MainActivity.showSpaceActionsMenu() {
     showDarkMenuDialog(current.name, items) { which ->
         when (items[which]) {
             "スペースを追加" -> promptNewSpace()
+            "シークレットタブを開く" -> addIncognitoTab()
             "フォルダを作成" -> promptNewFolder()
             "スペース名を変更" -> showSpaceManageMenu()
             "スペースを削除" -> confirmDeleteCurrentSpace(current)

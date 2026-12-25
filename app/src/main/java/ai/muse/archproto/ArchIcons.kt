@@ -847,3 +847,45 @@ internal class SidebarPinIconView(
         canvas.drawLine(splitX, top, splitX, bottom, strokePaint)
     }
 }
+
+/** Minimalist incognito mask (hat + glasses) icon for ephemeral tabs. */
+internal class IncognitoIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        // Hat crown
+        val hat = Path().apply {
+            moveTo(cx - 4.4f * s, cy - 0.8f * s)
+            lineTo(cx - 3.2f * s, cy - 5.4f * s)
+            lineTo(cx, cy - 4.4f * s)
+            lineTo(cx + 3.2f * s, cy - 5.4f * s)
+            lineTo(cx + 4.4f * s, cy - 0.8f * s)
+            close()
+        }
+        canvas.drawPath(hat, fillPaint)
+        // Hat brim
+        canvas.drawLine(cx - 7.0f * s, cy - 0.4f * s, cx + 7.0f * s, cy - 0.4f * s, strokePaint)
+        // Glasses
+        val r = 2.4f * s
+        canvas.drawCircle(cx - 3.3f * s, cy + 3.8f * s, r, strokePaint)
+        canvas.drawCircle(cx + 3.3f * s, cy + 3.8f * s, r, strokePaint)
+        canvas.drawLine(cx - 0.9f * s, cy + 3.6f * s, cx + 0.9f * s, cy + 3.6f * s, strokePaint)
+    }
+}
