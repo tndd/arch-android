@@ -4,6 +4,7 @@ internal enum class PageSwipeMode {
     UNDECIDED,
     OPEN_SIDEBAR,
     NEW_PAGE_DRAG,
+    PULL_TO_REFRESH,
     IGNORED
 }
 
