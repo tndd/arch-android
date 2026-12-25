@@ -215,9 +215,68 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 
     tabRecycler = RecyclerView(this).apply {
         layoutManager = LinearLayoutManager(this@buildSidebar)
-        overScrollMode = View.OVER_SCROLL_NEVER
+        overScrollMode = View.OVER_SCROLL_ALWAYS
         clipChildren = false
         clipToPadding = false
+        edgeEffectFactory = object : RecyclerView.EdgeEffectFactory() {
+            override fun createEdgeEffect(view: RecyclerView, direction: Int): android.widget.EdgeEffect {
+                return object : android.widget.EdgeEffect(view.context) {
+                    private var rawPull = 0f
+                    private val sign = if (direction == DIRECTION_TOP) 1f else -1f
+
+                    override fun onPull(deltaDistance: Float) {
+                        handlePull(deltaDistance)
+                    }
+
+                    override fun onPull(deltaDistance: Float, displacement: Float) {
+                        handlePull(deltaDistance)
+                    }
+
+                    private fun handlePull(deltaDistance: Float) {
+                        if (dragInProgress) return
+                        rawPull += deltaDistance * view.height.coerceAtLeast(dp(240))
+                        view.animate().cancel()
+                        view.translationY = SpringMotion.rubberBand(
+                            rawPull,
+                            dpF(260),
+                            0.50f
+                        ) * sign
+                    }
+
+                    override fun onRelease() {
+                        rawPull = 0f
+                        if (view.translationY != 0f) {
+                            view.animate().cancel()
+                            view.animate()
+                                .translationY(0f)
+                                .setDuration(420)
+                                .setInterpolator(SpringMotion.bounceBack)
+                                .start()
+                        }
+                    }
+
+                    override fun onAbsorb(velocity: Int) {
+                        if (dragInProgress) return
+                        val bump = (velocity / 140f).coerceIn(dpF(6), dpF(24)) * sign
+                        view.animate().cancel()
+                        view.animate()
+                            .translationY(bump)
+                            .setDuration(100)
+                            .withEndAction {
+                                view.animate()
+                                    .translationY(0f)
+                                    .setDuration(380)
+                                    .setInterpolator(SpringMotion.bounceBack)
+                                    .start()
+                            }
+                            .start()
+                    }
+
+                    override fun draw(canvas: android.graphics.Canvas): Boolean = false
+                    override fun isFinished(): Boolean = true
+                }
+            }
+        }
     }
     tabAdapter = TabListAdapter(this)
     tabRecycler.adapter = tabAdapter
@@ -516,6 +575,9 @@ internal fun MainActivity.applySpaceThemeBackground() {
     }
     if (isPageProgressBarInitialized()) {
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
+    }
+    if (isWebContainerInitialized()) {
+        webContainer.setBackgroundColor(palette.sidebarBottom)
     }
     if (isSidebarPinInitialized()) {
         val active = isTwoPaneActive

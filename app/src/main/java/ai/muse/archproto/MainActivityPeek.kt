@@ -383,10 +383,12 @@ internal fun MainActivity.showPeekSheet(
     }
     cardContent.addView(progressBar, LinearLayout.LayoutParams(-1, dp(2)))
 
+    val webBg = if (state.darkMode) Color.rgb(0x14, 0x16, 0x24) else Color.rgb(0xF8, 0xF9, 0xFC)
     val webWrap = FrameLayout(this).apply {
-        setBackgroundColor(if (state.darkMode) Color.rgb(0x14, 0x16, 0x24) else Color.WHITE)
+        setBackgroundColor(webBg)
     }
     val wv = WebView(this).apply {
+        setBackgroundColor(webBg)
         overScrollMode = View.OVER_SCROLL_NEVER
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

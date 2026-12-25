@@ -201,6 +201,7 @@ internal class WebViewPoolManager(
                 activeMediaTabId == tabId &&
                 activeMediaPlaying
         }.apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
             // Multi-profile isolation MUST be configured before touching settings/loading.
             if (isIncognito && isMultiProfileSupported()) {
                 try {
