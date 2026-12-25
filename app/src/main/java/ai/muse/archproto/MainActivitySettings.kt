@@ -1,17 +1,13 @@
 package ai.muse.archproto
 
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -24,14 +20,14 @@ import android.widget.Toast
 internal const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-internal class SettingsController(private val activity: MainActivity) : OverlayPanel {
+internal class SettingsController(internal val activity: MainActivity) : OverlayPanel {
 
     val quickOverlay: FrameLayout
     val detailOverlay: LinearLayout
 
     private val quickCard: BottomSheetCardLayout
     private val quickBody: LinearLayout
-    private val detailBody: LinearLayout
+    internal val detailBody: LinearLayout
     private var quickOpen = false
     private var detailOpen = false
 
@@ -246,7 +242,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
     private fun pillTrackColor(): Int =
         ThemePaletteFactory.withAlpha(activity.themePalette.commandBarCard, 0xB8)
 
-    private fun sectionLabel(text: String): TextView = TextView(activity).apply {
+    internal fun sectionLabel(text: String): TextView = TextView(activity).apply {
         this.text = text
         textSize = 12f
         typeface = Typeface.DEFAULT_BOLD
@@ -254,7 +250,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
         setPadding(activity.dp(6), activity.dp(16), activity.dp(6), activity.dp(7))
     }
 
-    private fun cardGroup(vararg rows: View): LinearLayout {
+    internal fun cardGroup(vararg rows: View): LinearLayout {
         val group = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = activity.rounded(cardSurfaceColor(0x5A), 15)
@@ -274,7 +270,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
         return group
     }
 
-    private fun toggleRow(
+    internal fun toggleRow(
         title: String,
         subtitle: String,
         checked: Boolean,
@@ -308,7 +304,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
         return row
     }
 
-    private fun navRow(
+    internal fun navRow(
         title: String,
         valueText: String? = null,
         danger: Boolean = false,
@@ -433,7 +429,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
         return chip
     }
 
-    private fun segmentedOptionRow(
+    internal fun segmentedOptionRow(
         title: String,
         subtitle: String,
         options: List<Pair<Int, String>>,
@@ -482,7 +478,7 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
         return row
     }
 
-    private fun zoomStepperPill(
+    internal fun zoomStepperPill(
         currentZoom: Int,
         highlighted: Boolean,
         onDecrease: () -> Unit,
@@ -795,189 +791,6 @@ internal class SettingsController(private val activity: MainActivity) : OverlayP
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
         }
         quickBody.addView(allSettingsCard)
-    }
-
-    // ---- Stage 2: Full-Screen Detailed Settings ----------------------------
-
-    private fun refreshDetailedSettings() {
-        detailBody.removeAllViews()
-
-        // 1. Display
-        detailBody.addView(sectionLabel("表示"))
-        val defaultZoomRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dp(14), activity.dp(11), activity.dp(14), activity.dp(11))
-        }
-        val defaultZoomTexts = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
-        }
-        defaultZoomTexts.addView(TextView(activity).apply {
-            text = "基本の画面倍率"
-            textSize = 15f
-            setTextColor(activity.textMain)
-        })
-        defaultZoomTexts.addView(TextView(activity).apply {
-            text = "サイト別設定がないページに適用"
-            textSize = 12f
-            setTextColor(activity.muted)
-            setPadding(0, activity.dp(2), 0, 0)
-        })
-        defaultZoomRow.addView(defaultZoomTexts)
-        defaultZoomRow.addView(zoomStepperPill(
-            currentZoom = activity.state.textZoom,
-            highlighted = activity.state.textZoom != 100,
-            onDecrease = {
-                activity.state.setDefaultTextZoom(activity.state.textZoom - TEXT_ZOOM_STEP)
-                activity.saveState()
-                activity.applyTextZoom()
-                refreshDetailedSettings()
-            },
-            onIncrease = {
-                activity.state.setDefaultTextZoom(activity.state.textZoom + TEXT_ZOOM_STEP)
-                activity.saveState()
-                activity.applyTextZoom()
-                refreshDetailedSettings()
-            },
-            onResetTap = if (activity.state.textZoom != 100) {
-                {
-                    activity.state.setDefaultTextZoom(100)
-                    activity.saveState()
-                    activity.applyTextZoom()
-                    refreshDetailedSettings()
-                }
-            } else null
-        ))
-
-        val customZoomCount = activity.state.domainTextZooms.size
-        val domainZoomsRow = navRow(
-            title = "サイト別の画面倍率",
-            valueText = if (customZoomCount == 0) "なし" else "${customZoomCount}件"
-        ) {
-            showDomainZoomManager()
-        }
-
-        detailBody.addView(cardGroup(
-            defaultZoomRow,
-            domainZoomsRow,
-            toggleRow("ダークモード", "ページを自動で暗色化", activity.state.darkMode) { on ->
-                activity.state.darkMode = on
-                activity.saveState()
-                activity.applyDarkMode()
-                if (activity.isWebViewInitialized()) activity.webView.reload()
-            }
-        ))
-
-        // 2. Privacy & Media
-        detailBody.addView(sectionLabel("プライバシーとメディア"))
-        detailBody.addView(cardGroup(
-            toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
-                activity.state.adBlock = on
-                activity.saveState()
-                if (activity.isWebViewInitialized()) activity.webView.reload()
-            },
-            toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤーを維持", activity.state.backgroundPlayback) { on ->
-                activity.state.backgroundPlayback = on
-                activity.saveState()
-                if (!on) activity.stopBackgroundMedia()
-                if (activity.isWebViewInitialized()) activity.webView.reload()
-            }
-        ))
-
-        // 3. Tabs & Startup
-        detailBody.addView(sectionLabel("タブと起動"))
-        val startupNewTabRow = segmentedOptionRow(
-            title = "起動時の新しいタブ",
-            subtitle = "超過後またはアプリ終了後の再起動で検索画面を開く",
-            options = listOf(0 to "毎回", 15 to "15分", 60 to "1時間", -1 to "オフ"),
-            selectedValue = activity.state.startupNewTabMinutes
-        ) { minutes ->
-            activity.state.startupNewTabMinutes = minutes
-            activity.saveState()
-            refreshDetailedSettings()
-        }
-        val autoCloseRow = segmentedOptionRow(
-            title = "タブの自動削除",
-            subtitle = "未使用のフロータブを自動で削除（アーカイブには残さない）",
-            options = listOf(12 to "12時間", 24 to "24時間", 168 to "7日", 0 to "オフ"),
-            selectedValue = activity.state.autoCloseHours
-        ) { hours ->
-            activity.state.autoCloseHours = hours
-            activity.saveState()
-            refreshDetailedSettings()
-        }
-        detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow))
-
-        // 4. General
-        detailBody.addView(sectionLabel("一般"))
-        detailBody.addView(cardGroup(
-            navRow("検索エンジン", CommandSearch.searchEngineLabel(activity.state.searchEngine)) {
-                val ids = listOf("google", "duckduckgo", "kagi", "perplexity")
-                val labels = ids.map { id ->
-                    val name = CommandSearch.searchEngineLabel(id)
-                    if (id == activity.state.searchEngine) "● $name" else name
-                }
-                activity.showDarkMenuDialog("検索エンジン", labels) { which ->
-                    activity.state.searchEngine = ids[which]
-                    activity.saveState()
-                    refreshDetailedSettings()
-                }
-            },
-            navRow("デフォルトブラウザに設定") {
-                try {
-                    activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-                } catch (_: Exception) {
-                    Toast.makeText(activity, "システム設定から変更できます", Toast.LENGTH_SHORT).show()
-                }
-            }
-        ))
-
-        // 5. Data
-        detailBody.addView(sectionLabel("データ"))
-        detailBody.addView(cardGroup(
-            navRow("閲覧データ・Cookie を消去", danger = true) {
-                val msg = TextView(activity).apply {
-                    text = "Cookie・キャッシュ・履歴をすべて消去しますか？"
-                    textSize = 14.5f
-                    setTextColor(activity.muted)
-                }
-                activity.showDarkDialog("閲覧データを消去", msg, positiveLabel = "消去", danger = true) {
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
-                    WebStorage.getInstance().deleteAllData()
-                    for (wv in activity.webViewPool.values) wv.clearCache(true)
-                    activity.state.history.clear()
-                    activity.saveState()
-                    Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()
-                }
-            }
-        ))
-    }
-
-    private fun showDomainZoomManager() {
-        val entries = activity.state.domainTextZooms.entries.sortedBy { it.key }
-        if (entries.isEmpty()) {
-            Toast.makeText(activity, "サイト別の倍率設定はありません", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val items = entries.map { (domain, zoom) -> "$domain（$zoom%）— 標準に戻す" } +
-            listOf("すべて消去（標準 ${activity.state.textZoom}% に戻す）")
-        activity.showDarkMenuDialog("サイト別の画面倍率", items) { which ->
-            if (which == entries.size) {
-                activity.state.clearAllDomainTextZooms()
-                activity.saveState()
-                activity.applyTextZoom()
-                Toast.makeText(activity, "サイト別の倍率をすべてリセットしました", Toast.LENGTH_SHORT).show()
-            } else {
-                val domain = entries[which].key
-                activity.state.domainTextZooms.remove(domain)
-                activity.saveState()
-                activity.applyTextZoom()
-                Toast.makeText(activity, "$domain を標準倍率に戻しました", Toast.LENGTH_SHORT).show()
-            }
-            refreshDetailedSettings()
-        }
     }
 }
 
