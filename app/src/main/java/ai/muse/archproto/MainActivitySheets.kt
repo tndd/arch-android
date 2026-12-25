@@ -625,7 +625,7 @@ internal fun MainActivity.showSpaceActionsMenu() {
         when (items[which]) {
             "スペースを追加" -> promptNewSpace()
             "フォルダを作成" -> promptNewFolder()
-            "スペース名を変更" -> promptRenameSpace(current)
+            "スペース名を変更" -> showSpaceManageMenu()
             "スペースを削除" -> confirmDeleteCurrentSpace(current)
         }
     }
