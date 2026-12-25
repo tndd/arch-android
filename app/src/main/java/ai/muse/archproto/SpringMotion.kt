@@ -26,11 +26,11 @@ internal object SpringMotion {
     /** Underdamped harmonic spring interpolator for lively settle with subtle bounce. */
     class SpringInterpolator(
         private val dampingRatio: Float = 0.68f,
-        private val stiffness: Float = 360f
+        private val stiffness: Float = 360f,
+        private val durationSec: Float = 0.55f
     ) : TimeInterpolator {
         private val omega0 = sqrt(stiffness)
         private val omegaD = omega0 * sqrt((1f - dampingRatio * dampingRatio).coerceAtLeast(0.01f))
-        private val durationSec = 0.55f
 
         override fun getInterpolation(input: Float): Float {
             if (input <= 0f) return 0f
@@ -44,8 +44,19 @@ internal object SpringMotion {
         }
     }
 
-    /** Slightly bouncier spring suited for card pop-in and overscroll snap-back. */
-    val bounceBack: TimeInterpolator = SpringInterpolator(dampingRatio = 0.62f, stiffness = 420f)
+    /** Slightly bouncier spring suited for card pop-in and crisp settle. */
+    val bounceBack: TimeInterpolator = SpringInterpolator(
+        dampingRatio = 0.68f,
+        stiffness = 280f,
+        durationSec = 0.58f
+    )
+
+    /** Soft, loose iOS-like spring suited for scroll edge overscroll rebound. */
+    val overscrollSettle: TimeInterpolator = SpringInterpolator(
+        dampingRatio = 0.82f,
+        stiffness = 200f,
+        durationSec = 0.64f
+    )
 
     /** Smooth, crisp spring for modal presentations with a subtle iOS-like settle. */
     val modalPop: TimeInterpolator = SpringInterpolator(dampingRatio = 0.72f, stiffness = 380f)

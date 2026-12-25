@@ -32,4 +32,18 @@ class SpringMotionTest {
         val samples = (1..40).map { spring.getInterpolation(it / 40f) }
         assertTrue("underdamped spring should subtly overshoot past 1.0", samples.any { it > 1.01f })
     }
+
+    @Test
+    fun overscrollSettle_isSofterThanBounceBack() {
+        val settle = SpringMotion.overscrollSettle
+        assertEquals(0f, settle.getInterpolation(0f), 1e-4f)
+        assertEquals(1f, settle.getInterpolation(1f), 1e-4f)
+
+        val settlePeak = (1..50).maxOf { settle.getInterpolation(it / 50f) }
+        val bouncePeak = (1..50).maxOf { SpringMotion.bounceBack.getInterpolation(it / 50f) }
+        assertTrue(
+            "overscrollSettle ($settlePeak) should overshoot less harshly than bounceBack ($bouncePeak)",
+            settlePeak <= bouncePeak
+        )
+    }
 }

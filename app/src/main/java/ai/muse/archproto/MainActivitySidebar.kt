@@ -234,12 +234,13 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 
                     private fun handlePull(deltaDistance: Float) {
                         if (dragInProgress) return
-                        rawPull += deltaDistance * view.height.coerceAtLeast(dp(240))
+                        val dim = view.height.toFloat().coerceAtLeast(dpF(420))
+                        rawPull = (rawPull + deltaDistance * dim).coerceAtLeast(0f)
                         view.animate().cancel()
                         view.translationY = SpringMotion.rubberBand(
                             rawPull,
-                            dpF(260),
-                            0.50f
+                            dim,
+                            0.55f
                         ) * sign
                     }
 
@@ -249,24 +250,28 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
                             view.animate().cancel()
                             view.animate()
                                 .translationY(0f)
-                                .setDuration(420)
-                                .setInterpolator(SpringMotion.bounceBack)
+                                .setStartDelay(0)
+                                .setDuration(520)
+                                .setInterpolator(SpringMotion.overscrollSettle)
                                 .start()
                         }
                     }
 
                     override fun onAbsorb(velocity: Int) {
                         if (dragInProgress) return
-                        val bump = (velocity / 140f).coerceIn(dpF(6), dpF(24)) * sign
+                        val bump = (velocity / 110f).coerceIn(dpF(8), dpF(34)) * sign
                         view.animate().cancel()
                         view.animate()
                             .translationY(bump)
-                            .setDuration(100)
+                            .setStartDelay(0)
+                            .setDuration(130)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator())
                             .withEndAction {
                                 view.animate()
                                     .translationY(0f)
-                                    .setDuration(380)
-                                    .setInterpolator(SpringMotion.bounceBack)
+                                    .setStartDelay(0)
+                                    .setDuration(520)
+                                    .setInterpolator(SpringMotion.overscrollSettle)
                                     .start()
                             }
                             .start()
