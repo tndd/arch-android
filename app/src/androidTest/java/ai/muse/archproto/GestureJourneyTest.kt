@@ -728,11 +728,13 @@ class GestureJourneyTest {
         }
 
         // Now Work has a child tab (Moon) with a vertical colored bar.
-        // Drag Google from outside onto Moon's row inside Work, pausing mid-drag to verify
-        // Moon's bounds do NOT shift/split the vertical bar while hovering Work.
+        // Drag Google from outside onto the TOP half of Moon inside Work:
+        // 1) Moon must animate downward (make-room push-aside, issue #18).
+        // 2) Dropping inserts Google at slot 0 ([Google, Moon]), not coarsely appending at the end.
         val moonBefore = awaitObject("Moon inside Work") { findSidebarText("Moon") }.visibleBounds
         val googleObj = awaitObject("Google row") { findSidebarText("google -") }
         val googlePt = Point(googleObj.visibleBounds.centerX(), googleObj.visibleBounds.centerY())
+        val dropTopY = moonBefore.top + 4
 
         val downTime = SystemClock.uptimeMillis()
         inject(MotionEvent.ACTION_DOWN, googlePt.x.toFloat(), googlePt.y.toFloat(), downTime)
@@ -741,35 +743,35 @@ class GestureJourneyTest {
             inject(
                 MotionEvent.ACTION_MOVE,
                 googlePt.x + (moonBefore.centerX() - googlePt.x) * i / steps.toFloat(),
-                googlePt.y + (moonBefore.centerY() - googlePt.y) * i / steps.toFloat(),
+                googlePt.y + (dropTopY - googlePt.y) * i / steps.toFloat(),
                 downTime
             )
             SystemClock.sleep(20)
         }
-        SystemClock.sleep(220)
+        SystemClock.sleep(260)
         val moonDuringHover = findSidebarText("Moon")?.visibleBounds
         assertTrue(
-            "existing folder child must not displace while dragging external tab into folder: before=$moonBefore during=$moonDuringHover",
-            moonDuringHover != null && kotlin.math.abs(moonDuringHover.top - moonBefore.top) <= 2
+            "existing folder child must shift down to make room for external tab (#18): before=$moonBefore during=$moonDuringHover",
+            moonDuringHover != null && moonDuringHover.top > moonBefore.top + (rowHPx / 2)
         )
-        inject(MotionEvent.ACTION_UP, moonBefore.centerX().toFloat(), moonBefore.centerY().toFloat(), downTime)
+        inject(MotionEvent.ACTION_UP, moonBefore.centerX().toFloat(), dropTopY.toFloat(), downTime)
 
-        awaitState("google filed into Work alongside moon") { s ->
+        awaitState("google inserted at top slot of Work before moon") { s ->
             val inWork = tabsOf(s).filter { !it.isNull("folderId") && it.getLong("folderId") == workId }
-            inWork.map { it.getString("url") } == listOf(URL_MOON, URL_GOOGLE)
+            inWork.map { it.getString("url") } == listOf(URL_GOOGLE, URL_MOON)
         }
 
-        // Reorder within Work: drag Moon (first child) down onto Google (second child).
-        // Both tabs must stay in Work with reversed order [Google, Moon].
-        val moonInWork = awaitObject("Moon in Work") { findSidebarText("Moon") }.visibleBounds
+        // Reorder within Work: drag Google (first child) down onto Moon (second child).
+        // Both tabs must stay in Work with reversed order [Moon, Google].
         val googleInWork = awaitObject("Google in Work") { findSidebarText("google -") }.visibleBounds
+        val moonInWork = awaitObject("Moon in Work") { findSidebarText("Moon") }.visibleBounds
         pressMoveDrag(
-            moonInWork.centerX(), moonInWork.centerY(),
-            googleInWork.centerX(), googleInWork.centerY() + (rowHPx * 0.25f).toInt()
+            googleInWork.centerX(), googleInWork.centerY(),
+            moonInWork.centerX(), moonInWork.centerY() + (rowHPx * 0.25f).toInt()
         )
         awaitState("reordered inside Work") { s ->
             val inWork = tabsOf(s).filter { !it.isNull("folderId") && it.getLong("folderId") == workId }
-            inWork.map { it.getString("url") } == listOf(URL_GOOGLE, URL_MOON)
+            inWork.map { it.getString("url") } == listOf(URL_MOON, URL_GOOGLE)
         }
 
         // Pull Moon downward out of Work into Flow list.

@@ -46,6 +46,16 @@ internal class FolderBlock(
     val allViews: List<View> = listOf(headerView) + childViews
 }
 
+internal class FolderBarOverlay(
+    val folderId: Long,
+    val pinned: Boolean,
+    val color: Int,
+    val view: View,
+    val hiddenBars: List<View>,
+    val baseTopY: Int,
+    val baseCount: Int
+)
+
 internal class DragDropState {
     var dragGhost: MorphGhost? = null
     var dragSource: View? = null
@@ -90,17 +100,18 @@ internal class DragDropState {
     var flowUnfiledTopY: Int = 0
     var flowHasFolders: Boolean = false
 
-    // Source folder child slots (when dragging a tab that already belongs to a folder)
+    // Per-folder slot snapshots for live make-room insertion (external or same-folder)
     var sourceFolderId: Long? = null
     var sourceFolderPinned: Boolean = false
-    var sourceFolderColor: Int = DEFAULT_FOLDER_COLOR
-    var sourceFolderSlotViews: List<View> = emptyList()
-    var sourceFolderSlotRects: List<Rect> = emptyList()
-    var sourceFolderSlotTabs: List<TabData> = emptyList()
     var sourceFolderFromIdx: Int? = null
-    var sourceFolderInsertIdx: Int? = null
-    var sourceFolderHiddenBars: List<View> = emptyList()
-    var sourceFolderBarOverlay: View? = null
+    var targetFolderBlocks: List<FolderBlock> = emptyList()
+    var targetFolderChildTabs: Map<Long, List<TabData>> = emptyMap()
+    var targetFolderChildRects: Map<Long, List<Rect>> = emptyMap()
+    var hoveredFolderId: Long? = null
+    var hoveredFolderInsertIdx: Int? = null
+    val folderBarOverlays = mutableMapOf<Long, FolderBarOverlay>()
+    var tabDragPinnedAllBlocks: List<FolderBlock> = emptyList()
+    var tabDragFlowAllBlocks: List<FolderBlock> = emptyList()
 
     // Folder-block slots (when dragging a folder itself)
     var shelfFolderBlocks: List<FolderBlock> = emptyList()
@@ -431,58 +442,64 @@ internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
     drag.flowUnfiledTopY = blocks.lastOrNull()?.rect?.bottom ?: wrapRect.top
 }
 
-private fun MainActivity.captureSourceFolderSlots(tab: TabData) {
-    val fid = tab.folderId
-    if (fid == null) {
-        clearSourceFolderSlots()
-        return
-    }
-    val folder = space.folders.firstOrNull { it.id == fid }
-    val children = collectFolderChildTabs(fid, tab.pinned)
-    if (folder == null || children.isEmpty()) {
-        clearSourceFolderSlots()
-        return
-    }
-    val views = mutableListOf<View>()
-    val rects = mutableListOf<Rect>()
-    val tabs = mutableListOf<TabData>()
-    var from: Int? = null
-    for ((v, r, t) in children) {
-        if (t.id == tab.id) from = views.size
-        views += v
-        rects += r
-        tabs += t
-    }
-    if (from == null) {
-        clearSourceFolderSlots()
-        return
+private fun MainActivity.captureTabFolderSlots(draggedTab: TabData) {
+    clearFolderSlotsAndOverlays()
+    val pinnedBlocks = collectPinnedFolderBlocks()
+    val flowBlocks = collectFlowFolderBlocks()
+    val allBlocks = pinnedBlocks + flowBlocks
+    val tabsByFolder = mutableMapOf<Long, List<TabData>>()
+    val rectsByFolder = mutableMapOf<Long, List<Rect>>()
+
+    drag.sourceFolderId = null
+    drag.sourceFolderPinned = false
+    drag.sourceFolderFromIdx = null
+
+    for (block in allBlocks) {
+        val fid = block.folder.id
+        val children = collectFolderChildTabs(fid, block.folder.pinned)
+        tabsByFolder[fid] = children.map { it.third }
+        rectsByFolder[fid] = children.map { it.second }
+        if (draggedTab.folderId == fid && draggedTab.pinned == block.folder.pinned) {
+            val fromIdx = children.indexOfFirst { it.third.id == draggedTab.id }.takeIf { it >= 0 }
+            if (fromIdx != null) {
+                drag.sourceFolderId = fid
+                drag.sourceFolderPinned = draggedTab.pinned
+                drag.sourceFolderFromIdx = fromIdx
+                drag.hoveredFolderId = fid
+                drag.hoveredFolderInsertIdx = fromIdx
+                // Replace source folder's per-row bars immediately so pulling a tab out never splits the bar.
+                ensureFolderBarOverlay(block)
+            }
+        }
     }
 
-    drag.sourceFolderId = fid
-    drag.sourceFolderPinned = tab.pinned
-    drag.sourceFolderColor = folder.color
-    drag.sourceFolderSlotViews = views
-    drag.sourceFolderSlotRects = rects
-    drag.sourceFolderSlotTabs = tabs
-    drag.sourceFolderFromIdx = from
-    drag.sourceFolderInsertIdx = from
+    drag.tabDragPinnedAllBlocks = pinnedBlocks
+    drag.tabDragFlowAllBlocks = flowBlocks
+    drag.targetFolderBlocks = allBlocks
+    drag.targetFolderChildTabs = tabsByFolder
+    drag.targetFolderChildRects = rectsByFolder
+}
 
-    // Replace per-row folder bars with a single continuous vertical bar overlay
-    // while dragging inside/out of this folder so the colored bar never splits.
+private fun MainActivity.ensureFolderBarOverlay(block: FolderBlock): FolderBarOverlay? {
+    val fid = block.folder.id
+    drag.folderBarOverlays[fid]?.let { return it }
+    val childRects = drag.targetFolderChildRects[fid] ?: return null
+    val childViews = block.childViews
+    if (childViews.isEmpty() || childRects.isEmpty()) return null
+
     val hiddenBars = mutableListOf<View>()
-    for (v in views) {
+    for (v in childViews) {
         val bar = findFolderBar(v)
         if (bar != null && bar.visibility == View.VISIBLE) {
             bar.visibility = View.INVISIBLE
             hiddenBars += bar
         }
     }
-    drag.sourceFolderHiddenBars = hiddenBars
 
-    val firstRect = rects.first()
-    val barCol = folderBarColor(folder.color)
-    val initialH = (views.size * tabRowH - dp(4)).coerceAtLeast(dp(4))
-    val overlay = View(this).apply {
+    val firstRect = childRects.first()
+    val barCol = folderBarColor(block.folder.color)
+    val initialH = (childViews.size * tabRowH - dp(4)).coerceAtLeast(dp(4))
+    val overlayView = View(this).apply {
         background = roundedSide(barCol, 0, 0, 2, 2)
         // Above sidebar (10dp), below MorphGhost (24dp).
         elevation = dpF(11)
@@ -493,23 +510,39 @@ private fun MainActivity.captureSourceFolderSlots(tab: TabData) {
         leftMargin = firstRect.left + dp(8) - drag.dragRootX
         topMargin = firstRect.top - drag.dragRootY
     }
-    root.addView(overlay, lp)
-    drag.sourceFolderBarOverlay = overlay
+    root.addView(overlayView, lp)
+    val overlay = FolderBarOverlay(
+        folderId = fid,
+        pinned = block.folder.pinned,
+        color = block.folder.color,
+        view = overlayView,
+        hiddenBars = hiddenBars,
+        baseTopY = firstRect.top,
+        baseCount = childViews.size
+    )
+    drag.folderBarOverlays[fid] = overlay
+    return overlay
 }
 
-private fun MainActivity.clearSourceFolderSlots() {
-    drag.sourceFolderBarOverlay?.let { root.removeView(it) }
-    drag.sourceFolderBarOverlay = null
-    drag.sourceFolderHiddenBars.forEach { it.visibility = View.VISIBLE }
-    drag.sourceFolderHiddenBars = emptyList()
-    resetSlotDisplacement(drag.sourceFolderSlotViews, immediate = true)
+private fun MainActivity.clearFolderSlotsAndOverlays() {
+    for (overlay in drag.folderBarOverlays.values) {
+        root.removeView(overlay.view)
+        overlay.hiddenBars.forEach { it.visibility = View.VISIBLE }
+    }
+    drag.folderBarOverlays.clear()
+    for (block in drag.targetFolderBlocks) {
+        resetSlotDisplacement(block.allViews, immediate = true)
+    }
     drag.sourceFolderId = null
     drag.sourceFolderPinned = false
-    drag.sourceFolderSlotViews = emptyList()
-    drag.sourceFolderSlotRects = emptyList()
-    drag.sourceFolderSlotTabs = emptyList()
     drag.sourceFolderFromIdx = null
-    drag.sourceFolderInsertIdx = null
+    drag.targetFolderBlocks = emptyList()
+    drag.targetFolderChildTabs = emptyMap()
+    drag.targetFolderChildRects = emptyMap()
+    drag.hoveredFolderId = null
+    drag.hoveredFolderInsertIdx = null
+    drag.tabDragPinnedAllBlocks = emptyList()
+    drag.tabDragFlowAllBlocks = emptyList()
 }
 
 private fun MainActivity.captureFolderDragSlots(dragged: FolderData) {
@@ -603,22 +636,149 @@ private fun MainActivity.applySlotDisplacement(
     }
 }
 
-private fun MainActivity.updateSourceFolderBarOverlay(insideFolder: Boolean) {
-    val overlay = drag.sourceFolderBarOverlay ?: return
-    val totalCount = drag.sourceFolderSlotViews.size
-    val displayCount = if (insideFolder) totalCount else (totalCount - 1)
-    if (displayCount <= 0) {
-        overlay.visibility = View.GONE
-        return
+private fun MainActivity.updateAllFolderBarOverlays(
+    pinnedBlockShiftByIdx: List<Float>,
+    flowBlockShiftByIdx: List<Float>
+) {
+    val favOffset = favExpansionOffsetY().toFloat()
+    val hoveredId = drag.hoveredFolderId
+    val sourceId = drag.sourceFolderId
+
+    fun updateForBlock(idx: Int, block: FolderBlock, shiftDy: Float) {
+        val fid = block.folder.id
+        val overlay = drag.folderBarOverlays[fid] ?: return
+        val delta = when {
+            fid == sourceId && hoveredId != sourceId -> -1
+            fid != sourceId && hoveredId == fid -> +1
+            else -> 0
+        }
+        val displayCount = overlay.baseCount + delta
+        if (displayCount <= 0) {
+            overlay.view.visibility = View.GONE
+            return
+        }
+        overlay.view.visibility = View.VISIBLE
+        val targetH = (displayCount * tabRowH - dp(4)).coerceAtLeast(dp(4))
+        val lp = overlay.view.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            overlay.view.layoutParams = lp
+        }
+        overlay.view.translationY = favOffset + shiftDy
     }
-    overlay.visibility = View.VISIBLE
-    val targetH = (displayCount * tabRowH - dp(4)).coerceAtLeast(dp(4))
-    val lp = overlay.layoutParams
-    if (lp != null && lp.height != targetH) {
-        lp.height = targetH
-        overlay.layoutParams = lp
+
+    drag.tabDragPinnedAllBlocks.forEachIndexed { idx, block ->
+        updateForBlock(idx, block, pinnedBlockShiftByIdx.getOrElse(idx) { 0f })
     }
-    overlay.translationY = favExpansionOffsetY().toFloat()
+    drag.tabDragFlowAllBlocks.forEachIndexed { idx, block ->
+        updateForBlock(idx, block, flowBlockShiftByIdx.getOrElse(idx) { 0f })
+    }
+}
+
+private fun MainActivity.applyTabDragDisplacements() {
+    val sourceId = drag.sourceFolderId
+    val sourceFrom = drag.sourceFolderFromIdx
+    val hoveredId = drag.hoveredFolderId
+    val hoveredIdx = drag.hoveredFolderInsertIdx
+    val nextShelf = drag.shelfInsertIdx
+    val nextFlow = drag.flowInsertIdx
+
+    fun computeSection(
+        blocks: List<FolderBlock>,
+        unfiledViews: List<View>,
+        unfiledRects: List<Rect>,
+        unfiledFrom: Int?,
+        unfiledInsert: Int?
+    ): List<Float> {
+        var cumulativeDelta = 0f
+        val blockShifts = mutableListOf<Float>()
+        for (block in blocks) {
+            val fid = block.folder.id
+            val blockShift = cumulativeDelta
+            blockShifts += blockShift
+            val isSource = fid == sourceId
+            val isHovered = fid == hoveredId
+
+            // Header moves only by cumulative shift from folders above it.
+            val headerV = block.headerView
+            if (headerV.translationY != blockShift) {
+                headerV.animate().translationY(blockShift).setDuration(140).start()
+            }
+
+            // Children shift by cumulative shift plus intra-folder make-room/collapse.
+            val childViews = block.childViews
+            for (i in childViews.indices) {
+                if (isSource && sourceFrom != null && i == sourceFrom) continue
+                val intraDy = when {
+                    isSource && isHovered && hoveredIdx != null && sourceFrom != null -> {
+                        when {
+                            sourceFrom < hoveredIdx && i in (sourceFrom + 1)..hoveredIdx -> -tabRowH.toFloat()
+                            sourceFrom > hoveredIdx && i in hoveredIdx until sourceFrom -> tabRowH.toFloat()
+                            else -> 0f
+                        }
+                    }
+                    isSource && !isHovered && sourceFrom != null -> {
+                        if (i > sourceFrom) -tabRowH.toFloat() else 0f
+                    }
+                    !isSource && isHovered && hoveredIdx != null -> {
+                        if (i >= hoveredIdx) tabRowH.toFloat() else 0f
+                    }
+                    else -> 0f
+                }
+                val totalDy = blockShift + intraDy
+                val cv = childViews[i]
+                if (cv.translationY != totalDy) {
+                    cv.animate().translationY(totalDy).setDuration(140).start()
+                }
+            }
+
+            // Update cumulative delta for everything below this folder.
+            cumulativeDelta += when {
+                isSource && !isHovered -> -tabRowH.toFloat()
+                !isSource && isHovered -> tabRowH.toFloat()
+                else -> 0f
+            }
+        }
+
+        // Unfiled tabs in this section get cumulative shift from folders above plus own reorder/insert.
+        val count = minOf(unfiledViews.size, unfiledRects.size)
+        for (i in 0 until count) {
+            if (unfiledFrom != null && i == unfiledFrom) continue
+            val v = unfiledViews[i]
+            val targetIdx = when {
+                unfiledInsert == null -> i
+                unfiledFrom == null -> if (i >= unfiledInsert) i + 1 else i
+                unfiledFrom < unfiledInsert && i in (unfiledFrom + 1)..unfiledInsert -> i - 1
+                unfiledFrom > unfiledInsert && i in unfiledInsert until unfiledFrom -> i + 1
+                else -> i
+            }
+            val intraDy = if (targetIdx == i) 0f else {
+                val (_, ty) = slotTargetPoint(unfiledRects, targetIdx, gridColumns = null)
+                ty - unfiledRects[i].top
+            }
+            val totalDy = cumulativeDelta + intraDy
+            if (v.translationY != totalDy) {
+                v.animate().translationY(totalDy).setDuration(140).start()
+            }
+        }
+        return blockShifts
+    }
+
+    val pinnedShifts = computeSection(
+        drag.tabDragPinnedAllBlocks,
+        drag.shelfSlotViews,
+        drag.shelfSlotRects,
+        drag.shelfFromIdx,
+        nextShelf
+    )
+    val flowShifts = computeSection(
+        drag.tabDragFlowAllBlocks,
+        drag.flowSlotViews,
+        drag.flowSlotRects,
+        drag.flowFromIdx,
+        nextFlow
+    )
+    updateAllFolderBarOverlays(pinnedShifts, flowShifts)
 }
 
 private fun MainActivity.applyFolderBlockDisplacement(
@@ -681,7 +841,7 @@ internal fun MainActivity.resetAllDisplacements() {
     resetSlotDisplacement(drag.favSlotViews, immediate = true)
     resetSlotDisplacement(drag.shelfSlotViews, immediate = true)
     resetSlotDisplacement(drag.flowSlotViews, immediate = true)
-    clearSourceFolderSlots()
+    clearFolderSlotsAndOverlays()
     drag.shelfFolderBlocks.forEach { resetSlotDisplacement(it.allViews, immediate = true) }
     resetSlotDisplacement(drag.shelfUnfiledViewsForFolder, immediate = true)
     drag.flowFolderBlocks.forEach { resetSlotDisplacement(it.allViews, immediate = true) }
@@ -723,7 +883,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
             lp.height = if (extraRows == 0) ViewGroup.LayoutParams.WRAP_CONTENT else targetH
             favBox.layoutParams = lp
         }
-        drag.sourceFolderBarOverlay?.translationY = favExpansionOffsetY().toFloat()
+        drag.folderBarOverlays.values.forEach { it.view.translationY = favExpansionOffsetY().toFloat() }
         return
     }
     val anim = ValueAnimator.ofInt(startH, targetH).apply {
@@ -732,7 +892,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
             val lp = favBox.layoutParams ?: return@addUpdateListener
             lp.height = va.animatedValue as Int
             favBox.layoutParams = lp
-            drag.sourceFolderBarOverlay?.translationY = favExpansionOffsetY().toFloat()
+            drag.folderBarOverlays.values.forEach { it.view.translationY = favExpansionOffsetY().toFloat() }
         }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -740,7 +900,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
                     val lp = favBox.layoutParams ?: return
                     lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
                     favBox.layoutParams = lp
-                    drag.sourceFolderBarOverlay?.translationY = 0f
+                    drag.folderBarOverlays.values.forEach { it.view.translationY = 0f }
                 }
             }
         })
@@ -762,15 +922,30 @@ private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
     return if (drag.favFromIdx != null) n - 1 else n
 }
 
-private fun MainActivity.sourceFolderInsertIndexAt(rawX: Float, adjY: Float): Int? {
-    val rects = drag.sourceFolderSlotRects
-    if (rects.isEmpty()) return null
-    val box = Rect(rects.first().left, rects.first().top, rects.first().right, rects.last().bottom)
-    if (!box.contains(rawX.toInt(), adjY.toInt())) return null
-    for (i in rects.indices) {
-        if (adjY < rects[i].bottom) return i
+private fun MainActivity.folderInsertTargetAt(rawX: Float, adjY: Float): Pair<FolderBlock, Int>? {
+    for (block in drag.targetFolderBlocks) {
+        if (!block.rect.contains(rawX.toInt(), adjY.toInt())) continue
+        val fid = block.folder.id
+        val rects = drag.targetFolderChildRects[fid] ?: emptyList()
+        if (rects.isEmpty()) return block to 0
+        val isSource = fid == drag.sourceFolderId
+        if (isSource) {
+            if (adjY < rects.first().top) return block to 0
+            for (i in rects.indices) {
+                if (adjY < rects[i].bottom) return block to i
+            }
+            return block to rects.lastIndex
+        } else {
+            // External tab: hovering the header pill inserts at top (0);
+            // hovering a child inserts above/below its midpoint.
+            if (adjY < rects.first().top) return block to 0
+            for (i in rects.indices) {
+                if (adjY < rects[i].centerY()) return block to i
+            }
+            return block to rects.size
+        }
     }
-    return rects.lastIndex
+    return null
 }
 
 private fun MainActivity.shelfUnfiledDropRect(): Rect? {
@@ -922,50 +1097,57 @@ internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) 
     }
 
     val adjY = rawY - favExpansionOffsetY()
-    // When hovering a target folder (header pill or any of its expanded children),
-    // never displace unfiled slots so folder child rows and vertical indicator bars stay intact.
-    val overOtherFolder = nextFav == null && hoverFolderZoneAt(rawX, adjY) != null
-
-    val nextSourceFolder = if (nextFav == null && !overOtherFolder && drag.sourceFolderId != null) {
-        sourceFolderInsertIndexAt(rawX, adjY)
+    val folderHit = if (nextFav == null && drag.dragTab != null) {
+        folderInsertTargetAt(rawX, adjY)
     } else null
+    val nextFolderId = folderHit?.first?.folder?.id
+    val nextFolderInsertIdx = folderHit?.second
 
-    val nextShelf = if (nextFav == null && !overOtherFolder && nextSourceFolder == null) {
+    // Lazily create a single continuous vertical bar overlay the first time
+    // an external tab hovers over an expanded folder so pushing children down
+    // never splits the vertical bar.
+    if (folderHit != null) {
+        ensureFolderBarOverlay(folderHit.first)
+    }
+
+    val nextShelf = if (nextFav == null && folderHit == null) {
         shelfInsertIndexAt(rawX, adjY)
     } else null
 
-    val nextFlow = if (drag.ghostDragActive && nextFav == null && !overOtherFolder &&
-        nextSourceFolder == null && nextShelf == null
-    ) {
+    val nextFlow = if (drag.ghostDragActive && nextFav == null && folderHit == null && nextShelf == null) {
         flowInsertIndexAt(rawX, adjY)
     } else null
 
-    if (drag.sourceFolderId != null && nextSourceFolder != drag.sourceFolderInsertIdx) {
-        if (drag.sourceFolderInsertIdx != null && nextSourceFolder != null) {
-            hapticTick(if (drag.sourceFolderPinned) pinnedBox else tabRecycler)
-        }
-        drag.sourceFolderInsertIdx = nextSourceFolder
-        applySlotDisplacement(
-            drag.sourceFolderSlotViews,
-            drag.sourceFolderSlotRects,
-            drag.sourceFolderFromIdx,
-            nextSourceFolder,
-            gridColumns = null,
-            collapseWhenOutside = true
-        )
-        updateSourceFolderBarOverlay(insideFolder = nextSourceFolder != null)
+    val folderChanged = nextFolderId != drag.hoveredFolderId || nextFolderInsertIdx != drag.hoveredFolderInsertIdx
+    val shelfChanged = nextShelf != drag.shelfInsertIdx
+    val flowChanged = nextFlow != drag.flowInsertIdx
+
+    if (folderChanged && drag.hoveredFolderId != null && nextFolderId != null) {
+        val targetBlock = folderHit?.first
+        hapticTick(if (targetBlock?.folder?.pinned == true) pinnedBox else tabRecycler)
+    }
+    if (shelfChanged && drag.shelfInsertIdx != null && nextShelf != null) {
+        hapticTick(pinnedBox)
+    }
+    if (flowChanged && drag.flowInsertIdx != null && nextFlow != null) {
+        hapticTick(tabRecycler)
     }
 
-    if (nextShelf != drag.shelfInsertIdx) {
-        if (drag.shelfInsertIdx != null && nextShelf != null) hapticTick(pinnedBox)
+    if (folderChanged || shelfChanged || flowChanged) {
+        drag.hoveredFolderId = nextFolderId
+        drag.hoveredFolderInsertIdx = nextFolderInsertIdx
         drag.shelfInsertIdx = nextShelf
-        applySlotDisplacement(drag.shelfSlotViews, drag.shelfSlotRects, drag.shelfFromIdx, nextShelf, gridColumns = null)
-    }
-
-    if (nextFlow != drag.flowInsertIdx) {
-        if (drag.flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
         drag.flowInsertIdx = nextFlow
-        applySlotDisplacement(drag.flowSlotViews, drag.flowSlotRects, drag.flowFromIdx, nextFlow, gridColumns = null)
+        if (drag.dragTab != null) {
+            applyTabDragDisplacements()
+        } else {
+            if (shelfChanged) {
+                applySlotDisplacement(drag.shelfSlotViews, drag.shelfSlotRects, drag.shelfFromIdx, nextShelf, gridColumns = null)
+            }
+            if (flowChanged) {
+                applySlotDisplacement(drag.flowSlotViews, drag.flowSlotRects, drag.flowFromIdx, nextFlow, gridColumns = null)
+            }
+        }
     }
 }
 
@@ -1074,7 +1256,7 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     captureFavSlots(null)
     captureShelfSlots(if (tab.pinned && tab.folderId == null) tab else null)
     captureFlowSlots(if (!tab.pinned && tab.folderId == null) tab else null)
-    captureSourceFolderSlots(tab)
+    captureTabFolderSlots(tab)
 
     val ghost = buildMorphGhostForTab(tab, rowW)
     drag.dragGhost = ghost
@@ -1380,6 +1562,9 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
     when (zone.kind) {
         DropZoneKind.FAV, DropZoneKind.TILE -> Unit
         DropZoneKind.FOLDER -> {
+            val folder = zone.folder ?: return
+            val hasChildren = !drag.targetFolderChildRects[folder.id].isNullOrEmpty()
+            if (hasChildren) return
             val header = zone.view ?: return
             header.background = rounded(tileSel, 10)
             drag.dragHighlightRestore = { header.background = null }
@@ -1447,9 +1632,13 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
     val favTargetIdx = drag.favInsertIdx
     val shelfTargetIdx = drag.shelfInsertIdx
     val flowTargetIdx = drag.flowInsertIdx
-    val sourceFolderId = drag.sourceFolderId
-    val sourceFolderTargetIdx = drag.sourceFolderInsertIdx
-    val sourceFolderSnapshot = drag.sourceFolderSlotTabs.toList()
+    val hoveredFolderId = drag.hoveredFolderId
+    val hoveredFolderInsertIdx = drag.hoveredFolderInsertIdx
+    val hoveredFolderSnapshot = hoveredFolderId?.let { drag.targetFolderChildTabs[it]?.toList() } ?: emptyList()
+    val zoneFolderSnapshot = zone?.folder?.id?.let { drag.targetFolderChildTabs[it]?.toList() } ?: emptyList()
+    val hoveredFolderObj = hoveredFolderId?.let { fid ->
+        drag.targetFolderBlocks.firstOrNull { it.folder.id == fid }?.folder
+    }
     val shelfSnapshot = drag.shelfSlotTabs.toList()
     val flowSnapshot = drag.flowSlotTabs.toList()
 
@@ -1477,11 +1666,11 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
         tab != null && favTargetIdx != null -> {
             executeTabToFav(tab, favTargetIdx)
         }
-        tab != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
-            executeTabToFolder(tab, zone.folder)
+        tab != null && hoveredFolderObj != null && hoveredFolderInsertIdx != null -> {
+            executeTabToFolderAt(tab, hoveredFolderObj, hoveredFolderInsertIdx, hoveredFolderSnapshot)
         }
-        tab != null && sourceFolderId != null && sourceFolderTargetIdx != null -> {
-            executeTabReorderInFolder(tab, sourceFolderId, sourceFolderTargetIdx, sourceFolderSnapshot)
+        tab != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
+            executeTabToFolderAt(tab, zone.folder, zoneFolderSnapshot.size, zoneFolderSnapshot)
         }
         tab != null && shelfTargetIdx != null -> {
             executeTabToUnfiledShelf(tab, shelfTargetIdx, shelfSnapshot)
@@ -1534,42 +1723,40 @@ private fun MainActivity.executeTabToFav(tab: TabData, favTargetIdx: Int?) {
     refreshSidebarDynamic()
 }
 
-private fun MainActivity.executeTabToFolder(tab: TabData, folder: FolderData) {
-    val sp = space
-    sp.tabs.remove(tab)
-    tab.pinned = folder.pinned
-    tab.folderId = folder.id
-    sp.tabs += tab
-    saveState()
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeTabReorderInFolder(
+private fun MainActivity.executeTabToFolderAt(
     tab: TabData,
-    folderId: Long,
+    folder: FolderData,
     targetIdx: Int,
     folderSnapshot: List<TabData>
 ) {
     val sp = space
+    val wasPinned = tab.pinned
+    val wasFolderId = tab.folderId
+    tab.pinned = folder.pinned
+    tab.folderId = folder.id
+
     val remaining = folderSnapshot.filter { it.id != tab.id }.toMutableList()
     val pos = targetIdx.coerceIn(0, remaining.size)
     remaining.add(pos, tab)
 
-    // Keep any offscreen/hidden tabs in the same folder after the visible reordered slice.
+    // Keep any offscreen/hidden tabs in the same folder right after the visible slice.
     val placedIds = remaining.mapTo(HashSet()) { it.id }
     val extraInFolder = sp.tabs.filter {
-        it.folderId == folderId && it.pinned == tab.pinned && it.id !in placedIds
+        it.folderId == folder.id && it.pinned == folder.pinned && it.id !in placedIds
     }
     val reorderedFolderTabs = remaining + extraInFolder
     val folderTabIds = reorderedFolderTabs.mapTo(HashSet()) { it.id }
 
-    // Replace in-place at the first index where this folder's tabs appear.
-    val firstIdx = sp.tabs.indexOfFirst { it.id in folderTabIds }.coerceAtLeast(0)
+    // Replace in-place at the first index where this folder's tabs appear (or append if empty).
+    val firstIdx = sp.tabs.indexOfFirst { it.id in folderTabIds }
     val others = sp.tabs.filter { it.id !in folderTabIds }.toMutableList()
-    val insertAt = firstIdx.coerceIn(0, others.size)
+    val insertAt = if (firstIdx >= 0) firstIdx.coerceIn(0, others.size) else others.size
     others.addAll(insertAt, reorderedFolderTabs)
 
-    if (others.map { it.id } != sp.tabs.map { it.id }) {
+    val unchanged = wasPinned == folder.pinned &&
+        wasFolderId == folder.id &&
+        others.map { it.id } == sp.tabs.map { it.id }
+    if (!unchanged) {
         sp.tabs.clear()
         sp.tabs.addAll(others)
         saveState()
