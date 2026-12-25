@@ -352,6 +352,19 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
     return overlay
 }
 
+internal fun MainActivity.updateCommandBarCardWidth() {
+    if (!isCommandBarOverlayInitialized()) return
+    val cardMaxW = dp(560)
+    val screenW = resources.displayMetrics.widthPixels
+    val desiredW = if (screenW - dp(32) > cardMaxW) cardMaxW else FrameLayout.LayoutParams.MATCH_PARENT
+    (commandBarCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        if (lp.width != desiredW) {
+            lp.width = desiredW
+            commandBarCard.layoutParams = lp
+        }
+    }
+}
+
 internal fun MainActivity.updateCommandBarInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
     if (!isCommandBarOverlayInitialized()) return
     val imeOpen = imeInset > 0

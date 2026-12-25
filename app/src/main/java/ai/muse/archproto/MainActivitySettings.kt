@@ -18,7 +18,7 @@ import android.widget.Toast
 // ---- Two-Stage Settings Controller (Quick Sheet + Full-Screen Detail) ------
 
 internal const val DESKTOP_USER_AGENT =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
 internal class SettingsController(internal val activity: MainActivity) : OverlayPanel {
 

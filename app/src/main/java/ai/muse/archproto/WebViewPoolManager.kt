@@ -181,7 +181,7 @@ internal class WebViewPoolManager(
             settings.useWideViewPort = true
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mediaPlaybackRequiresUserGesture = true
             settings.textZoom = activity.state.effectiveTextZoomForUrl(activity.findTabById(tabId)?.url)
             if (activity.state.desktopMode) {
                 settings.userAgentString = DESKTOP_USER_AGENT
