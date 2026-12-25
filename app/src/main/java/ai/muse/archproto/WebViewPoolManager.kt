@@ -286,6 +286,36 @@ internal class WebViewPoolManager(
             tabPageUrls[tabId] = url
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
+            if (isNewTabUrl(url) || url.isBlank() || url.startsWith("about:") || url.startsWith("data:")) return
+            var changed = false
+            val tab = activity.findTabById(tabId)
+            if (tab != null) {
+                if (tab.url != url) {
+                    tab.url = url
+                    changed = true
+                }
+                if (!view.title.isNullOrBlank() && tab.title != view.title) {
+                    tab.title = view.title!!
+                    changed = true
+                }
+            } else {
+                activity.state.findFavoriteByTabId(tabId)?.let { fav ->
+                    if (fav.currentUrl != url) {
+                        fav.currentUrl = url
+                        changed = true
+                    }
+                    if (!view.title.isNullOrBlank() && fav.currentTitle != view.title) {
+                        fav.currentTitle = view.title!!
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                activity.saveState()
+                if (activity.state.activeDisplayTabId() == tabId) {
+                    activity.refreshSidebarDynamic()
+                }
+            }
         }
 
         override fun onReceivedHttpAuthRequest(
