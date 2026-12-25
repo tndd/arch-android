@@ -48,7 +48,9 @@ internal fun MainActivity.prepareOriginWebViewUnderCommandBar(originTab: TabData
     val wv = webViewPool[originTab.id] ?: return
     if (isWebViewInitialized() && webView !== wv) {
         webView.visibility = View.GONE
-        webView.onPause()
+        if (!webViewManager.shouldKeepPlaying(webView)) {
+            webView.onPause()
+        }
     }
     webView = wv
     wv.animate().cancel()
@@ -98,7 +100,9 @@ internal fun MainActivity.cancelDismissCommandBarToOrigin(originTab: TabData?) {
             originWv?.let {
                 it.translationX = 0f
                 it.visibility = View.GONE
-                it.onPause()
+                if (!webViewManager.shouldKeepPlaying(it)) {
+                    it.onPause()
+                }
             }
             pageAnimBusy = false
         }

@@ -323,7 +323,9 @@ internal fun MainActivity.openInActiveTab(url: String) {
             val target = acquireWebViewForTab(tab.id)
             if (isWebViewInitialized() && webView !== target) {
                 webView.visibility = View.GONE
-                webView.onPause()
+                if (!webViewManager.shouldKeepPlaying(webView)) {
+                    webView.onPause()
+                }
             }
             webView = target
             target.visibility = View.VISIBLE
