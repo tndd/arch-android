@@ -33,9 +33,35 @@ internal object MediaBridge {
           // 2. Track active <video>/<audio> elements and report state to native service
           var activeEl = null;
           var lastSig = '';
+          var pollTimer = null;
+          var scanTimer = null;
+
+          function stopPolling() {
+            if (pollTimer !== null) {
+              clearInterval(pollTimer);
+              pollTimer = null;
+            }
+          }
+
+          function ensurePolling() {
+            if (pollTimer === null) {
+              pollTimer = setInterval(function() {
+                var el = pickMediaElement();
+                if (!el || el.paused || el.ended) {
+                  stopPolling();
+                  reportState(false);
+                  return;
+                }
+                reportState(false);
+              }, 1500);
+            }
+          }
 
           function pickMediaElement() {
-            var els = Array.prototype.slice.call(document.querySelectorAll('video, audio'));
+            if (activeEl && document.contains(activeEl) && !activeEl.paused && !activeEl.ended && activeEl.readyState >= 2) {
+              return activeEl;
+            }
+            var els = document.querySelectorAll('video, audio');
             for (var i = 0; i < els.length; i++) {
               if (!els[i].paused && !els[i].ended && els[i].readyState >= 2) return els[i];
             }
@@ -50,6 +76,7 @@ internal object MediaBridge {
             if (!window.ArchMediaBridge || typeof window.ArchMediaBridge.onMediaState !== 'function') return;
             var el = pickMediaElement();
             if (!el) {
+              stopPolling();
               if (lastSig !== 'none') {
                 lastSig = 'none';
                 window.ArchMediaBridge.onMediaState(false, false, '', '', 0, 0);
@@ -58,6 +85,7 @@ internal object MediaBridge {
             }
             activeEl = el;
             var playing = !el.paused && !el.ended;
+            if (playing) ensurePolling(); else stopPolling();
             var hasMedia = !!(el.currentSrc || el.readyState >= 1);
             var title = '';
             var artist = '';
@@ -83,15 +111,33 @@ internal object MediaBridge {
             el.__archMediaBound = true;
             ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function(evName) {
               el.addEventListener(evName, function() {
-                if (evName === 'play' || evName === 'playing') activeEl = el;
+                if (evName === 'play' || evName === 'playing') {
+                  activeEl = el;
+                  ensurePolling();
+                } else if (evName === 'pause' || evName === 'ended' || evName === 'emptied') {
+                  stopPolling();
+                }
                 reportState(true);
               });
             });
+            if (!el.paused && !el.ended) {
+              activeEl = el;
+              ensurePolling();
+              reportState(true);
+            }
           }
 
           function scanAll() {
             var els = document.querySelectorAll('video, audio');
             for (var i = 0; i < els.length; i++) bindEl(els[i]);
+          }
+
+          function scheduleScan() {
+            if (scanTimer !== null) return;
+            scanTimer = setTimeout(function() {
+              scanTimer = null;
+              scanAll();
+            }, 400);
           }
 
           window.__archMediaControl = function(cmd) {
@@ -112,6 +158,7 @@ internal object MediaBridge {
                 }
               } else if (cmd === 'stop') {
                 el.pause();
+                stopPolling();
                 lastSig = 'none';
                 if (window.ArchMediaBridge) window.ArchMediaBridge.onMediaState(false, false, '', '', 0, 0);
                 return;
@@ -131,9 +178,15 @@ internal object MediaBridge {
 
           scanAll();
           if (document.documentElement) {
-            new MutationObserver(scanAll).observe(document.documentElement, { childList: true, subtree: true });
+            new MutationObserver(function(mutations) {
+              for (var i = 0; i < mutations.length; i++) {
+                if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
+                  scheduleScan();
+                  break;
+                }
+              }
+            }).observe(document.documentElement, { childList: true, subtree: true });
           }
-          setInterval(function() { reportState(false); }, 1500);
         })();
     """.trimIndent()
 }

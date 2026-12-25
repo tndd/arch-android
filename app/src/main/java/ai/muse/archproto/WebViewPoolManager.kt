@@ -102,16 +102,48 @@ internal class WebViewPoolManager(
         if (safeCmd == "stop") stopBackgroundMedia()
     }
 
-    private fun shouldKeepPlaying(wv: WebView): Boolean {
+    fun isBackgroundMediaPlaying(): Boolean =
+        activity.isStateInitialized() &&
+            activity.state.backgroundPlayback &&
+            activeMediaTabId != -1L &&
+            activeMediaPlaying
+
+    fun shouldKeepPlaying(wv: WebView): Boolean {
         val id = pool.entries.firstOrNull { it.value === wv }?.key
-        return activity.state.backgroundPlayback && id == activeMediaTabId && activeMediaPlaying
+        return activity.isStateInitialized() &&
+            activity.state.backgroundPlayback &&
+            id == activeMediaTabId &&
+            activeMediaPlaying
+    }
+
+    fun onActivityPause() {
+        val keepBgMedia = isBackgroundMediaPlaying()
+        for ((id, wv) in pool) {
+            if (!keepBgMedia || id != activeMediaTabId) {
+                wv.onPause()
+            }
+        }
+        if (!keepBgMedia && activity.isWebViewInitialized()) {
+            activity.webView.pauseTimers()
+        }
+    }
+
+    fun onActivityResume() {
+        if (!activity.isWebViewInitialized()) return
+        activity.webView.resumeTimers()
+        if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
+            activity.webView.onResume()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
         val wv = ArchWebView(activity) {
-            activity.state.backgroundPlayback && activeMediaTabId == tabId
+            activity.isStateInitialized() &&
+                activity.state.backgroundPlayback &&
+                activeMediaTabId == tabId &&
+                activeMediaPlaying
         }.apply {
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
@@ -267,7 +299,9 @@ internal class WebViewPoolManager(
                     }
                 }
                 activity.saveState()
-                if (!activity.dragInProgress && activity.openSwipeView == null &&
+                if (!activity.sidebarOpen) {
+                    activity.sidebarDirty = true
+                } else if (!activity.dragInProgress && activity.openSwipeView == null &&
                     activity.space.activeTab()?.id == tabId
                 ) {
                     activity.rebuildPinned()
@@ -280,7 +314,9 @@ internal class WebViewPoolManager(
             val host = Uri.parse(view.url ?: "").host
             if (host != null && icon != null) {
                 activity.faviconCache.put(host, icon)
-                if (!activity.dragInProgress && activity.openSwipeView == null) {
+                if (!activity.sidebarOpen) {
+                    activity.sidebarDirty = true
+                } else if (!activity.dragInProgress && activity.openSwipeView == null) {
                     activity.rebuildFavorites()
                     activity.rebuildPinned()
                     activity.rebuildTabList()

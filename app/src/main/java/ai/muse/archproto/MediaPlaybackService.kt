@@ -30,6 +30,7 @@ class MediaPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceRunning = true
         ensureNotificationChannel()
         val session = MediaSession(this, "ArchMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -72,6 +73,7 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        serviceRunning = false
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -188,14 +190,21 @@ class MediaPlaybackService : Service() {
             .build()
 
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(
-                    NOTIF_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
+            if (currentPlaying) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(
+                        NOTIF_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIF_ID, notif)
+                }
             } else {
-                startForeground(NOTIF_ID, notif)
+                // Keep the paused media notification visible for easy resume,
+                // but detach the foreground priority lock to save power.
+                stopForeground(STOP_FOREGROUND_DETACH)
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
             }
         } catch (_: Exception) {
             // Best-effort: never crash if foreground start is restricted by OS policy.
@@ -221,6 +230,9 @@ class MediaPlaybackService : Service() {
         @Volatile
         var commandListener: ((String) -> Unit)? = null
 
+        @Volatile
+        private var serviceRunning: Boolean = false
+
         fun update(
             context: Context,
             title: String,
@@ -229,6 +241,7 @@ class MediaPlaybackService : Service() {
             positionMs: Long,
             durationMs: Long
         ) {
+            if (!playing && !serviceRunning) return
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -238,7 +251,11 @@ class MediaPlaybackService : Service() {
                 putExtra(EXTRA_DURATION_MS, durationMs)
             }
             try {
-                context.startForegroundService(intent)
+                if (playing) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             } catch (_: Exception) {
             }
         }
