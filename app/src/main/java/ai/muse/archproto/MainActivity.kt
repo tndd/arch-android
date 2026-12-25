@@ -233,6 +233,8 @@ class MainActivity : Activity() {
     internal var fullscreenView: View? = null
     internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     internal val fileChooserReqCode = 1001
+    internal var pendingRuntimePermissionCallback: ((Boolean) -> Unit)? = null
+    internal val pendingBlobDownloads = LinkedHashMap<String, String>()
     internal var activeSheetOverlay: FrameLayout? = null
     internal var activeSheetCard: View? = null
     internal var activeSheetIsCentered = false
@@ -476,6 +478,21 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == RUNTIME_PERMISSION_REQ_CODE) {
+            val cb = pendingRuntimePermissionCallback
+            pendingRuntimePermissionCallback = null
+            val allGranted = grantResults.isNotEmpty() &&
+                grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+            cb?.invoke(allGranted)
+        }
+    }
+
     internal fun copyTextToClipboard(label: String, text: String) {
         val cm = getSystemService(android.content.ClipboardManager::class.java)
         cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
@@ -527,6 +544,10 @@ class MainActivity : Activity() {
             saveDataUrlToDownloads(url)
             return
         }
+        if (url.startsWith("blob:", ignoreCase = true) && ::webView.isInitialized) {
+            startBlobDownload(webView, url, contentDisposition, mimeType)
+            return
+        }
         try {
             val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
             val req = android.app.DownloadManager.Request(Uri.parse(url)).apply {
@@ -545,38 +566,6 @@ class MainActivity : Activity() {
             android.widget.Toast.makeText(this, "ダウンロードを開始: $fileName", android.widget.Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             android.widget.Toast.makeText(this, "ダウンロードを開始できませんでした", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun saveDataUrlToDownloads(dataUrl: String) {
-        try {
-            val comma = dataUrl.indexOf(',')
-            if (comma < 0) return
-            val meta = dataUrl.substring(5, comma)
-            val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
-            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-            val bytes = if (meta.contains(";base64", ignoreCase = true)) {
-                android.util.Base64.decode(dataUrl.substring(comma + 1), android.util.Base64.DEFAULT)
-            } else {
-                Uri.decode(dataUrl.substring(comma + 1)).toByteArray()
-            }
-            val fileName = "arch_${System.currentTimeMillis()}.$ext"
-            if (Build.VERSION.SDK_INT >= 29) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
-                }
-                val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    android.widget.Toast.makeText(this, "保存しました: $fileName", android.widget.Toast.LENGTH_SHORT).show()
-                    return
-                }
-            }
-            android.widget.Toast.makeText(this, "保存できませんでした", android.widget.Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
-            android.widget.Toast.makeText(this, "保存できませんでした", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -613,14 +602,6 @@ class MainActivity : Activity() {
         showDarkMenuDialog(display, actions.map { it.first }) { which ->
             actions[which].second()
         }
-    }
-
-    internal fun exitFullscreenVideo() {
-        val v = fullscreenView ?: return
-        fullscreenView = null
-        root.removeView(v)
-        fullscreenCallback?.onCustomViewHidden()
-        fullscreenCallback = null
     }
 
     private fun setupEdgeToEdge() {
@@ -863,6 +844,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_SEED_FOR_TEST = "ai.muse.archproto.EXTRA_SEED_FOR_TEST"
+        const val RUNTIME_PERMISSION_REQ_CODE = 1003
 
         const val TAB_ROW_HEIGHT_DP = 50
         const val SWIPE_ACTION_BUTTON_WIDTH_DP = 58

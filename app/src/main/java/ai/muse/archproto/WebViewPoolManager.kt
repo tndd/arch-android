@@ -9,14 +9,20 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
@@ -34,6 +40,25 @@ internal class WebViewPoolManager(
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
+
+    private inner class DownloadJsBridge {
+        @JavascriptInterface
+        fun onBlobData(token: String, dataUrl: String) {
+            activity.runOnUiThread {
+                val suggested = activity.pendingBlobDownloads.remove(token) ?: return@runOnUiThread
+                activity.saveDataUrlToDownloads(dataUrl, suggestedFileName = suggested)
+            }
+        }
+
+        @JavascriptInterface
+        fun onBlobError(token: String) {
+            activity.runOnUiThread {
+                if (activity.pendingBlobDownloads.remove(token) != null) {
+                    Toast.makeText(activity, "ダウンロードを開始できませんでした", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     private inner class MediaJsBridge(private val tabId: Long) {
         @JavascriptInterface
@@ -148,8 +173,10 @@ internal class WebViewPoolManager(
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
+            addJavascriptInterface(DownloadJsBridge(), "ArchDownloadBridge")
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             settings.setSupportMultipleWindows(true)
@@ -169,7 +196,11 @@ internal class WebViewPoolManager(
                 )
             }
             setDownloadListener { url, ua, cd, mime, _ ->
-                activity.startDownload(url, ua, cd, mime)
+                if (url.startsWith("blob:", ignoreCase = true)) {
+                    activity.startBlobDownload(this, url, cd, mime)
+                } else {
+                    activity.startDownload(url, ua, cd, mime)
+                }
             }
             setOnLongClickListener { view ->
                 val wvTarget = view as WebView
@@ -246,6 +277,52 @@ internal class WebViewPoolManager(
             super.doUpdateVisitedHistory(view, url, isReload)
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
+        }
+
+        override fun onReceivedHttpAuthRequest(
+            view: WebView,
+            handler: HttpAuthHandler,
+            host: String,
+            realm: String?
+        ) {
+            activity.showHttpAuthDialog(handler, host, realm)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError
+        ) {
+            if (!request.isForMainFrame) return
+            val code = error.errorCode
+            // Ignore navigation aborts / unsupported schemes handled by external apps.
+            if (code == ERROR_UNSUPPORTED_SCHEME || code == -3) return
+            val failingUrl = request.url?.toString() ?: return
+            if (isNewTabUrl(failingUrl) || failingUrl.startsWith("about:")) return
+            val html = WebErrorPage.buildHtml(failingUrl, code, error.description?.toString().orEmpty())
+            view.loadDataWithBaseURL(failingUrl, html, "text/html", "UTF-8", failingUrl)
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: RenderProcessGoneDetail
+        ): Boolean {
+            if (activeMediaTabId == tabId) stopBackgroundMedia()
+            pool.remove(tabId)
+            suppressHistoryTabs.remove(tabId)
+            container.removeView(view)
+            try { view.destroy() } catch (_: Exception) {}
+            val isActive = activity.isStateInitialized() && activity.space.activeTab()?.id == tabId
+            val tab = if (activity.isStateInitialized()) activity.findTabById(tabId) else null
+            if (isActive && tab != null && !isNewTabUrl(tab.url)) {
+                val fresh = acquire(tabId)
+                activity.webView = fresh
+                fresh.visibility = View.VISIBLE
+                fresh.onResume()
+                fresh.loadUrl(tab.url)
+                Toast.makeText(activity, "ページを復帰しました", Toast.LENGTH_SHORT).show()
+            }
+            return true
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -370,13 +447,23 @@ internal class WebViewPoolManager(
             }
         }
 
+        override fun onPermissionRequest(request: PermissionRequest) {
+            activity.runOnUiThread {
+                activity.handleWebPermissionRequest(request)
+            }
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback
+        ) {
+            activity.runOnUiThread {
+                activity.handleGeolocationPermissionRequest(origin, callback)
+            }
+        }
+
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-            activity.exitFullscreenVideo()
-            activity.fullscreenView = view
-            activity.fullscreenCallback = callback
-            view.setBackgroundColor(Color.BLACK)
-            view.elevation = activity.dpF(30)
-            activity.root.addView(view, FrameLayout.LayoutParams(-1, -1))
+            activity.enterFullscreenVideo(view, callback)
         }
 
         override fun onHideCustomView() {
