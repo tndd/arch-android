@@ -344,6 +344,7 @@ internal fun MainActivity.showFolderConfigDialog(
 ) {
     var selectedColor = initialColor
     val input = darkDialogInput(placeholderName, initialName).apply {
+        contentDescription = "フォルダ名"
         imeOptions = EditorInfo.IME_ACTION_DONE
         if (initialName.isNotEmpty()) selectAll()
     }
