@@ -137,6 +137,12 @@ const val MIN_TEXT_ZOOM = 70
 const val MAX_TEXT_ZOOM = 180
 const val TEXT_ZOOM_STEP = 10
 
+/** Domain-to-space automatic routing rule (Arc's Air Traffic Control). */
+class AirTrafficRule(
+    var domainPattern: String,
+    var spaceId: Long
+)
+
 class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
@@ -150,6 +156,7 @@ class BrowserState(
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
     val adBlockDisabledDomains: MutableSet<String> = mutableSetOf(),
     val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
+    val airTrafficRules: MutableList<AirTrafficRule> = mutableListOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
@@ -247,6 +254,46 @@ class BrowserState(
         val count = domainTextZooms.size
         domainTextZooms.clear()
         return count
+    }
+
+    /**
+     * Resolves the target space ID for [url] based on [airTrafficRules].
+     * Picks the longest (most specific) matching domain pattern whose space still exists.
+     */
+    fun resolveAirTrafficSpaceId(url: String?): Long? {
+        if (url.isNullOrBlank()) return null
+        val validSpaceIds = spaces.mapTo(HashSet()) { it.id }
+        return airTrafficRules
+            .filter { it.spaceId in validSpaceIds && airTrafficMatches(url, it.domainPattern) }
+            .maxByOrNull { it.domainPattern.length }
+            ?.spaceId
+    }
+
+    /** Adds or updates an Air Traffic Control routing rule after normalizing [rawPattern]. */
+    fun setAirTrafficRule(rawPattern: String, spaceId: Long): Boolean {
+        val pattern = normalizeAirTrafficPattern(rawPattern) ?: return false
+        if (spaces.none { it.id == spaceId }) return false
+        val existing = airTrafficRules.firstOrNull { it.domainPattern == pattern }
+        if (existing != null) {
+            existing.spaceId = spaceId
+        } else {
+            airTrafficRules += AirTrafficRule(pattern, spaceId)
+        }
+        return true
+    }
+
+    /** Removes the Air Traffic Control rule matching [domainPattern]. */
+    fun removeAirTrafficRule(domainPattern: String): Boolean {
+        val norm = normalizeAirTrafficPattern(domainPattern) ?: domainPattern.trim().lowercase()
+        return airTrafficRules.removeAll { it.domainPattern == norm }
+    }
+
+    /** Drops any Air Traffic Control rules pointing to deleted spaces. */
+    fun pruneOrphanedAirTrafficRules(): Int {
+        val validSpaceIds = spaces.mapTo(HashSet()) { it.id }
+        val before = airTrafficRules.size
+        airTrafficRules.removeAll { it.spaceId !in validSpaceIds }
+        return before - airTrafficRules.size
     }
 
     /** True when ad blocking should apply to [url] (global ON and domain not allowlisted). */
@@ -363,6 +410,16 @@ class BrowserState(
             val obj = JSONObject()
             for ((domain, enabled) in domainDesktopModes) obj.put(domain, enabled)
             root.put("domainDesktopModes", obj)
+        }
+        if (airTrafficRules.isNotEmpty()) {
+            val arr = JSONArray()
+            for (r in airTrafficRules) {
+                val ro = JSONObject()
+                ro.put("domainPattern", r.domainPattern)
+                ro.put("spaceId", r.spaceId)
+                arr.put(ro)
+            }
+            root.put("airTrafficRules", arr)
         }
         root.put("searchEngine", searchEngine)
         root.put("desktopMode", desktopMode)
@@ -617,6 +674,19 @@ class BrowserState(
                         }
                     }
                 }
+                val validSpaceIds = spaces.mapTo(HashSet()) { it.id }
+                val atcRules = mutableListOf<AirTrafficRule>()
+                val atcArr = root.optJSONArray("airTrafficRules")
+                if (atcArr != null) {
+                    for (i in 0 until atcArr.length()) {
+                        val ro = atcArr.optJSONObject(i) ?: continue
+                        val pattern = normalizeAirTrafficPattern(ro.optString("domainPattern", "")) ?: continue
+                        val sid = ro.optLong("spaceId", -1L)
+                        if (sid in validSpaceIds && atcRules.none { it.domainPattern == pattern }) {
+                            atcRules += AirTrafficRule(pattern, sid)
+                        }
+                    }
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
@@ -630,6 +700,7 @@ class BrowserState(
                     domainTextZooms = domainZooms,
                     adBlockDisabledDomains = adBlockDisabled,
                     domainDesktopModes = desktopOverrides,
+                    airTrafficRules = atcRules,
                     searchEngine = root.optString("searchEngine", "google"),
                     desktopMode = defaultDesktop,
                     favorites = favorites,
@@ -689,6 +760,33 @@ fun normalizeZoomDomain(url: String?): String? {
             .substringBefore(":")
     }
     return rawHost?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Normalizes a user-entered Air Traffic Control domain pattern (accepts bare
+ * domains like `github.com`, wildcard `*.github.com`, or full URLs).
+ */
+fun normalizeAirTrafficPattern(raw: String): String? {
+    val trimmed = raw.trim().lowercase()
+    if (trimmed.isEmpty()) return null
+    val withoutWildcard = if (trimmed.contains("://")) {
+        val scheme = trimmed.substringBefore("://")
+        val rest = trimmed.substringAfter("://").removePrefix("*.")
+        "$scheme://$rest"
+    } else {
+        "https://${trimmed.removePrefix("*.")}"
+    }
+    val host = normalizeZoomDomain(withoutWildcard) ?: return null
+    val cleaned = host.removePrefix("*.").removePrefix("www.").trim('.')
+    if (cleaned.isEmpty() || cleaned.contains(' ') || !cleaned.contains('.')) return null
+    return cleaned
+}
+
+/** Returns true when [url]'s host equals [pattern] or is a subdomain of it. */
+fun airTrafficMatches(url: String, pattern: String): Boolean {
+    val host = normalizeZoomDomain(url) ?: return false
+    val normPattern = normalizeAirTrafficPattern(pattern) ?: return false
+    return host == normPattern || host.endsWith(".$normPattern")
 }
 
 /**

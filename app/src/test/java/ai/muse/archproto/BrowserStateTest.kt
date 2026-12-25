@@ -320,4 +320,42 @@ class BrowserStateTest {
         assertFalse(flow.hasDriftedFromPinnedUrl())
         assertEquals("Ex", flow.sidebarLabel())
     }
+
+    @Test
+    fun airTrafficRules_matchNormalizePruneAndRoundTrip() {
+        val state = BrowserState.defaults()
+        val mainSpace = state.spaces.first()
+        val workSpace = SpaceData(200L, "Work", 0xFF3ECF8E.toInt())
+        val docsSpace = SpaceData(201L, "Docs", 0xFFFFC24B.toInt())
+        state.spaces += workSpace
+        state.spaces += docsSpace
+
+        assertEquals("github.com", normalizeAirTrafficPattern("https://www.GitHub.com/tndd/arch"))
+        assertEquals("github.com", normalizeAirTrafficPattern("*.github.com"))
+        assertEquals(null, normalizeAirTrafficPattern("notadomain"))
+
+        assertTrue(state.setAirTrafficRule("github.com", workSpace.id))
+        assertTrue(state.setAirTrafficRule("docs.github.com", docsSpace.id))
+        assertTrue(state.setAirTrafficRule("youtube.com", mainSpace.id))
+
+        assertEquals(workSpace.id, state.resolveAirTrafficSpaceId("https://github.com/tndd/arch"))
+        assertEquals(workSpace.id, state.resolveAirTrafficSpaceId("https://gist.github.com/abc"))
+        // Most specific subdomain rule wins
+        assertEquals(docsSpace.id, state.resolveAirTrafficSpaceId("https://docs.github.com/en"))
+        // Non-matching similar domain must NOT match
+        assertEquals(null, state.resolveAirTrafficSpaceId("https://mygithub.com/"))
+        assertEquals(mainSpace.id, state.resolveAirTrafficSpaceId("https://m.youtube.com/watch?v=1"))
+
+        // JSON round-trip preserves rules
+        val restored = BrowserState.fromJson(state.toJson())!!
+        assertEquals(3, restored.airTrafficRules.size)
+        assertEquals(docsSpace.id, restored.resolveAirTrafficSpaceId("https://docs.github.com/"))
+
+        // Deleting a space prunes orphaned rules targeting it
+        restored.spaces.removeAll { it.id == docsSpace.id }
+        assertEquals(1, restored.pruneOrphanedAirTrafficRules())
+        assertEquals(workSpace.id, restored.resolveAirTrafficSpaceId("https://docs.github.com/"))
+        assertTrue(restored.removeAirTrafficRule("github.com"))
+        assertEquals(null, restored.resolveAirTrafficSpaceId("https://github.com/"))
+    }
 }
