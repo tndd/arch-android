@@ -240,6 +240,8 @@ class MainActivity : Activity() {
     internal var activeSheetOverlay: FrameLayout? = null
     internal var activeSheetCard: View? = null
     internal var activeSheetIsCentered = false
+    internal var readerOverlay: View? = null
+    internal var readerWebView: WebView? = null
     internal var undoSnackbarView: View? = null
     internal var undoSnackbarRunnable: Runnable? = null
     internal var lastTopInset = 0
@@ -773,6 +775,7 @@ class MainActivity : Activity() {
         MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
+        hideReaderMode()
         if (::webViewManager.isInitialized) webViewManager.destroyAll()
         super.onDestroy()
     }
@@ -879,6 +882,7 @@ class MainActivity : Activity() {
             isSettingsPageShown() -> { hideSettingsPage(); true }
             isHistoryPageShown() -> { hideHistoryPage(); true }
             isFindInPageShown() -> { hideFindInPage(); true }
+            isReaderModeShown() -> { hideReaderMode(); true }
             sidebarOpen -> { closeSidebar(); true }
             commandBarVisible && commandBarInput.text.isNotEmpty() -> {
                 commandBarInput.setText("")
