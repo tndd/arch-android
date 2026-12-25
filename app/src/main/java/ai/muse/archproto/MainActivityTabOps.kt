@@ -151,8 +151,13 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
     val alreadyActive = state.activeFavoriteTabId == fav.tabId
     if (alreadyActive) {
         val home = fav.url
-        val liveUrl = if (isWebViewInitialized()) webView.url else fav.effectiveUrl
-        if (home.isNotBlank() && (fav.effectiveUrl != home || liveUrl != home)) {
+        val liveUrl = if (isWebViewInitialized()) webView.url ?: fav.effectiveUrl else fav.effectiveUrl
+        val homeNorm = normalizeComparableUrl(home)
+        val drifted = homeNorm.isNotEmpty() && (
+            normalizeComparableUrl(fav.effectiveUrl) != homeNorm ||
+                normalizeComparableUrl(liveUrl) != homeNorm
+            )
+        if (drifted) {
             fav.currentUrl = home
             fav.currentTitle = fav.name
             val target = acquireWebViewForTab(fav.tabId)
