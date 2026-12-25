@@ -596,6 +596,35 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         siteTexts.addView(hostRow)
         siteRow.addView(siteTexts)
 
+        // Compact Back / Forward + Gear buttons in hero header
+        val canBack = activity.isWebViewInitialized() && !activity.commandBarVisible && activity.webView.canGoBack()
+        val canForward = activity.isWebViewInitialized() && !activity.commandBarVisible && activity.webView.canGoForward()
+        fun navIconBtn(symbol: String, desc: String, enabled: Boolean, onClick: () -> Unit): TextView =
+            TextView(activity).apply {
+                text = symbol
+                contentDescription = desc
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (enabled) iconTint else ThemePaletteFactory.withAlpha(activity.muted, 0x55))
+                gravity = Gravity.CENTER
+                background = activity.rounded(cardSurfaceColor(if (enabled) 0x70 else 0x38), 11)
+                layoutParams = LinearLayout.LayoutParams(activity.dp(34), activity.dp(36)).apply {
+                    rightMargin = activity.dp(6)
+                }
+                isEnabled = enabled
+                if (enabled) setOnClickListener { onClick() }
+            }
+        siteRow.addView(navIconBtn("‹", "前のページへ戻る", canBack) {
+            hideQuickSheet(immediate = true)
+            activity.closeSidebar()
+            activity.goBackAnimated()
+        })
+        siteRow.addView(navIconBtn("›", "次のページへ進む", canForward) {
+            hideQuickSheet(immediate = true)
+            activity.closeSidebar()
+            activity.goForwardAnimated()
+        })
+
         // Compact gear shortcut button in hero header
         val gearBtn = FrameLayout(activity).apply {
             background = activity.rounded(cardSurfaceColor(0x70), 11)
@@ -627,12 +656,23 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             if (curUrl.isNotBlank()) activity.shareUrl(curUrl, curTitle)
             hideQuickSheet()
         }, quickLp(false))
+        val domainKey = normalizeZoomDomain(curUrl)
+        val effectiveDesktop = activity.state.isDesktopModeForUrl(curUrl)
         quickRow.addView(quickActionTile(
-            DesktopIconView(activity, if (activity.state.desktopMode) activity.textMain else iconTint),
+            DesktopIconView(activity, if (effectiveDesktop) activity.textMain else iconTint),
             "PC版",
-            highlighted = activity.state.desktopMode
+            highlighted = effectiveDesktop
         ) {
-            activity.state.desktopMode = !activity.state.desktopMode
+            if (domainKey != null) {
+                val nowDesktop = activity.state.toggleDomainDesktopMode(curUrl) ?: false
+                Toast.makeText(
+                    activity,
+                    if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                activity.state.desktopMode = !activity.state.desktopMode
+            }
             activity.saveState()
             activity.applyDesktopMode()
             if (activity.isWebViewInitialized()) activity.webView.reload()
@@ -669,7 +709,6 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         quickBody.addView(heroCard)
 
         // 2. Per-domain zoom card
-        val domainKey = normalizeZoomDomain(curUrl)
         val effectiveZoom = activity.state.effectiveTextZoomForUrl(curUrl)
         val isCustomDomain = domainKey != null && activity.state.hasCustomDomainZoom(curUrl)
         val zoomRow = LinearLayout(activity).apply {
@@ -745,18 +784,28 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         quickBody.addView(zoomCard)
 
-        // 3. Pattern 2: Compact 2-column quick toggles (Ad Block + Dark Mode)
+        // 3. Pattern 2: Compact 2-column quick toggles (Per-site Ad Block + Dark Mode)
+        val effectiveAdBlock = activity.state.isAdBlockEnabledForUrl(curUrl)
         val toggleChipRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
         }
         toggleChipRow.addView(
             quickToggleChip(
-                icon = ShieldIconView(activity, if (activity.state.adBlock) palette.accentColor else activity.muted),
-                label = "広告ブロック",
-                checked = activity.state.adBlock
+                icon = ShieldIconView(activity, if (effectiveAdBlock) palette.accentColor else activity.muted),
+                label = if (domainKey != null && activity.state.adBlock) "このサイト広告" else "広告ブロック",
+                checked = effectiveAdBlock
             ) {
-                activity.state.adBlock = !activity.state.adBlock
+                if (domainKey != null && activity.state.adBlock) {
+                    val nowEnabled = activity.state.toggleDomainAdBlock(curUrl) ?: true
+                    Toast.makeText(
+                        activity,
+                        if (nowEnabled) "$domainKey の広告ブロックを有効にしました" else "$domainKey を広告ブロックの例外に追加しました",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    activity.state.adBlock = !activity.state.adBlock
+                }
                 activity.saveState()
                 if (activity.isWebViewInitialized()) activity.webView.reload()
                 refreshQuickSheet()
@@ -827,9 +876,21 @@ internal fun MainActivity.applyTextZoom() {
     }
 }
 
+internal fun MainActivity.applyDesktopModeForWebView(wv: WebView, url: String?) {
+    val wantDesktop = state.isDesktopModeForUrl(url)
+    val targetUa = if (wantDesktop) DESKTOP_USER_AGENT else null
+    val currentlyDesktop = wv.settings.userAgentString == DESKTOP_USER_AGENT
+    if (wantDesktop != currentlyDesktop) {
+        wv.settings.userAgentString = targetUa
+    }
+    wv.settings.useWideViewPort = true
+}
+
 internal fun MainActivity.applyDesktopMode() {
-    for (wv in webViewPool.values) {
-        wv.settings.userAgentString = if (state.desktopMode) DESKTOP_USER_AGENT else null
-        wv.settings.useWideViewPort = true
+    for ((tabId, wv) in webViewPool) {
+        val url = wv.url?.takeIf { it.isNotBlank() }
+            ?: findTabById(tabId)?.url
+            ?: state.findFavoriteByTabId(tabId)?.effectiveUrl
+        applyDesktopModeForWebView(wv, url)
     }
 }
