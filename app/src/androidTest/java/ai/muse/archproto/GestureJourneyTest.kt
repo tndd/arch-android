@@ -844,9 +844,7 @@ class GestureJourneyTest {
         val addFolderItem = awaitObject("create folder menu item") { device.findObject(By.text("フォルダを作成")) }
         addFolderItem.click()
         val input = awaitObject("folder name input") {
-            device.findObjects(By.clazz("android.widget.EditText")).lastOrNull { obj ->
-                obj.visibleBounds.top > 200
-            }
+            device.findObject(By.desc("フォルダ名"))
         }
         input.text = name
         val createBtn = awaitObject("create folder button") { device.findObject(By.text("作成")) }
