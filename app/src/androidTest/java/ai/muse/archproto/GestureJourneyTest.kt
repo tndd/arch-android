@@ -137,6 +137,11 @@ class GestureJourneyTest {
         return (0 until tabs.length()).map { tabs.getJSONObject(it) }
     }
 
+    private fun foldersOf(state: JSONObject): List<JSONObject> {
+        val folders = space(state).optJSONArray("folders") ?: return emptyList()
+        return (0 until folders.length()).map { folders.getJSONObject(it) }
+    }
+
     /** URLs of the current space's tabs, in state order (pinned included). */
     private fun tabUrls(state: JSONObject): List<String> =
         tabsOf(state).map { it.getString("url") }
@@ -682,6 +687,166 @@ class GestureJourneyTest {
             expectedOrder,
             tabsOf(after).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
         )
+    }
+
+    private fun findSidebarText(substring: String): UiObject2? {
+        val maxRight = (device.displayWidth * 0.85f).toInt()
+        return device.findObjects(By.textContains(substring)).firstOrNull { obj ->
+            val b = obj.visibleBounds
+            b.width() > 0 && b.height() > 0 && b.right <= maxRight && b.top > (device.displayHeight * 0.25f).toInt()
+        }
+    }
+
+    // ---- 12. Folder tab drag: into folder (bar intact), reorder inside, pull out ----
+
+    @Test
+    fun folderTabDrag_intoFolder_reorderWithin_and_pullOut() {
+        resetAndLaunch()
+        openSidebar()
+
+        // Create a Stock folder named "Work".
+        createFolderFromHeader("Work")
+        val afterCreate = awaitState("folder Work created") { s ->
+            foldersOf(s).any { it.getString("name") == "Work" && it.optBoolean("pinned", false) }
+        }
+        val workId = foldersOf(afterCreate).first { it.getString("name") == "Work" }.getLong("id")
+
+        // Drag Moon (flow index 1) into folder "Work".
+        val workHeader = awaitObject("Work folder header") { device.findObject(By.text("Work")) }
+        val moonSrc = rowCenter(1)
+        pressMoveDrag(
+            moonSrc.x, moonSrc.y,
+            workHeader.visibleBounds.centerX(), workHeader.visibleBounds.centerY()
+        )
+        awaitState("moon filed into Work") { s ->
+            tabsOf(s).any {
+                it.getString("url") == URL_MOON &&
+                    it.optBoolean("pinned", false) &&
+                    !it.isNull("folderId") &&
+                    it.getLong("folderId") == workId
+            }
+        }
+
+        // Now Work has a child tab (Moon) with a vertical colored bar.
+        // Drag Google from outside onto Moon's row inside Work, pausing mid-drag to verify
+        // Moon's bounds do NOT shift/split the vertical bar while hovering Work.
+        val moonBefore = awaitObject("Moon inside Work") { findSidebarText("Moon") }.visibleBounds
+        val googleObj = awaitObject("Google row") { findSidebarText("google -") }
+        val googlePt = Point(googleObj.visibleBounds.centerX(), googleObj.visibleBounds.centerY())
+
+        val downTime = SystemClock.uptimeMillis()
+        inject(MotionEvent.ACTION_DOWN, googlePt.x.toFloat(), googlePt.y.toFloat(), downTime)
+        val steps = 24
+        for (i in 1..steps) {
+            inject(
+                MotionEvent.ACTION_MOVE,
+                googlePt.x + (moonBefore.centerX() - googlePt.x) * i / steps.toFloat(),
+                googlePt.y + (moonBefore.centerY() - googlePt.y) * i / steps.toFloat(),
+                downTime
+            )
+            SystemClock.sleep(20)
+        }
+        SystemClock.sleep(220)
+        val moonDuringHover = findSidebarText("Moon")?.visibleBounds
+        assertTrue(
+            "existing folder child must not displace while dragging external tab into folder: before=$moonBefore during=$moonDuringHover",
+            moonDuringHover != null && kotlin.math.abs(moonDuringHover.top - moonBefore.top) <= 2
+        )
+        inject(MotionEvent.ACTION_UP, moonBefore.centerX().toFloat(), moonBefore.centerY().toFloat(), downTime)
+
+        awaitState("google filed into Work alongside moon") { s ->
+            val inWork = tabsOf(s).filter { !it.isNull("folderId") && it.getLong("folderId") == workId }
+            inWork.map { it.getString("url") } == listOf(URL_MOON, URL_GOOGLE)
+        }
+
+        // Reorder within Work: drag Moon (first child) down onto Google (second child).
+        // Both tabs must stay in Work with reversed order [Google, Moon].
+        val moonInWork = awaitObject("Moon in Work") { findSidebarText("Moon") }.visibleBounds
+        val googleInWork = awaitObject("Google in Work") { findSidebarText("google -") }.visibleBounds
+        pressMoveDrag(
+            moonInWork.centerX(), moonInWork.centerY(),
+            googleInWork.centerX(), googleInWork.centerY() + (rowHPx * 0.25f).toInt()
+        )
+        awaitState("reordered inside Work") { s ->
+            val inWork = tabsOf(s).filter { !it.isNull("folderId") && it.getLong("folderId") == workId }
+            inWork.map { it.getString("url") } == listOf(URL_GOOGLE, URL_MOON)
+        }
+
+        // Pull Moon downward out of Work into Flow list.
+        val moonToPull = awaitObject("Moon to pull out") { findSidebarText("Moon") }.visibleBounds
+        val rv = tabRecycler().visibleBounds
+        pressMoveDrag(
+            moonToPull.centerX(), moonToPull.centerY(),
+            rv.centerX(), rv.bottom - rowHPx
+        )
+        awaitState("moon pulled out of Work to Flow") { s ->
+            val moon = tabsOf(s).first { it.getString("url") == URL_MOON }
+            !moon.optBoolean("pinned", false) && moon.isNull("folderId")
+        }
+    }
+
+    // ---- 13. Folder drag: reorder downward, move Stock->Flow, unstock child safely ----
+
+    @Test
+    fun folderDrag_reorderDownward_and_moveAcrossSections() {
+        resetAndLaunch()
+        openSidebar()
+
+        createFolderFromHeader("Alpha")
+        awaitState("Alpha created") { s -> foldersOf(s).any { it.getString("name") == "Alpha" } }
+        createFolderFromHeader("Beta")
+        val afterBoth = awaitState("Beta created") { s ->
+            foldersOf(s).map { it.getString("name") } == listOf("Alpha", "Beta")
+        }
+        val alphaId = foldersOf(afterBoth).first { it.getString("name") == "Alpha" }.getLong("id")
+
+        // File Moon into Alpha so we verify child tabs follow the folder across sections.
+        val alphaHeader = awaitObject("Alpha header") { device.findObject(By.text("Alpha")) }.visibleBounds
+        val moonSrc = rowCenter(1)
+        pressMoveDrag(moonSrc.x, moonSrc.y, alphaHeader.centerX(), alphaHeader.centerY())
+        awaitState("Moon in Alpha") { s ->
+            tabsOf(s).any { it.getString("url") == URL_MOON && !it.isNull("folderId") && it.getLong("folderId") == alphaId }
+        }
+
+        // Drag Alpha downward past Beta to reorder Stock folders [Alpha, Beta] -> [Beta, Alpha].
+        val alphaBounds = awaitObject("Alpha header for reorder") { device.findObject(By.text("Alpha")) }.visibleBounds
+        val betaBounds = awaitObject("Beta header for reorder") { device.findObject(By.text("Beta")) }.visibleBounds
+        pressMoveDrag(
+            alphaBounds.centerX(), alphaBounds.centerY(),
+            betaBounds.centerX(), betaBounds.centerY() + (rowHPx * 0.2f).toInt()
+        )
+        awaitState("Stock folders reordered to [Beta, Alpha]") { s ->
+            foldersOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("name") } == listOf("Beta", "Alpha")
+        }
+
+        // Drag Alpha down into Flow section; both Alpha and its child Moon become unpinned.
+        val alphaNow = awaitObject("Alpha header for Flow move") { device.findObject(By.text("Alpha")) }.visibleBounds
+        val rv = tabRecycler().visibleBounds
+        pressMoveDrag(
+            alphaNow.centerX(), alphaNow.centerY(),
+            rv.centerX(), rv.top + rowHPx / 2
+        )
+        awaitState("Alpha and child moved to Flow") { s ->
+            val alpha = foldersOf(s).first { it.getLong("id") == alphaId }
+            val moon = tabsOf(s).first { it.getString("url") == URL_MOON }
+            !alpha.optBoolean("pinned", false) &&
+                !moon.optBoolean("pinned", false) &&
+                !moon.isNull("folderId") &&
+                moon.getLong("folderId") == alphaId
+        }
+    }
+
+    private fun createFolderFromHeader(name: String) {
+        val addBtn = awaitObject("add folder button") { device.findObject(By.desc("フォルダを作成")) }
+        addBtn.click()
+        val input = awaitObject("folder name input") {
+            device.findObjects(By.clazz("android.widget.EditText")).lastOrNull { obj ->
+                obj.visibleBounds.top > 200
+            }
+        }
+        input.text = name
+        val createBtn = awaitObject("create folder button") { device.findObject(By.text("作成")) }
+        createBtn.click()
     }
 
     private companion object {
