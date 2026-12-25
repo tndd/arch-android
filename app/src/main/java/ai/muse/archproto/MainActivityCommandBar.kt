@@ -377,8 +377,8 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
 internal fun MainActivity.updateCommandBarCardWidth() {
     if (!isCommandBarOverlayInitialized()) return
     val cardMaxW = dp(560)
-    val screenW = resources.displayMetrics.widthPixels
-    val desiredW = if (screenW - dp(32) > cardMaxW) cardMaxW else FrameLayout.LayoutParams.MATCH_PARENT
+    val availW = resources.displayMetrics.widthPixels - if (isTwoPaneActive) sidebarWidth else 0
+    val desiredW = if (availW - dp(32) > cardMaxW) cardMaxW else FrameLayout.LayoutParams.MATCH_PARENT
     (commandBarCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
         if (lp.width != desiredW) {
             lp.width = desiredW

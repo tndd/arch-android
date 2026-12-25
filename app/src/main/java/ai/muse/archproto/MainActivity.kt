@@ -223,6 +223,8 @@ class MainActivity : Activity() {
     internal val webViewPool: LinkedHashMap<Long, WebView> get() = webViewManager.pool
     internal lateinit var scrim: View
     internal lateinit var sidebar: LinearLayout
+    internal lateinit var sidebarPinBtn: FrameLayout
+    internal lateinit var sidebarPinIcon: SidebarPinIconView
     internal lateinit var addressEdit: EditText
     internal lateinit var favBox: LinearLayout
     internal lateinit var spaceContentBox: LinearLayout
@@ -291,7 +293,12 @@ class MainActivity : Activity() {
 
     internal var sidebarWidth = 0
     internal var sidebarOpen = false
+    internal var sidebarPinnedTwoPane = false
     internal var sidebarDirty = false
+    internal fun canUseTwoPane(): Boolean =
+        resources.displayMetrics.widthPixels >= dp(TWO_PANE_MIN_WIDTH_DP)
+    internal val isTwoPaneActive: Boolean
+        get() = sidebarPinnedTwoPane && canUseTwoPane()
     internal var uiReady = false
     private var startupCheckedInCreate = false
     private var pendingViewIntent = false
@@ -447,6 +454,7 @@ class MainActivity : Activity() {
             showTabWebView(initialTab, quietInitialLoad = true)
         }
         handleIncomingIntent(intent)
+        applyTwoPaneLayout()
         refreshSidebarDynamic()
     }
 
@@ -809,24 +817,91 @@ class MainActivity : Activity() {
         }
     }
 
-    // 84% of the current width, capped so the unfolded Fold does not get
-    // a sidebar wider than the PC one it imitates.
-    private fun computeSidebarWidth(): Int {
+    // Two-pane uses a compact desktop-Arc sidebar width; one-pane overlay caps
+    // at 420dp so unfolded foldables do not get an oversized sheet.
+    internal fun computeSidebarWidth(): Int {
         val screenW = resources.displayMetrics.widthPixels
-        return minOf((screenW * 0.84).toInt(), dp(420))
+        return if (isTwoPaneActive) {
+            minOf((screenW * 0.34).toInt(), dp(320)).coerceAtLeast(dp(250))
+        } else {
+            minOf((screenW * 0.84).toInt(), dp(420))
+        }
+    }
+
+    internal fun toggleTwoPaneSidebar() {
+        if (!canUseTwoPane()) return
+        sidebarPinnedTwoPane = !sidebarPinnedTwoPane
+        if (sidebarPinnedTwoPane) {
+            sidebarOpen = true
+        }
+        applyTwoPaneLayout()
+        hapticTick(sidebarPinBtn)
+        refreshSidebarDynamic()
+    }
+
+    internal fun applyTwoPaneLayout() {
+        if (!::sidebar.isInitialized) return
+        val eligible = canUseTwoPane()
+        if (!eligible && sidebarPinnedTwoPane) {
+            sidebarPinnedTwoPane = false
+        }
+        val active = isTwoPaneActive
+        if (::sidebarPinBtn.isInitialized) {
+            sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
+            sidebarPinBtn.background = if (active) {
+                rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)
+            } else {
+                rounded(themePalette.tileBg, 10)
+            }
+        }
+        if (::sidebarPinIcon.isInitialized) {
+            sidebarPinIcon.pinned = active
+            sidebarPinIcon.tintColor = if (active) themePalette.accentColor else muted
+        }
+        sidebarWidth = computeSidebarWidth()
+        (sidebar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            if (lp.width != sidebarWidth) {
+                lp.width = sidebarWidth
+                sidebar.layoutParams = lp
+            }
+        }
+        val contentLeft = if (active) sidebarWidth else 0
+        if (::webContainer.isInitialized) {
+            (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.leftMargin != contentLeft) {
+                    lp.leftMargin = contentLeft
+                    webContainer.layoutParams = lp
+                }
+            }
+        }
+        if (::commandBarOverlay.isInitialized) {
+            (commandBarOverlay.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.leftMargin != contentLeft) {
+                    lp.leftMargin = contentLeft
+                    commandBarOverlay.layoutParams = lp
+                }
+            }
+        }
+        sidebar.animate().cancel()
+        if (active) {
+            sidebarOpen = true
+            scrim.visibility = View.GONE
+            sidebar.translationX = 0f
+        } else {
+            scrim.visibility = if (sidebarOpen) View.VISIBLE else View.GONE
+            sidebar.translationX = if (sidebarOpen) 0f else -sidebarWidth.toFloat()
+        }
+        updateCommandBarCardWidth()
     }
 
     // Fold open/close and rotation arrive here (configChanges covers them),
-    // so tab state survives; only the sidebar width follows the new size.
+    // so tab state survives; only the sidebar width & two-pane eligibility follow.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // While the crash report screen is up, the sidebar does not
         // exist yet; the normal startup builds it at the right size.
         if (!::sidebar.isInitialized) return
-        sidebarWidth = computeSidebarWidth()
-        sidebar.layoutParams = FrameLayout.LayoutParams(sidebarWidth, -1)
-        if (!sidebarOpen) sidebar.translationX = -sidebarWidth.toFloat()
-        updateCommandBarCardWidth()
+        applyTwoPaneLayout()
     }
 
     // Shared UI/gesture fields accessed by MainActivity extension files
@@ -854,6 +929,7 @@ class MainActivity : Activity() {
     internal val tabRowH: Int get() = dp(TAB_ROW_HEIGHT_DP)
 
     internal fun isSidebarInitialized(): Boolean = ::sidebar.isInitialized
+    internal fun isSidebarPinInitialized(): Boolean = ::sidebarPinBtn.isInitialized && ::sidebarPinIcon.isInitialized
     internal fun isPageProgressBarInitialized(): Boolean = ::pageProgressBar.isInitialized
     internal fun isSpaceIndicatorBoxInitialized(): Boolean = ::spaceIndicatorBox.isInitialized
     internal fun isSpaceContentBoxInitialized(): Boolean = ::spaceContentBox.isInitialized
@@ -883,7 +959,7 @@ class MainActivity : Activity() {
             isHistoryPageShown() -> { hideHistoryPage(); true }
             isFindInPageShown() -> { hideFindInPage(); true }
             isReaderModeShown() -> { hideReaderMode(); true }
-            sidebarOpen -> { closeSidebar(); true }
+            sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
             commandBarVisible && commandBarInput.text.isNotEmpty() -> {
                 commandBarInput.setText("")
                 true
@@ -919,6 +995,7 @@ class MainActivity : Activity() {
         }
 
         const val TAB_ROW_HEIGHT_DP = 50
+        const val TWO_PANE_MIN_WIDTH_DP = 560
         const val SWIPE_ACTION_BUTTON_WIDTH_DP = 58
         const val SWIPE_ACTION_GAP_DP = 2
         const val SWIPE_ACTIONS_WIDTH_DP = SWIPE_ACTION_BUTTON_WIDTH_DP * 2 + SWIPE_ACTION_GAP_DP

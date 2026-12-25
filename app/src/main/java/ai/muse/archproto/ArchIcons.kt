@@ -794,3 +794,56 @@ internal class ReaderIconView(
         canvas.drawLine(cx - 3.4f * s, cy + 3.2f * s, cx + 1.4f * s, cy + 3.2f * s, paint)
     }
 }
+
+/** Minimalist split-pane sidebar toggle icon (filled left pane when pinned). */
+internal class SidebarPinIconView(
+    context: Context,
+    tint: Int,
+    initialPinned: Boolean = false
+) : View(context) {
+    var pinned: Boolean = initialPinned
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                strokePaint.color = value
+                fillPaint.color = value
+                invalidate()
+            }
+        }
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.55f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val left = cx - 8.2f * s
+        val right = cx + 8.2f * s
+        val top = cy - 6.4f * s
+        val bottom = cy + 6.4f * s
+        val splitX = left + 5.8f * s
+        if (pinned) {
+            canvas.drawRoundRect(left, top, splitX + 1.2f * s, bottom, 2f * s, 2f * s, fillPaint)
+        }
+        canvas.drawRoundRect(left, top, right, bottom, 2.2f * s, 2.2f * s, strokePaint)
+        canvas.drawLine(splitX, top, splitX, bottom, strokePaint)
+    }
+}
