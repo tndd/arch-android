@@ -643,6 +643,7 @@ class MainActivity : Activity() {
         if (url.startsWith("http://") || url.startsWith("https://")) {
             actions += "Peek（プレビュー）" to { showPeekSheet(url) }
             actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
+            actions += "シークレットタブで開く" to { addIncognitoTab(url, display) }
             actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
         }
         val dlImage = imageUrl ?: if (isImage) url else null

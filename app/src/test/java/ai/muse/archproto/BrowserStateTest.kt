@@ -358,4 +358,27 @@ class BrowserStateTest {
         assertTrue(restored.removeAirTrafficRule("github.com"))
         assertEquals(null, restored.resolveAirTrafficSpaceId("https://github.com/"))
     }
+
+    @Test
+    fun incognitoTabs_excludedFromJsonAndFallbackActiveTabId() {
+        val state = BrowserState.defaults()
+        val sp = state.currentSpace()
+        val normal = sp.tabs.first()
+        val secret = TabData(
+            id = state.newId(),
+            url = "https://private.example.com/",
+            title = "Secret Page",
+            incognito = true
+        )
+        sp.tabs += secret
+        sp.activeTabId = secret.id
+
+        val restored = BrowserState.fromJson(state.toJson())!!
+        val rSp = restored.currentSpace()
+        assertEquals(1, rSp.tabs.size)
+        assertEquals(normal.id, rSp.tabs.first().id)
+        assertEquals(normal.id, rSp.activeTabId)
+        assertFalse(rSp.tabs.any { it.url.contains("private.example.com") })
+        assertFalse(secret.hasDriftedFromPinnedUrl())
+    }
 }

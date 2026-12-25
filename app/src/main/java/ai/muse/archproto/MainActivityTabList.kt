@@ -341,8 +341,9 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             displayTitle = tab.displayTitle,
             url = tab.url,
             isActive = activeId == tab.id,
-            isFav = state.favorites.any { it.url == tab.url },
-            hasCachedFavicon = hasCached
+            isFav = !tab.incognito && state.favorites.any { it.url == tab.url },
+            hasCachedFavicon = !tab.incognito && hasCached,
+            incognito = tab.incognito
         )
     }
     for (folder in sp.folders.filter { !it.pinned }) {
@@ -415,7 +416,8 @@ internal sealed class TabListItem {
         val url: String = tab.url,
         val isActive: Boolean = false,
         val isFav: Boolean = false,
-        val hasCachedFavicon: Boolean = false
+        val hasCachedFavicon: Boolean = false,
+        val incognito: Boolean = false
     ) : TabListItem()
 }
 
@@ -455,7 +457,8 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                             old.url == nw.url &&
                             old.isActive == nw.isActive &&
                             old.isFav == nw.isFav &&
-                            old.hasCachedFavicon == nw.hasCachedFavicon
+                            old.hasCachedFavicon == nw.hasCachedFavicon &&
+                            old.incognito == nw.incognito
                     else -> false
                 }
             }
@@ -592,6 +595,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     val faviconWrap: FrameLayout = face.getChildAt(0) as FrameLayout
     val faviconFallback: TextView = faviconWrap.getChildAt(0) as TextView
     val faviconImg: ImageView = faviconWrap.getChildAt(1) as ImageView
+    val incognitoIcon: IncognitoIconView = faviconWrap.getChildAt(2) as IncognitoIconView
     val titleText: TextView = face.getChildAt(1) as TextView
     val favIcon: Grid2x2IconView =
         ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
@@ -641,7 +645,13 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
-        face.background = if (isActive) activity.rounded(activity.tileSel, 10) else null
+        val incBg = Color.argb(if (isActive) 0x88 else 0x42, 0x6E, 0x4B, 0x9E)
+        val incBorder = Color.argb(if (isActive) 0xD0 else 0x70, 0xB8, 0x94, 0xF5)
+        face.background = when {
+            t.incognito -> activity.rounded(incBg, 10, incBorder, 1)
+            isActive -> activity.rounded(activity.tileSel, 10)
+            else -> null
+        }
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor
         val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams
@@ -652,8 +662,23 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         }
         face.setPadding(if (barColor != null) activity.dp(10) else activity.dp(12 + indent * 14), 0, activity.dp(8), 0)
         titleText.text = t.displayTitle
-        titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
-        bindFavicon(t.url)
+        titleText.setTextColor(
+            when {
+                t.incognito && isActive -> Color.rgb(0xF3, 0xE8, 0xFF)
+                t.incognito -> Color.rgb(0xC9, 0xB6, 0xE8)
+                isActive -> activity.textMain
+                else -> activity.muted
+            }
+        )
+        if (t.incognito) {
+            faviconImg.setImageBitmap(null)
+            faviconImg.visibility = View.GONE
+            faviconFallback.visibility = View.GONE
+            incognitoIcon.visibility = View.VISIBLE
+        } else {
+            incognitoIcon.visibility = View.GONE
+            bindFavicon(t.url)
+        }
         favIcon.filled = activity.state.favorites.any { it.url == t.url }
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
@@ -716,6 +741,9 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
     }, FrameLayout.LayoutParams(-1, -1).apply {
         setMargins(favInset, favInset, favInset, favInset)
     })
+    favWrap.addView(IncognitoIconView(this, Color.rgb(0xD8, 0xB4, 0xFE)).apply {
+        visibility = View.GONE
+    }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
     face.addView(favWrap)
     face.addView(TextView(this).apply {
         textSize = 15.5f

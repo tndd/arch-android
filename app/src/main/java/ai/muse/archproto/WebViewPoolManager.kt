@@ -19,11 +19,14 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -40,8 +43,32 @@ internal class WebViewPoolManager(
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val tabPageUrls = ConcurrentHashMap<Long, String>()
     private val suppressHistoryTabs = mutableSetOf<Long>()
+    private val incognitoTabIds = mutableSetOf<Long>()
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
+
+    companion object {
+        const val INCOGNITO_PROFILE_NAME = "arch_incognito"
+
+        fun isMultiProfileSupported(): Boolean =
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+        fun purgeIncognitoProfile() {
+            if (!isMultiProfileSupported()) return
+            try {
+                val store = ProfileStore.getInstance()
+                if (store.getProfile(INCOGNITO_PROFILE_NAME) != null) {
+                    store.deleteProfile(INCOGNITO_PROFILE_NAME)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    init {
+        // Clear any leftover ephemeral profile from an unclean previous exit.
+        purgeIncognitoProfile()
+    }
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -166,14 +193,28 @@ internal class WebViewPoolManager(
     @SuppressLint("SetJavaScriptEnabled")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
+        val isIncognito = activity.findTabById(tabId)?.incognito == true
         val wv = ArchWebView(activity) {
-            activity.isStateInitialized() &&
+            !isIncognito &&
+                activity.isStateInitialized() &&
                 activity.state.backgroundPlayback &&
                 activeMediaTabId == tabId &&
                 activeMediaPlaying
         }.apply {
+            // Multi-profile isolation MUST be configured before touching settings/loading.
+            if (isIncognito && isMultiProfileSupported()) {
+                try {
+                    ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE_NAME)
+                    WebViewCompat.setProfile(this, INCOGNITO_PROFILE_NAME)
+                } catch (_: Exception) {
+                }
+            }
             visibility = View.GONE
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            importantForAutofill = if (isIncognito) {
+                View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_AUTOFILL_YES
+            }
             addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
             addJavascriptInterface(DownloadJsBridge(), "ArchDownloadBridge")
             settings.javaScriptEnabled = true
@@ -184,6 +225,11 @@ internal class WebViewPoolManager(
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = true
+            if (isIncognito) {
+                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                @Suppress("DEPRECATION")
+                settings.saveFormData = false
+            }
             val initialUrl = activity.findTabById(tabId)?.url
                 ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
             if (!initialUrl.isNullOrBlank()) tabPageUrls[tabId] = initialUrl
@@ -247,6 +293,7 @@ internal class WebViewPoolManager(
         activity.installPageGestures(wv)
         container.addView(wv, FrameLayout.LayoutParams(-1, -1))
         pool[tabId] = wv
+        if (isIncognito) incognitoTabIds += tabId
         evictOld(keepId = tabId)
         return wv
     }
@@ -384,14 +431,15 @@ internal class WebViewPoolManager(
                     if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
                 }
             }
-            if (suppressHistoryTabs.remove(tabId) || activity.suppressNextHistory) {
-                activity.suppressNextHistory = false
+            val isIncognito = tab?.incognito == true
+            if (suppressHistoryTabs.remove(tabId) || activity.suppressNextHistory || isIncognito) {
+                if (!isIncognito) activity.suppressNextHistory = false
             } else {
                 val hTitle = view.title?.takeIf { it.isNotBlank() }
                     ?: (Uri.parse(url).host ?: url)
                 activity.state.addHistory(hTitle, url, System.currentTimeMillis())
             }
-            activity.saveState()
+            if (!isIncognito) activity.saveState()
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
             }
@@ -417,10 +465,13 @@ internal class WebViewPoolManager(
         override fun onReceivedTitle(view: WebView, title: String?) {
             if (!title.isNullOrBlank()) {
                 val tab = activity.findTabById(tabId)
+                val isIncognito = tab?.incognito == true
                 if (tab != null) {
                     tab.title = title
-                    activity.state.history.firstOrNull()?.let { h ->
-                        if (h.url == tab.url) h.title = title
+                    if (!isIncognito) {
+                        activity.state.history.firstOrNull()?.let { h ->
+                            if (h.url == tab.url) h.title = title
+                        }
                     }
                 } else {
                     activity.state.findFavoriteByTabId(tabId)?.let { fav ->
@@ -430,7 +481,7 @@ internal class WebViewPoolManager(
                         }
                     }
                 }
-                activity.saveState()
+                if (!isIncognito) activity.saveState()
                 if (!activity.sidebarOpen) {
                     activity.sidebarDirty = true
                 } else if (activity.sidebarInteractionBusy) {
@@ -445,6 +496,7 @@ internal class WebViewPoolManager(
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            if (activity.findTabById(tabId)?.incognito == true) return
             val host = Uri.parse(view.url ?: "").host
             if (host != null && icon != null) {
                 activity.faviconCache.put(host, icon)
@@ -545,22 +597,49 @@ internal class WebViewPoolManager(
 
     fun destroy(tabId: Long) {
         if (activeMediaTabId == tabId) stopBackgroundMedia()
-        val wv = pool.remove(tabId) ?: return
+        val wasIncognito = incognitoTabIds.remove(tabId)
+        val wv = pool.remove(tabId)
         tabPageUrls.remove(tabId)
         suppressHistoryTabs.remove(tabId)
-        container.removeView(wv)
-        wv.onPause()
-        wv.destroy()
+        if (wv != null) {
+            container.removeView(wv)
+            if (wasIncognito) {
+                try {
+                    wv.clearHistory()
+                    wv.clearCache(true)
+                    wv.clearFormData()
+                } catch (_: Exception) {
+                }
+            }
+            wv.onPause()
+            wv.destroy()
+        }
+        if (wasIncognito && incognitoTabIds.isEmpty()) {
+            purgeIncognitoProfile()
+        }
     }
 
     fun destroyAll() {
-        for (wv in pool.values) {
+        val hadIncognito = incognitoTabIds.isNotEmpty()
+        for ((id, wv) in pool) {
             container.removeView(wv)
+            if (id in incognitoTabIds) {
+                try {
+                    wv.clearHistory()
+                    wv.clearCache(true)
+                    wv.clearFormData()
+                } catch (_: Exception) {
+                }
+            }
             wv.destroy()
         }
         pool.clear()
         tabPageUrls.clear()
         suppressHistoryTabs.clear()
+        incognitoTabIds.clear()
+        if (hadIncognito) {
+            purgeIncognitoProfile()
+        }
     }
 
     /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */

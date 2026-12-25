@@ -291,7 +291,7 @@ object CommandSearch {
             val orderedSpaces = state.spaces.sortedByDescending { it.id == currentSpaceId }
             for (sp in orderedSpaces) {
                 val tabs = sp.tabs
-                    .filter { it.id != excludeTabId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
+                    .filter { !it.incognito && it.id != excludeTabId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
                     .sortedByDescending { it.lastActiveTime }
                     .take(5)
                 for (tab in tabs) {
@@ -345,7 +345,7 @@ object CommandSearch {
         for (sp in state.spaces) {
             val isCur = sp.id == currentSpaceId
             for (tab in sp.tabs) {
-                if (tab.id == excludeTabId || tab.url.isBlank() || isNewTabUrl(tab.url)) continue
+                if (tab.incognito || tab.id == excludeTabId || tab.url.isBlank() || isNewTabUrl(tab.url)) continue
                 val base = matchScore(tokens, tab.displayTitle, tab.url, sp.name) ?: continue
                 val kind = if (tab.pinned) CommandItemKind.PINNED else CommandItemKind.TAB
                 val boost = (if (tab.pinned) 35 else 45) + (if (isCur) 15 else 0)

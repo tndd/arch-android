@@ -137,11 +137,14 @@ internal fun MainActivity.swipeActionButton(
 
 internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
 
-internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
-    if (state.activeFavoriteTabId != -1L) return false
-    val tab = (face.tag as? TabData)
+internal fun MainActivity.resolveFaceTab(face: View): TabData? =
+    (face.tag as? TabData)
         ?: ((face.parent as? View)?.tag as? TabRowHolder)?.tab
         ?: ((face.parent?.parent as? View)?.tag as? TabRowHolder)?.tab
+
+internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
+    if (state.activeFavoriteTabId != -1L) return false
+    val tab = resolveFaceTab(face)
     return tab != null && space.activeTab()?.id == tab.id
 }
 
@@ -160,8 +163,16 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
             }
         }
     }
+    val tab = resolveFaceTab(face)
     val active = isFaceActiveTab(face)
     face.background = when {
+        tab?.incognito == true && visible -> rounded(Color.rgb(0x2A, 0x20, 0x42), 10, Color.argb(0xD0, 0xB8, 0x94, 0xF5), 1)
+        tab?.incognito == true -> rounded(
+            Color.argb(if (active) 0x88 else 0x42, 0x6E, 0x4B, 0x9E),
+            10,
+            Color.argb(if (active) 0xD0 else 0x70, 0xB8, 0x94, 0xF5),
+            1
+        )
         active -> rounded(tileSel, 10)
         visible -> rounded(rowOpaqueSwipeColor(), 10)
         else -> null
