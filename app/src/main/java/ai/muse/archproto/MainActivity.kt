@@ -809,7 +809,10 @@ class MainActivity : Activity() {
     internal var stockToggleAnimator: android.animation.ValueAnimator? = null
     internal var lastTouchRawX = 0f
     internal var lastTouchRawY = 0f
+    internal var activeRowTouchCount = 0
+    internal var sidebarRefreshDeferred = false
     internal val dragInProgress: Boolean get() = drag.ghostDragActive
+    internal val sidebarInteractionBusy: Boolean get() = dragInProgress || activeRowTouchCount > 0
 
     internal val rowFace = Color.rgb(0x1E, 0x22, 0x43)
     internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
