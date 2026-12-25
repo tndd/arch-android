@@ -121,6 +121,8 @@ class BrowserState(
     var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
+    val adBlockDisabledDomains: MutableSet<String> = mutableSetOf(),
+    val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
@@ -220,6 +222,43 @@ class BrowserState(
         return count
     }
 
+    /** True when ad blocking should apply to [url] (global ON and domain not allowlisted). */
+    fun isAdBlockEnabledForUrl(url: String?): Boolean {
+        if (!adBlock) return false
+        val domain = normalizeZoomDomain(url) ?: return true
+        return domain !in adBlockDisabledDomains
+    }
+
+    /** Toggles ad-blocking exception for [url]'s domain. Returns new effective enabled state, or null for non-HTTP URLs. */
+    fun toggleDomainAdBlock(url: String?): Boolean? {
+        val domain = normalizeZoomDomain(url) ?: return null
+        return if (domain in adBlockDisabledDomains) {
+            adBlockDisabledDomains.remove(domain)
+            true
+        } else {
+            adBlockDisabledDomains.add(domain)
+            false
+        }
+    }
+
+    /** Effective desktop mode for [url]: per-domain override if present, otherwise global [desktopMode]. */
+    fun isDesktopModeForUrl(url: String?): Boolean {
+        val domain = normalizeZoomDomain(url) ?: return desktopMode
+        return domainDesktopModes[domain] ?: desktopMode
+    }
+
+    /** Toggles desktop mode for [url]'s domain, pruning when it matches global [desktopMode]. */
+    fun toggleDomainDesktopMode(url: String?): Boolean? {
+        val domain = normalizeZoomDomain(url) ?: return null
+        val next = !isDesktopModeForUrl(url)
+        if (next == desktopMode) {
+            domainDesktopModes.remove(domain)
+        } else {
+            domainDesktopModes[domain] = next
+        }
+        return next
+    }
+
     /** Newest first; a reload of the newest entry just refreshes it. */
     fun addHistory(title: String, url: String, time: Long) {
         val last = history.firstOrNull()
@@ -287,6 +326,16 @@ class BrowserState(
                 zoomsObj.put(domain, zoom)
             }
             root.put("domainTextZooms", zoomsObj)
+        }
+        if (adBlockDisabledDomains.isNotEmpty()) {
+            val arr = JSONArray()
+            for (d in adBlockDisabledDomains.sorted()) arr.put(d)
+            root.put("adBlockDisabledDomains", arr)
+        }
+        if (domainDesktopModes.isNotEmpty()) {
+            val obj = JSONObject()
+            for ((domain, enabled) in domainDesktopModes) obj.put(domain, enabled)
+            root.put("domainDesktopModes", obj)
         }
         root.put("searchEngine", searchEngine)
         root.put("desktopMode", desktopMode)
@@ -515,6 +564,28 @@ class BrowserState(
                         }
                     }
                 }
+                val adBlockDisabled = mutableSetOf<String>()
+                val adArr = root.optJSONArray("adBlockDisabledDomains")
+                if (adArr != null) {
+                    for (i in 0 until adArr.length()) {
+                        val d = adArr.optString(i, "").trim().lowercase().removePrefix("www.")
+                        if (d.isNotEmpty()) adBlockDisabled += d
+                    }
+                }
+                val defaultDesktop = root.optBoolean("desktopMode", false)
+                val desktopOverrides = mutableMapOf<String, Boolean>()
+                val desktopObj = root.optJSONObject("domainDesktopModes")
+                if (desktopObj != null) {
+                    val keys = desktopObj.keys()
+                    while (keys.hasNext()) {
+                        val rawKey = keys.next()
+                        val key = rawKey.trim().lowercase().removePrefix("www.")
+                        if (key.isNotEmpty()) {
+                            val v = desktopObj.optBoolean(rawKey, defaultDesktop)
+                            if (v != defaultDesktop) desktopOverrides[key] = v
+                        }
+                    }
+                }
                 BrowserState(
                     spaces = spaces,
                     currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
@@ -526,8 +597,10 @@ class BrowserState(
                     lastPausedAt = root.optLong("lastPausedAt", 0L),
                     textZoom = defaultZoom,
                     domainTextZooms = domainZooms,
+                    adBlockDisabledDomains = adBlockDisabled,
+                    domainDesktopModes = desktopOverrides,
                     searchEngine = root.optString("searchEngine", "google"),
-                    desktopMode = root.optBoolean("desktopMode", false),
+                    desktopMode = defaultDesktop,
                     favorites = favorites,
                     history = history,
                     archive = archive,
