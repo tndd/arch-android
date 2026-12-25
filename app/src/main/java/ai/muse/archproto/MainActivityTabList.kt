@@ -167,10 +167,11 @@ private fun MainActivity.tabRow(
 ): View {
     val isActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
     val inFolder = folderColor != null
+    val drifted = tab.hasDriftedFromPinnedUrl()
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(if (inFolder) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
+        setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, dp(8), 0)
         background = if (isActive) rounded(tileSel, 10) else null
         tag = tab
         translationX = 0f
@@ -179,13 +180,22 @@ private fun MainActivity.tabRow(
         }
     }
     row.addView(faviconDot(tab.url))
+    if (drifted) {
+        row.addView(TextView(this).apply {
+            text = "/"
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(ThemePaletteFactory.withAlpha(muted, 0xCC))
+            setPadding(dp(9), 0, dp(5), 0)
+        })
+    }
     row.addView(TextView(this).apply {
         text = tab.displayTitle
         textSize = 15.5f
         setTextColor(if (isActive) textMain else muted)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(12), 0, dp(6), 0)
+        setPadding(if (drifted) 0 else dp(12), 0, dp(6), 0)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     })
     if (!tab.pinned) {
@@ -196,6 +206,17 @@ private fun MainActivity.tabRow(
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setOnClickListener { closeTab(tab) }
+        })
+    } else if (drifted) {
+        row.addView(TextView(this).apply {
+            text = "−"
+            contentDescription = "登録ページに戻す"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isActive) textMain else muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            setOnClickListener { resetStockTabToHome(tab) }
         })
     }
 
@@ -605,7 +626,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
             swipeLp.leftMargin = targetLeftMargin
             swipeArea.layoutParams = swipeLp
         }
-        face.setPadding(if (barColor != null) activity.dp(6) else activity.dp(4 + indent * 14), 0, activity.dp(4), 0)
+        face.setPadding(if (barColor != null) activity.dp(10) else activity.dp(12 + indent * 14), 0, activity.dp(8), 0)
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
         bindFavicon(t.url)

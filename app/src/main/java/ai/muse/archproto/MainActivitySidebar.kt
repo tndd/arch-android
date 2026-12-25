@@ -158,7 +158,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     val newTabRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(6), dp(10), dp(6), dp(10))
+        setPadding(dp(11), dp(10), dp(8), dp(10))
         setOnClickListener { addTab() }
     }
     newTabRow.addView(TextView(this).apply {

@@ -19,10 +19,22 @@ class TabData(
     var folderId: Long? = null,
     var lastActiveTime: Long = 0L,
     var customTitle: String? = null,
-    var pinnedUrl: String? = if (pinned && !isNewTabUrl(url)) url else null
+    var pinnedUrl: String? = if (pinned && !isNewTabUrl(url)) url else null,
+    var pinnedTitle: String? = if (pinned && title.isNotBlank()) title else null
 ) {
     val displayTitle: String
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
+
+    /**
+     * True when this stocked (pinned) tab has navigated away from its
+     * originally registered [pinnedUrl], matching desktop Arc's `/` + `−` state.
+     */
+    fun hasDriftedFromPinnedUrl(): Boolean {
+        if (!pinned) return false
+        val home = pinnedUrl?.takeIf { it.isNotBlank() && !isNewTabUrl(it) } ?: return false
+        if (url.isBlank() || isNewTabUrl(url)) return false
+        return normalizeComparableUrl(url) != normalizeComparableUrl(home)
+    }
 }
 
 val FOLDER_COLOR_CHOICES = listOf(
@@ -389,6 +401,7 @@ class BrowserState(
                 if (t.lastActiveTime > 0L) to.put("lastActiveTime", t.lastActiveTime)
                 if (!t.customTitle.isNullOrBlank()) to.put("customTitle", t.customTitle!!)
                 if (!t.pinnedUrl.isNullOrBlank()) to.put("pinnedUrl", t.pinnedUrl!!)
+                if (!t.pinnedTitle.isNullOrBlank()) to.put("pinnedTitle", t.pinnedTitle!!)
                 tabsArr.put(to)
             }
             so.put("tabs", tabsArr)
@@ -462,17 +475,20 @@ class BrowserState(
                     for (j in 0 until tabsArr.length()) {
                         val to = tabsArr.getJSONObject(j)
                         val tabUrl = to.optString("url", "about:blank")
+                        val tabTitle = to.optString("title", "")
                         val isPinned = to.optBoolean("pinned", false)
                         val rawPinnedUrl = to.optString("pinnedUrl", "").takeIf { it.isNotBlank() }
+                        val rawPinnedTitle = to.optString("pinnedTitle", "").takeIf { it.isNotBlank() }
                         space.tabs += TabData(
                             id = to.getLong("id"),
                             url = tabUrl,
-                            title = to.optString("title", ""),
+                            title = tabTitle,
                             pinned = isPinned,
                             folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
                             lastActiveTime = to.optLong("lastActiveTime", 0L),
                             customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() },
-                            pinnedUrl = rawPinnedUrl ?: if (isPinned && !isNewTabUrl(tabUrl)) tabUrl else null
+                            pinnedUrl = rawPinnedUrl ?: if (isPinned && !isNewTabUrl(tabUrl)) tabUrl else null,
+                            pinnedTitle = rawPinnedTitle ?: if (isPinned && tabTitle.isNotBlank()) tabTitle else null
                         )
                     }
                     val foldersArr = so.optJSONArray("folders") ?: JSONArray()
@@ -658,4 +674,28 @@ fun normalizeZoomDomain(url: String?): String? {
             .substringBefore(":")
     }
     return rawHost?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Normalizes a URL for equality checks between a stocked tab's live URL and its
+ * registered [TabData.pinnedUrl]: lowercases scheme/host and strips a lone
+ * trailing slash, while preserving path/query/fragment differences.
+ */
+fun normalizeComparableUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    return try {
+        val uri = java.net.URI(trimmed)
+        val scheme = uri.scheme?.lowercase() ?: return trimmed.trimEnd('/')
+        val host = uri.host?.lowercase() ?: return trimmed.trimEnd('/')
+        val port = if (uri.port > 0 &&
+            !((scheme == "http" && uri.port == 80) || (scheme == "https" && uri.port == 443))
+        ) ":${uri.port}" else ""
+        val path = (uri.rawPath ?: "").trimEnd('/')
+        val query = uri.rawQuery?.let { "?$it" } ?: ""
+        val frag = uri.rawFragment?.let { "#$it" } ?: ""
+        "$scheme://$host$port$path$query$frag"
+    } catch (_: Exception) {
+        trimmed.trimEnd('/')
+    }
 }
