@@ -240,15 +240,39 @@ internal object AdBlocker {
             };
           }
 
-          // 3. Active player ad-skipper fallback
+          // 3. Active player ad-skipper fallback (targeted observer + on-demand ad timer)
           var savedMuted = null;
+          var adTimer = null;
+          var checkDebounce = null;
+          var observedPlayer = null;
+          var playerObserver = null;
+          var rootObserver = null;
+
+          function stopAdTimer() {
+            if (adTimer !== null) {
+              clearInterval(adTimer);
+              adTimer = null;
+            }
+          }
+
           function handleActiveAd() {
             try {
+              if (document.hidden) {
+                stopAdTimer();
+                return;
+              }
               ensureStyle();
-              var player = document.querySelector('#movie_player, .html5-video-player');
-              var video = document.querySelector('video.html5-main-video, video');
+              var player = (observedPlayer && document.contains(observedPlayer))
+                ? observedPlayer
+                : document.querySelector('#movie_player, .html5-video-player');
+              var video = player
+                ? (player.querySelector('video.html5-main-video, video') || document.querySelector('video.html5-main-video, video'))
+                : document.querySelector('video.html5-main-video, video');
               var isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
               if (isAd) {
+                if (adTimer === null) {
+                  adTimer = setInterval(handleActiveAd, 400);
+                }
                 if (video) {
                   if (savedMuted === null) savedMuted = video.muted;
                   video.muted = true;
@@ -273,14 +297,58 @@ internal object AdBlocker {
                     break;
                   }
                 }
-              } else if (savedMuted !== null && video) {
-                video.muted = savedMuted;
-                savedMuted = null;
-                if (video.playbackRate > 4) {
-                  try { video.playbackRate = 1; } catch (e) {}
+              } else {
+                stopAdTimer();
+                if (savedMuted !== null && video) {
+                  video.muted = savedMuted;
+                  savedMuted = null;
+                  if (video.playbackRate > 4) {
+                    try { video.playbackRate = 1; } catch (e) {}
+                  }
                 }
               }
             } catch (e) {}
+          }
+
+          function scheduleAdCheck() {
+            if (checkDebounce !== null) return;
+            checkDebounce = setTimeout(function() {
+              checkDebounce = null;
+              attachPlayerObserver();
+              handleActiveAd();
+            }, 150);
+          }
+
+          function attachPlayerObserver() {
+            if (observedPlayer && document.contains(observedPlayer)) return true;
+            var player = document.querySelector('#movie_player, .html5-video-player');
+            if (!player) return false;
+            observedPlayer = player;
+            if (playerObserver) {
+              try { playerObserver.disconnect(); } catch (e) {}
+            }
+            playerObserver = new MutationObserver(scheduleAdCheck);
+            playerObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+            if (rootObserver) {
+              try { rootObserver.disconnect(); } catch (e) {}
+              rootObserver = null;
+            }
+            return true;
+          }
+
+          function watchForPlayer() {
+            if (attachPlayerObserver() || rootObserver || !document.documentElement) return;
+            var rootTimer = null;
+            rootObserver = new MutationObserver(function() {
+              if (rootTimer !== null) return;
+              rootTimer = setTimeout(function() {
+                rootTimer = null;
+                if (attachPlayerObserver()) {
+                  handleActiveAd();
+                }
+              }, 350);
+            });
+            rootObserver.observe(document.documentElement, { childList: true, subtree: true });
           }
 
           window.__archYtPruneOnce = function() {
@@ -288,16 +356,18 @@ internal object AdBlocker {
               ensureStyle();
               if (window.ytInitialPlayerResponse) pruneAdObject(window.ytInitialPlayerResponse, 0);
               if (window.ytInitialData) pruneAdObject(window.ytInitialData, 0);
+              watchForPlayer();
               handleActiveAd();
             } catch (e) {}
           };
 
+          window.addEventListener('yt-navigate-finish', function() {
+            observedPlayer = null;
+            watchForPlayer();
+            scheduleAdCheck();
+          });
+
           window.__archYtPruneOnce();
-          if (document.documentElement) {
-            var mo = new MutationObserver(handleActiveAd);
-            mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-          }
-          setInterval(handleActiveAd, 400);
         })();
     """.trimIndent()
 }

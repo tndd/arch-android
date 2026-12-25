@@ -35,4 +35,17 @@ class AdBlockerTest {
         assertTrue(AdBlocker.shouldBlockRequest("https://rr1---sn-abc.googlevideo.com/videoplayback?id=1&ctier=L", "rr1---sn-abc.googlevideo.com", "/videoplayback"))
         assertFalse(AdBlocker.shouldBlockRequest("https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1&itag=18", "rr1---sn-abc.googlevideo.com", "/videoplayback"))
     }
+
+    @Test
+    fun injectedScripts_avoidUnconditionalPollingAndTargetObservers() {
+        // AdBlocker YouTube script scopes attribute observation to the player and stops ad timer when idle
+        assertTrue(AdBlocker.youtubeAdBlockScript.contains("stopAdTimer"))
+        assertTrue(AdBlocker.youtubeAdBlockScript.contains("attachPlayerObserver"))
+        assertTrue(AdBlocker.youtubeAdBlockScript.contains("if (document.hidden)"))
+
+        // MediaBridge debounces DOM scans and clears its polling interval when not playing
+        assertTrue(MediaBridge.script.contains("stopPolling"))
+        assertTrue(MediaBridge.script.contains("scheduleScan"))
+        assertTrue(MediaBridge.script.contains("clearInterval(pollTimer)"))
+    }
 }
