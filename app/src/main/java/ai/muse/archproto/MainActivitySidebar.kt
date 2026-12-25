@@ -219,61 +219,82 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         clipChildren = false
         clipToPadding = false
         edgeEffectFactory = object : RecyclerView.EdgeEffectFactory() {
+            private var activeOverscrollAnim: android.animation.ValueAnimator? = null
+
             override fun createEdgeEffect(view: RecyclerView, direction: Int): android.widget.EdgeEffect {
                 return object : android.widget.EdgeEffect(view.context) {
                     private var rawPull = 0f
                     private val sign = if (direction == DIRECTION_TOP) 1f else -1f
 
+                    private fun dim(): Float = view.height.toFloat().coerceAtLeast(dpF(420))
+
+                    private fun applyPullDelta(deltaDistance: Float): Float {
+                        if (dragInProgress) return 0f
+                        val d = dim()
+                        if (activeOverscrollAnim != null) {
+                            activeOverscrollAnim?.cancel()
+                            activeOverscrollAnim = null
+                            val existing = view.translationY * sign
+                            rawPull = if (existing > 0f) {
+                                SpringMotion.inverseRubberBand(existing, d)
+                            } else 0f
+                        }
+                        val prevRaw = rawPull
+                        val nextRaw = (prevRaw + deltaDistance * d).coerceAtLeast(0f)
+                        rawPull = nextRaw
+                        view.translationY = SpringMotion.rubberBand(rawPull, d) * sign
+                        return (nextRaw - prevRaw) / d
+                    }
+
                     override fun onPull(deltaDistance: Float) {
-                        handlePull(deltaDistance)
+                        applyPullDelta(deltaDistance)
                     }
 
                     override fun onPull(deltaDistance: Float, displacement: Float) {
-                        handlePull(deltaDistance)
+                        applyPullDelta(deltaDistance)
                     }
 
-                    private fun handlePull(deltaDistance: Float) {
-                        if (dragInProgress) return
-                        rawPull += deltaDistance * view.height.coerceAtLeast(dp(240))
-                        view.animate().cancel()
-                        view.translationY = SpringMotion.rubberBand(
-                            rawPull,
-                            dpF(260),
-                            0.50f
-                        ) * sign
+                    override fun onPullDistance(deltaDistance: Float, displacement: Float): Float {
+                        return applyPullDelta(deltaDistance)
+                    }
+
+                    override fun getDistance(): Float {
+                        return if (rawPull > 0f) (rawPull / dim()).coerceAtLeast(0.001f) else 0f
                     }
 
                     override fun onRelease() {
                         rawPull = 0f
-                        if (view.translationY != 0f) {
-                            view.animate().cancel()
-                            view.animate()
-                                .translationY(0f)
-                                .setDuration(420)
-                                .setInterpolator(SpringMotion.bounceBack)
-                                .start()
+                        if (kotlin.math.abs(view.translationY) > 0.5f) {
+                            activeOverscrollAnim?.cancel()
+                            activeOverscrollAnim = SpringMotion.animateTranslationYTo(
+                                view = view,
+                                targetY = 0f,
+                                onEnd = { activeOverscrollAnim = null }
+                            )
+                        } else {
+                            view.translationY = 0f
                         }
                     }
 
                     override fun onAbsorb(velocity: Int) {
                         if (dragInProgress) return
-                        val bump = (velocity / 140f).coerceIn(dpF(6), dpF(24)) * sign
-                        view.animate().cancel()
-                        view.animate()
-                            .translationY(bump)
-                            .setDuration(100)
-                            .withEndAction {
-                                view.animate()
-                                    .translationY(0f)
-                                    .setDuration(380)
-                                    .setInterpolator(SpringMotion.bounceBack)
-                                    .start()
-                            }
-                            .start()
+                        rawPull = 0f
+                        val peak = SpringMotion.momentumPeakOffset(
+                            impactSpeedPxPerSec = kotlin.math.abs(velocity).toFloat(),
+                            viewportDimension = dim(),
+                            maxFractionOfViewport = 0.16f
+                        )
+                        if (peak < dpF(4)) return
+                        activeOverscrollAnim?.cancel()
+                        activeOverscrollAnim = SpringMotion.animateEdgeImpact(
+                            view = view,
+                            peakOffsetPx = peak * sign,
+                            onEnd = { activeOverscrollAnim = null }
+                        )
                     }
 
                     override fun draw(canvas: android.graphics.Canvas): Boolean = false
-                    override fun isFinished(): Boolean = true
+                    override fun isFinished(): Boolean = rawPull <= 0f
                 }
             }
         }
