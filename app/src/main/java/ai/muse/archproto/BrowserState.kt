@@ -24,10 +24,45 @@ class TabData(
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
 }
 
+val FOLDER_COLOR_CHOICES = listOf(
+    Color.rgb(0x7D, 0xA6, 0xF8), // Blue
+    Color.rgb(0xEC, 0x72, 0xB8), // Pink
+    Color.rgb(0xC7, 0x8A, 0xE2), // Lilac
+    Color.rgb(0xAC, 0x94, 0xF4), // Purple
+    Color.rgb(0x5D, 0x92, 0xC6), // Steel Blue
+    Color.rgb(0x6C, 0xC7, 0xBD), // Teal
+    Color.rgb(0xE0, 0x96, 0x6B), // Peach
+    Color.rgb(0xD1, 0xB8, 0x66), // Gold
+    Color.rgb(0x92, 0x92, 0x92)  // Gray
+)
+
+val DEFAULT_FOLDER_COLOR: Int = FOLDER_COLOR_CHOICES[0]
+
+private val FOLDER_ANIMAL_NAMES = listOf(
+    "Fox", "Otter", "Lynx", "Crow", "Koi", "Wren", "Puma", "Mink",
+    "Wolf", "Bear", "Deer", "Hawk", "Owl", "Seal", "Frog", "Crab",
+    "Duck", "Swan", "Moth", "Wasp", "Dove", "Lark", "Newt", "Toad",
+    "Goat", "Hare", "Mole", "Vole", "Kiwi", "Ibex", "Oryx", "Pika"
+)
+
+fun pickRandomFolderName(existing: Collection<FolderData>): String {
+    val used = existing.mapTo(HashSet()) { it.name.lowercase() }
+    val candidates = FOLDER_ANIMAL_NAMES.filter { it.lowercase() !in used }
+    return (if (candidates.isNotEmpty()) candidates else FOLDER_ANIMAL_NAMES).random()
+}
+
+fun pickDefaultFolderColor(existing: Collection<FolderData>): Int {
+    val used = existing.mapTo(HashSet()) { it.color }
+    val candidates = FOLDER_COLOR_CHOICES.filter { it !in used }
+    return (if (candidates.isNotEmpty()) candidates else FOLDER_COLOR_CHOICES).first()
+}
+
 class FolderData(
     val id: Long,
     var name: String,
-    var expanded: Boolean = true
+    var expanded: Boolean = true,
+    var pinned: Boolean = true,
+    var color: Int = DEFAULT_FOLDER_COLOR
 )
 
 class FavoriteData(
@@ -258,6 +293,8 @@ class BrowserState(
                 fo.put("id", f.id)
                 fo.put("name", f.name)
                 fo.put("expanded", f.expanded)
+                fo.put("pinned", f.pinned)
+                fo.put("color", f.color)
                 foldersArr.put(fo)
             }
             so.put("folders", foldersArr)
@@ -335,8 +372,19 @@ class BrowserState(
                         space.folders += FolderData(
                             id = fo.getLong("id"),
                             name = fo.optString("name", "Folder"),
-                            expanded = fo.optBoolean("expanded", true)
+                            expanded = fo.optBoolean("expanded", true),
+                            pinned = fo.optBoolean("pinned", false),
+                            color = fo.optInt("color", DEFAULT_FOLDER_COLOR)
                         )
+                    }
+                    // Repair any orphaned or section-mismatched folderId links so tabs never vanish.
+                    val folderPinnedById = space.folders.associate { it.id to it.pinned }
+                    for (t in space.tabs) {
+                        val fid = t.folderId ?: continue
+                        val folderPinned = folderPinnedById[fid]
+                        if (folderPinned == null || folderPinned != t.pinned) {
+                            t.folderId = null
+                        }
                     }
                     val favsArr = so.optJSONArray("favorites") ?: JSONArray()
                     for (j in 0 until favsArr.length()) {

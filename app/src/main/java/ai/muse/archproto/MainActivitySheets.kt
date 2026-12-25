@@ -331,6 +331,140 @@ internal fun MainActivity.showDarkCenterInputDialog(
     showKeyboard(input)
 }
 
+internal fun MainActivity.showFolderConfigDialog(
+    title: String,
+    placeholderName: String,
+    initialName: String = "",
+    initialColor: Int = DEFAULT_FOLDER_COLOR,
+    positiveLabel: String = "作成",
+    negativeLabel: String = "キャンセル",
+    colorChoices: List<Int> = FOLDER_COLOR_CHOICES,
+    onDelete: (() -> Unit)? = null,
+    onPositive: (name: String, color: Int) -> Unit
+) {
+    var selectedColor = initialColor
+    val input = darkDialogInput(placeholderName, initialName).apply {
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        if (initialName.isNotEmpty()) selectAll()
+    }
+    val submit = {
+        val raw = input.text.toString().trim()
+        val finalName = if (raw.isNotEmpty()) raw else placeholderName
+        dismissActiveSheet()
+        onPositive(finalName, selectedColor)
+    }
+    input.setOnEditorActionListener { _, actionId, event ->
+        if (actionId == EditorInfo.IME_ACTION_DONE ||
+            (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+        ) {
+            submit()
+            true
+        } else {
+            false
+        }
+    }
+
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(TextView(this).apply {
+        text = title
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(textMain)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(0, 0, 0, dp(14))
+    })
+    box.addView(input)
+
+    // Horizontal row of circular color swatches with a checkmark on the active one.
+    val swatchRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(14), 0, 0)
+    }
+    val swatchChecks = mutableListOf<Pair<Int, TextView>>()
+    fun updateSwatches() {
+        for ((color, check) in swatchChecks) {
+            check.text = if (color == selectedColor) "✓" else ""
+        }
+    }
+    colorChoices.forEachIndexed { idx, color ->
+        val isDarkText = Color.luminance(color) > 0.24f
+        val checkView = TextView(this).apply {
+            text = if (color == selectedColor) "✓" else ""
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isDarkText) Color.rgb(0x1B, 0x1D, 0x24) else Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        val swatch = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                if (idx > 0) leftMargin = dp(8)
+            }
+            setOnClickListener {
+                selectedColor = color
+                updateSwatches()
+            }
+            addView(checkView, FrameLayout.LayoutParams(-1, -1))
+        }
+        swatchChecks += color to checkView
+        swatchRow.addView(swatch)
+    }
+    val swatchScroll = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(swatchRow)
+    }
+    box.addView(swatchScroll)
+
+    val btnRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(18), 0, 0)
+    }
+    if (onDelete != null) {
+        btnRow.addView(TextView(this).apply {
+            text = "削除"
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(0xFF, 0x6B, 0x73))
+            background = rounded(Color.argb(0x28, 0xD9, 0x43, 0x4E), 11)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setOnClickListener {
+                dismissActiveSheet()
+                onDelete()
+            }
+        })
+    }
+    btnRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+    val cancelPadH = if (onDelete != null) dp(12) else dp(16)
+    val positivePadH = if (onDelete != null) dp(16) else dp(20)
+    btnRow.addView(TextView(this).apply {
+        text = negativeLabel
+        textSize = 14.5f
+        setTextColor(muted)
+        background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
+        setPadding(cancelPadH, dp(10), cancelPadH, dp(10))
+        setOnClickListener { dismissActiveSheet() }
+    })
+    btnRow.addView(TextView(this).apply {
+        text = positiveLabel
+        textSize = 14.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = rounded(themePalette.accentColor, 11)
+        setPadding(positivePadH, dp(10), positivePadH, dp(10))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
+        setOnClickListener { submit() }
+    })
+    box.addView(btnRow)
+    showCenterPopup(box)
+    showKeyboard(input)
+}
+
 internal fun MainActivity.showBottomSheet(content: View) {
     dismissActiveSheet()
     activeSheetIsCentered = false
@@ -478,15 +612,41 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }
 
-internal fun MainActivity.showSpaceManageMenu() {
+internal fun MainActivity.showSpaceActionsMenu() {
     val current = space
-    val items = mutableListOf("スペース名を変更")
-    if (state.spaces.size > 1) items += "このスペースを削除"
+    val canDelete = state.spaces.size > 1
+    val items = mutableListOf(
+        "スペースを追加",
+        "フォルダを作成",
+        "スペース名を変更"
+    )
+    if (canDelete) items += "スペースを削除"
     showDarkMenuDialog(current.name, items) { which ->
         when (items[which]) {
-            "スペース名を変更" -> promptRenameSpace(current)
-            "このスペースを削除" -> confirmDeleteCurrentSpace(current)
+            "スペースを追加" -> promptNewSpace()
+            "フォルダを作成" -> promptNewFolder()
+            "スペース名を変更" -> showSpaceManageMenu()
+            "スペースを削除" -> confirmDeleteCurrentSpace(current)
         }
+    }
+}
+
+internal fun MainActivity.showSpaceManageMenu() {
+    val current = space
+    val canDelete = state.spaces.size > 1
+    showFolderConfigDialog(
+        title = "スペースを編集",
+        placeholderName = current.name,
+        initialName = current.name,
+        initialColor = current.color,
+        positiveLabel = "保存",
+        colorChoices = SPACE_COLOR_CHOICES,
+        onDelete = if (canDelete) ({ confirmDeleteCurrentSpace(current) }) else null
+    ) { name, color ->
+        current.name = name
+        current.color = color
+        saveState()
+        refreshSidebarDynamic()
     }
 }
 

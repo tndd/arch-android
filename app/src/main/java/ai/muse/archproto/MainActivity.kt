@@ -29,7 +29,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.webkit.WebSettingsCompat
@@ -265,10 +264,6 @@ class MainActivity : Activity() {
 
     internal val drag = DragDropState()
 
-    // Row / folder-header view registries for drag & drop hit-testing,
-    // refreshed as the sidebar lists are rebuilt.
-    internal val tabRowWraps = mutableMapOf<Long, View>()
-    internal val folderHeaderViews = mutableMapOf<Long, View>()
     internal var sidebarWidth = 0
     internal var sidebarOpen = false
     private var uiReady = false
@@ -1132,7 +1127,7 @@ class MainActivity : Activity() {
         val divider = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(4))
+            setPadding(0, dp(6), 0, dp(4))
         }
         divider.addView(View(this).apply {
             setBackgroundColor(line)
@@ -1395,6 +1390,7 @@ class MainActivity : Activity() {
 
     private var spaceChevronView: ChevronIconView? = null
     private var stockExpanded = true
+    private var stockToggleAnimator: android.animation.ValueAnimator? = null
 
     private fun toggleStockSection() {
         stockExpanded = !stockExpanded
@@ -1403,6 +1399,8 @@ class MainActivity : Activity() {
             ?.setDuration(180)
             ?.start()
         if (!::pinnedBox.isInitialized) return
+        stockToggleAnimator?.cancel()
+        stockToggleAnimator = null
         pinnedBox.animate().cancel()
         if (stockExpanded) {
             pinnedBox.visibility = View.VISIBLE
@@ -1418,7 +1416,7 @@ class MainActivity : Activity() {
             val lp = pinnedBox.layoutParams
             lp.height = 0
             pinnedBox.layoutParams = lp
-            android.animation.ValueAnimator.ofInt(0, targetH).apply {
+            stockToggleAnimator = android.animation.ValueAnimator.ofInt(0, targetH).apply {
                 duration = 180
                 addUpdateListener { anim ->
                     val p = pinnedBox.layoutParams
@@ -1428,6 +1426,8 @@ class MainActivity : Activity() {
                 }
                 addListener(object : android.animation.AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (stockToggleAnimator !== animation) return
+                        stockToggleAnimator = null
                         val p = pinnedBox.layoutParams
                         p.height = ViewGroup.LayoutParams.WRAP_CONTENT
                         pinnedBox.layoutParams = p
@@ -1440,9 +1440,13 @@ class MainActivity : Activity() {
             val startH = pinnedBox.height
             if (startH <= 0) {
                 pinnedBox.visibility = View.GONE
+                val p = pinnedBox.layoutParams
+                p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                pinnedBox.layoutParams = p
+                pinnedBox.alpha = 1f
                 return
             }
-            android.animation.ValueAnimator.ofInt(startH, 0).apply {
+            stockToggleAnimator = android.animation.ValueAnimator.ofInt(startH, 0).apply {
                 duration = 180
                 addUpdateListener { anim ->
                     val p = pinnedBox.layoutParams
@@ -1452,6 +1456,8 @@ class MainActivity : Activity() {
                 }
                 addListener(object : android.animation.AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (stockToggleAnimator !== animation) return
+                        stockToggleAnimator = null
                         pinnedBox.visibility = View.GONE
                         val p = pinnedBox.layoutParams
                         p.height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1545,7 +1551,7 @@ class MainActivity : Activity() {
     private fun rebuildSpaceHeader() {
         if (!uiReady) return
         spaceHeaderBox.removeAllViews()
-        spaceHeaderBox.setPadding(0, dp(2), 0, dp(8))
+        spaceHeaderBox.setPadding(0, dp(2), 0, dp(10))
         spaceHeaderBox.setOnClickListener { toggleStockSection() }
         spaceHeaderBox.setOnLongClickListener {
             showSpaceManageMenu()
@@ -1566,14 +1572,13 @@ class MainActivity : Activity() {
             setPadding(dp(9), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        // Capsule (+folder) button immediately to the left of the chevron.
-        spaceHeaderBox.addView(AddFolderIconView(this, muted).apply {
-            background = rounded(Color.argb(0x66, 0x36, 0x3C, 0x5F), 14, Color.argb(0x40, 0xA3, 0xA8, 0xC2), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(26)).apply {
-                rightMargin = dp(6)
+        // Three-dot overflow menu button immediately to the left of the chevron.
+        spaceHeaderBox.addView(MoreDotsIconView(this, muted).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply {
+                rightMargin = dp(2)
             }
-            contentDescription = "フォルダを作成"
-            setOnClickListener { promptNewFolder() }
+            contentDescription = "スペースメニュー"
+            setOnClickListener { showSpaceActionsMenu() }
         })
         val chevron = ChevronIconView(this, muted).apply {
             rotation = if (stockExpanded) 0f else 90f
@@ -1603,6 +1608,7 @@ class MainActivity : Activity() {
     internal fun faviconDot(url: String, sizeDp: Int = 22): View {
         val host = Uri.parse(url).host ?: ""
         val wrap = FrameLayout(this).apply {
+            background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
         val fallback = letterBadge(url, sizeDp)
@@ -1610,14 +1616,17 @@ class MainActivity : Activity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, v.width, v.height, dpF(5))
+                    outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
                 }
             }
             clipToOutline = true
             visibility = View.GONE
         }
         wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
-        wrap.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val inset = dp(1)
+        wrap.addView(img, FrameLayout.LayoutParams(-1, -1).apply {
+            setMargins(inset, inset, inset, inset)
+        })
         val cached = if (::faviconCache.isInitialized) faviconCache.getCached(host) else null
         if (cached != null) {
             img.setImageBitmap(cached)
@@ -1682,12 +1691,120 @@ class MainActivity : Activity() {
      * Every layer is exactly tabRowH tall (v6; see tabRowH) and a row
      * is always built closed, translationX = 0.
      */
-    private fun tabRow(tab: TabData, indent: Int = 0): View {
-        val isActive = space.activeTab()?.id == tab.id
+    internal fun folderPillTextColor(color: Int): Int =
+        blendColors(color, Color.WHITE, 0.35f)
+
+    internal fun folderPillBackground(color: Int): GradientDrawable =
+        rounded(
+            ThemePaletteFactory.withAlpha(color, 0x33),
+            9,
+            ThemePaletteFactory.withAlpha(color, 0x52),
+            1
+        )
+
+    internal fun folderBarColor(color: Int): Int =
+        ThemePaletteFactory.withAlpha(color, 0xA8)
+
+    private fun folderAddTabButton(color: Int, onClick: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
+            contentDescription = "このフォルダに新しいタブ"
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(38)).apply {
+                rightMargin = dp(10)
+            }
+            addView(
+                PlusIconView(this@MainActivity, folderPillTextColor(color)),
+                FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            )
+            setOnClickListener { onClick() }
+        }
+
+    /** Edge-style rounded colored pill header for a folder/group. */
+    internal fun buildFolderPillFace(
+        folder: FolderData,
+        showCount: Boolean = true,
+        onAddTab: (() -> Unit)? = null
+    ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4 + indent * 14), 0, dp(4), 0)
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        val fg = folderPillTextColor(folder.color)
+        val pillWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                rightMargin = dp(6)
+            }
+        }
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = folderPillBackground(folder.color)
+            setPadding(dp(14), 0, dp(17), 0)
+            layoutParams = FrameLayout.LayoutParams(-2, dp(38), Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        pill.addView(GroupTriangleIconView(this, fg).apply {
+            expanded = folder.expanded
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
+        })
+        pill.addView(TextView(this).apply {
+            text = folder.name
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(fg)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(7), 0, 0, 0)
+        })
+        pillWrap.addView(pill)
+        row.addView(pillWrap)
+        row.addView(folderAddTabButton(folder.color) { onAddTab?.invoke() })
+        if (showCount) {
+            row.addView(TextView(this).apply {
+                text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned && !state.isFavoriteUrl(it.url) }.toString()
+                textSize = 14.5f
+                setTextColor(fg)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            })
+        }
+        return row
+    }
+
+    /** Creates an interactive folder header row usable inside Stock (pinnedBox). */
+    private fun createPinnedFolderRowView(folder: FolderData): LinearLayout {
+        val row = buildFolderPillFace(
+            folder,
+            showCount = true,
+            onAddTab = { addTab(folder.id) }
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
+            tag = folder
+        }
+        row.setOnClickListener {
+            folder.expanded = !folder.expanded
+            saveState()
+            refreshSidebarDynamic()
+        }
+        row.setOnLongClickListener {
+            showFolderMenu(folder)
+            true
+        }
+        installFolderDrag(row, resolveFolder = { folder }, claimParentOnDown = false)
+        return row
+    }
+
+    private fun tabRow(
+        tab: TabData,
+        indent: Int = 0,
+        folderColor: Int? = null,
+        isLastInFolder: Boolean = false
+    ): View {
+        val isActive = space.activeTab()?.id == tab.id
+        val inFolder = folderColor != null
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(if (inFolder) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
             background = if (isActive) rounded(tileSel, 10) else null
             tag = tab
             translationX = 0f
@@ -1702,7 +1819,7 @@ class MainActivity : Activity() {
             setTextColor(if (isActive) textMain else muted)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(11), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         if (!tab.pinned) {
@@ -1732,14 +1849,60 @@ class MainActivity : Activity() {
             resolveTab = { tab },
             claimParentOnDown = false
         )
-        tabRowWraps[tab.id] = wrap
+        wrap.tag = tab
+        if (folderColor != null) {
+            // Shift the entire swipe container right so the active highlight,
+            // swipe buttons, and sliding face never collide with the folder bar.
+            val swipeArea = wrap.getChildAt(0)
+            (swipeArea.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.leftMargin = dp(16)
+                swipeArea.layoutParams = lp
+            }
+            val barCol = folderBarColor(folderColor)
+            val bar = View(this).apply {
+                tag = FOLDER_BAR_TAG
+                background = if (isLastInFolder) roundedSide(barCol, 0, 0, 2, 2) else GradientDrawable().apply { setColor(barCol) }
+            }
+            val barLp = FrameLayout.LayoutParams(dp(3), if (isLastInFolder) tabRowH - dp(4) else tabRowH).apply {
+                gravity = Gravity.START or Gravity.TOP
+                leftMargin = dp(8)
+            }
+            wrap.addView(bar, barLp)
+        }
         return wrap
     }
 
     internal fun rebuildPinned() {
         if (!uiReady) return
+        stockToggleAnimator?.cancel()
+        stockToggleAnimator = null
+        pinnedBox.layoutParams?.let { lp ->
+            if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                pinnedBox.layoutParams = lp
+            }
+        }
+        pinnedBox.alpha = 1f
         pinnedBox.removeAllViews()
-        space.tabs.filter { it.pinned && !state.isFavoriteUrl(it.url) }.forEach { pinnedBox.addView(tabRow(it)) }
+        val sp = space
+        sp.folders.filter { it.pinned }.forEach { folder ->
+            pinnedBox.addView(createPinnedFolderRowView(folder))
+            if (folder.expanded) {
+                val children = sp.tabs.filter { it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+                children.forEachIndexed { idx, tab ->
+                    pinnedBox.addView(
+                        tabRow(
+                            tab,
+                            indent = 1,
+                            folderColor = folder.color,
+                            isLastInFolder = idx == children.lastIndex
+                        )
+                    )
+                }
+            }
+        }
+        sp.tabs.filter { it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
+            .forEach { pinnedBox.addView(tabRow(it)) }
         pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
     }
 
@@ -1755,11 +1918,18 @@ class MainActivity : Activity() {
     private fun buildTabListItems(): MutableList<TabListItem> {
         val items = mutableListOf<TabListItem>()
         val sp = space
-        for (folder in sp.folders) {
+        for (folder in sp.folders.filter { !it.pinned }) {
             items += TabListItem.FolderItem(folder)
             if (folder.expanded) {
-                sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
-                    .forEach { items += TabListItem.TabItem(it, indent = 1) }
+                val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+                children.forEachIndexed { idx, tab ->
+                    items += TabListItem.TabItem(
+                        tab,
+                        indent = 1,
+                        folderColor = folder.color,
+                        isLastInFolder = idx == children.lastIndex
+                    )
+                }
             }
         }
         sp.tabs.filter { !it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
@@ -1796,7 +1966,12 @@ class MainActivity : Activity() {
 
     internal sealed class TabListItem {
         class FolderItem(val folder: FolderData) : TabListItem()
-        class TabItem(val tab: TabData, val indent: Int) : TabListItem()
+        class TabItem(
+            val tab: TabData,
+            val indent: Int,
+            val folderColor: Int? = null,
+            val isLastInFolder: Boolean = false
+        ) : TabListItem()
         object CreateFolderItem : TabListItem()
     }
 
@@ -1844,20 +2019,29 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class FolderRowHolder(val row: LinearLayout) :
+    internal inner class FolderRowHolder(val row: LinearLayout) :
         RecyclerView.ViewHolder(row) {
-        val chevron: TextView = row.getChildAt(0) as TextView
-        val nameText: TextView = row.getChildAt(1) as TextView
+        val pillWrap: FrameLayout = row.getChildAt(0) as FrameLayout
+        val pill: LinearLayout = pillWrap.getChildAt(0) as LinearLayout
+        val triangle: GroupTriangleIconView = pill.getChildAt(0) as GroupTriangleIconView
+        val nameText: TextView = pill.getChildAt(1) as TextView
+        val addBtn: FrameLayout = row.getChildAt(1) as FrameLayout
+        val addIcon: PlusIconView = addBtn.getChildAt(0) as PlusIconView
         val countText: TextView = row.getChildAt(2) as TextView
         var folder: FolderData? = null
 
         fun bind(f: FolderData) {
             folder = f
-            chevron.text = if (f.expanded) "▾" else "▸"
+            val fg = folderPillTextColor(f.color)
+            pill.background = folderPillBackground(f.color)
+            triangle.expanded = f.expanded
+            triangle.tintColor = fg
             nameText.text = f.name
+            nameText.setTextColor(fg)
+            addIcon.tintColor = fg
             countText.text =
-                space.tabs.count { !it.pinned && it.folderId == f.id }.toString()
-            folderHeaderViews[f.id] = row
+                space.tabs.count { !it.pinned && it.folderId == f.id && !state.isFavoriteUrl(it.url) }.toString()
+            countText.setTextColor(fg)
         }
     }
 
@@ -1865,31 +2049,47 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(9), dp(4), dp(9))
-            layoutParams = RecyclerView.LayoutParams(-1, -2)
+            setPadding(dp(4), 0, dp(4), 0)
+            layoutParams = RecyclerView.LayoutParams(-1, tabRowH)
         }
-        row.addView(TextView(this).apply {
-            textSize = 13f
-            setTextColor(muted)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        val pillWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                rightMargin = dp(6)
+            }
+        }
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = folderPillBackground(DEFAULT_FOLDER_COLOR)
+            setPadding(dp(14), 0, dp(17), 0)
+            layoutParams = FrameLayout.LayoutParams(-2, dp(38), Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        pill.addView(GroupTriangleIconView(this, folderPillTextColor(DEFAULT_FOLDER_COLOR)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
         })
-        row.addView(TextView(this).apply {
+        pill.addView(TextView(this).apply {
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(textMain)
+            setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(6), 0, dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setPadding(dp(7), 0, 0, 0)
+        })
+        pillWrap.addView(pill)
+        row.addView(pillWrap)
+        row.addView(folderAddTabButton(DEFAULT_FOLDER_COLOR) {
+            val f = (row.tag as? FolderRowHolder)?.folder ?: return@folderAddTabButton
+            addTab(f.id)
         })
         row.addView(TextView(this).apply {
-            textSize = 12.5f
-            setTextColor(muted)
-            setPadding(dp(4), 0, dp(4), 0)
+            textSize = 14.5f
+            setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         })
         row.setOnClickListener {
             val f = (row.tag as? FolderRowHolder)?.folder ?: return@setOnClickListener
+            openSwipeView = null
             f.expanded = !f.expanded
             saveState()
             rebuildTabList()
@@ -1899,6 +2099,11 @@ class MainActivity : Activity() {
             showFolderMenu(f)
             true
         }
+        installFolderDrag(
+            row,
+            resolveFolder = { (row.tag as? FolderRowHolder)?.folder },
+            claimParentOnDown = true
+        )
         return row
     }
 
@@ -1915,11 +2120,13 @@ class MainActivity : Activity() {
 
     internal inner class TabRowHolder(val wrap: FrameLayout) :
         RecyclerView.ViewHolder(wrap) {
-        val face: LinearLayout = wrap.getChildAt(2) as LinearLayout
+        val swipeArea: FrameLayout = wrap.getChildAt(0) as FrameLayout
+        val face: LinearLayout = swipeArea.getChildAt(2) as LinearLayout
         val titleText: TextView = face.getChildAt(1) as TextView
         val favIcon: Grid2x2IconView =
-            ((wrap.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
+            ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
                 .getChildAt(0) as Grid2x2IconView
+        val folderBar: View = wrap.getChildAt(1)
         var tab: TabData? = null
         var item: TabListItem.TabItem? = null
 
@@ -1935,12 +2142,36 @@ class MainActivity : Activity() {
             val isActive = space.activeTab()?.id == t.id
             face.background = if (isActive) rounded(tileSel, 10) else null
             setRowSwipeLayersVisible(face, false)
-            face.setPadding(dp(4 + indent * 14), 0, dp(4), 0)
+            val barColor = it.folderColor
+            val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams
+            val targetLeftMargin = if (barColor != null) dp(16) else 0
+            if (swipeLp.leftMargin != targetLeftMargin) {
+                swipeLp.leftMargin = targetLeftMargin
+                swipeArea.layoutParams = swipeLp
+            }
+            face.setPadding(if (barColor != null) dp(6) else dp(4 + indent * 14), 0, dp(4), 0)
             titleText.text = t.displayTitle
             titleText.setTextColor(if (isActive) textMain else muted)
             face.removeViewAt(0)
             face.addView(faviconDot(t.url), 0)
             favIcon.filled = state.favorites.any { it.url == t.url }
+            if (barColor != null) {
+                val barCol = folderBarColor(barColor)
+                folderBar.visibility = View.VISIBLE
+                folderBar.background = if (it.isLastInFolder) {
+                    roundedSide(barCol, 0, 0, 2, 2)
+                } else {
+                    GradientDrawable().apply { setColor(barCol) }
+                }
+                val lp = folderBar.layoutParams as FrameLayout.LayoutParams
+                val targetH = if (it.isLastInFolder) tabRowH - dp(4) else tabRowH
+                if (lp.height != targetH) {
+                    lp.height = targetH
+                    folderBar.layoutParams = lp
+                }
+            } else {
+                folderBar.visibility = View.GONE
+            }
         }
     }
 
@@ -1966,7 +2197,7 @@ class MainActivity : Activity() {
             textSize = 15.5f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(11), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         face.addView(TextView(this).apply {
@@ -1995,345 +2226,71 @@ class MainActivity : Activity() {
             resolveTab = { holder()?.tab },
             claimParentOnDown = true
         )
+        // Left-edge colored vertical bar shown when this tab is inside an expanded folder.
+        wrap.addView(View(this).apply {
+            tag = FOLDER_BAR_TAG
+            visibility = View.GONE
+        }, FrameLayout.LayoutParams(dp(3), tabRowH).apply {
+            gravity = Gravity.START or Gravity.TOP
+            leftMargin = dp(8)
+        })
         return wrap
     }
 
-    private var dragTabItem: TabListItem.TabItem? = null
-    private var dragOverFav = false
-    private var dragOverShelf = false
-
-    // Drag bookkeeping (v11). listDragActive spans an ItemTouchHelper
-    // drag from selection to clearView; favDropLatched freezes the
-    // favorites-grid verdict at the moment the finger is released
-    // (see onSelectedChanged); dragStartIndex lets the drop handler
-    // tell a real move from a stationary long-press.
-    private var listDragActive = false
-    private var favDropLatched = false
-    private var dragStartIndex = -1
-
-    // The list drag's carried element (v16): at selection the helper
-    // hands the drag to a MorphGhost (the same single ghost the
-    // shelf / tile drags carry) and the row itself goes invisible.
-    // The helper still owns the gesture — swap detection, make-room,
-    // auto-scroll — but the ghost is glued to the finger's raw
-    // coordinates on every draw pass, anchored by the grab fraction,
-    // so the layout recomputation at each item swap can no longer
-    // teleport what the user sees (the pre-v16 warp). shelfDropLatched
-    // is the shelf verdict, frozen at finger-release like the grid's.
-    private var listGhost: MorphGhost? = null
-    private var shelfDropLatched = false
-    private var listGrabFracX = 0.5f
-    private var listGrabFracY = 0.5f
-
-    // The latest raw touch point, recorded by observation only (the
-    // row faces on the way down, the RecyclerView itself once it has
-    // intercepted the stream for the helper). The ghost's position
-    // and the area verdicts are computed from the finger itself, not
-    // from the dragged row's centre (v16).
     internal var lastTouchRawX = 0f
     internal var lastTouchRawY = 0f
 
-    /** True while either drag system holds a gesture: the
-     *  ItemTouchHelper list drag or the hand-rolled ghost drag
-     *  (pinned rows / favorite tiles, see the drag controller below).
-     *  Sidebar rebuilds are suspended for the duration, because a
-     *  rebuild detaches the views the drag is holding. */
-    internal val dragInProgress: Boolean get() = listDragActive || drag.ghostDragActive
-
-    private val tabTouchHelper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
-        override fun getMovementFlags(
-            recyclerView: RecyclerView,
-            viewHolder: RecyclerView.ViewHolder
-        ): Int {
-            val drag = if (viewHolder is TabRowHolder) {
-                ItemTouchHelper.UP or ItemTouchHelper.DOWN
-            } else {
-                0
-            }
-            return makeMovementFlags(drag, 0)
-        }
-
-        // Unified press-and-move drag: flow starts on the same 10dp
-        // movement threshold as shelf and grid (see installTabRowTouch),
-        // never on a long-press wait.
-        override fun isLongPressDragEnabled(): Boolean = false
-        override fun isItemViewSwipeEnabled(): Boolean = false
-
-        override fun onMove(
-            recyclerView: RecyclerView,
-            viewHolder: RecyclerView.ViewHolder,
-            target: RecyclerView.ViewHolder
-        ): Boolean {
-            val from = viewHolder.bindingAdapterPosition
-            val to = target.bindingAdapterPosition
-            if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) {
-                return false
-            }
-            tabAdapter.moveItem(from, to)
-            return true
-        }
-
-        override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) = Unit
-
-        override fun onSelectedChanged(
-            viewHolder: RecyclerView.ViewHolder?,
-            actionState: Int
-        ) {
-            super.onSelectedChanged(viewHolder, actionState)
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG &&
-                viewHolder is TabRowHolder
-            ) {
-                listDragActive = true
-                favDropLatched = false
-                shelfDropLatched = false
-                dragOverFav = false
-                dragOverShelf = false
-                dragTabItem = viewHolder.item
-                dragStartIndex = viewHolder.bindingAdapterPosition
-                // A row picked up while swiped open starts closed.
-                if (viewHolder.face.translationX != 0f) {
-                    viewHolder.face.translationX = 0f
-                    if (openSwipeView === viewHolder.face) openSwipeView = null
-                }
-                // Hand the carried element to the ghost (v16): the
-                // row goes invisible (its layout slot still takes
-                // part in the helper's make-room), and the ghost —
-                // created at the row's exact size and place, anchored
-                // by where the finger actually grabbed it — is what
-                // travels from here on.
-                val itemView = viewHolder.itemView
-                val rootLoc = IntArray(2)
-                root.getLocationOnScreen(rootLoc)
-                drag.dragRootX = rootLoc[0]; drag.dragRootY = rootLoc[1]
-                val r = screenRect(itemView)
-                listGrabFracX = if (r.width() > 0) {
-                    ((lastTouchRawX - r.left) / r.width()).coerceIn(0f, 1f)
-                } else 0.5f
-                listGrabFracY = if (r.height() > 0) {
-                    ((lastTouchRawY - r.top) / r.height()).coerceIn(0f, 1f)
-                } else 0.5f
-                val tab = viewHolder.item?.tab ?: return
-                val ghost = buildMorphGhostForTab(tab, itemView.width)
-                listGhost = ghost
-                root.addView(ghost, FrameLayout.LayoutParams(itemView.width, tabRowH))
-                captureFavSlots(null)
-                captureShelfSlots(null)
-                positionListGhost(lastTouchRawX, lastTouchRawY)
-                itemView.alpha = 0f
-            } else if (actionState == ItemTouchHelper.ACTION_STATE_IDLE &&
-                viewHolder == null && listDragActive
-            ) {
-                // The finger has just been released (this fires
-                // before the settle animation runs). Latch the area
-                // verdicts from the last actively tracked position
-                // now: during the settle the draw passes report the
-                // row travelling back to its slot, which is not where
-                // the user dropped it (v11).
-                favDropLatched = dragOverFav
-                shelfDropLatched = dragOverShelf
-            }
-        }
-
-        override fun onChildDraw(
-            c: Canvas,
-            recyclerView: RecyclerView,
-            viewHolder: RecyclerView.ViewHolder,
-            dX: Float,
-            dY: Float,
-            actionState: Int,
-            isCurrentlyActive: Boolean
-        ) {
-            // The helper's own drawing is NOT called (v16): it would
-            // translate the dragged row, which is invisible — the
-            // ghost is the carried element now. While the finger
-            // drives, the ghost is anchored to the finger's raw
-            // coordinates. During the settle (finger up) it follows
-            // the helper's own geometry (the row's layout position
-            // plus dX/dY) back to the slot, so the hand-back at
-            // clearView is seamless.
-            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
-            val ghost = listGhost ?: return
-            if (isCurrentlyActive) {
-                positionListGhost(lastTouchRawX, lastTouchRawY)
-            } else {
-                val rvLoc = IntArray(2)
-                recyclerView.getLocationOnScreen(rvLoc)
-                ghost.x = (rvLoc[0] + viewHolder.itemView.left + dX - drag.dragRootX)
-                ghost.y = (rvLoc[1] + viewHolder.itemView.top + dY - drag.dragRootY)
-            }
-        }
-
-        override fun clearView(
-            recyclerView: RecyclerView,
-            viewHolder: RecyclerView.ViewHolder
-        ) {
-            super.clearView(recyclerView, viewHolder)
-            // Hand the element back: ghost out, row visible again.
-            listGhost?.let { root.removeView(it) }
-            listGhost = null
-            viewHolder.itemView.alpha = 1f
-            // The drag is over: drop the guard flag first so the
-            // drop handler's rebuild is not suspended by it.
-            listDragActive = false
-            finishTabListDrag()
-        }
-    })
-
-    /** Position the list drag's ghost for the current finger point:
-     *  morph by the finger's distance to the grid, anchor by the
-     *  grab fraction, and refresh the area verdicts (grid / shelf)
-     *  from the finger itself. */
-    private fun positionListGhost(rawX: Float, rawY: Float) {
-        val ghost = listGhost ?: return
-        ghost.applyMorph(morphForPoint(rawX, rawY))
-        ghost.x = rawX - drag.dragRootX - listGrabFracX * ghost.morphW
-        ghost.y = rawY - drag.dragRootY - listGrabFracY * ghost.morphH
-        updateDragFavHover(rawX, rawY)
-        updateDragShelfHover(rawX, rawY)
-        updateCrossAreaDisplacement(rawX, rawY)
-    }
-
-    /** While a row is dragged, highlight the grid when the finger is
-     *  over it — a drop target the helper itself cannot know about.
-     *  Judged by the finger, not the row's centre (v16). */
-    private fun updateDragFavHover(rawX: Float, rawY: Float) {
-        if (!::favBox.isInitialized || !favBox.isAttachedToWindow) return
-        val over = screenRect(favBox).contains(rawX.toInt(), rawY.toInt())
-        if (over == dragOverFav) return
-        dragOverFav = over
-    }
-
-    /** The shelf as a drop target (v16): highlight it while the
-     *  finger is over it. An empty shelf has no height of its own,
-     *  so its rect is extended by one row — the place the first
-     *  stocked row would appear, directly under the space header. */
-    private fun updateDragShelfHover(rawX: Float, rawY: Float) {
-        if (!::pinnedBox.isInitialized || !pinnedBox.isAttachedToWindow) return
-        val r = screenRect(pinnedBox)
-        if (r.height() == 0) r.bottom = r.top + tabRowH
-        val over = r.contains(rawX.toInt(), rawY.toInt())
-        if (over == dragOverShelf) return
-        dragOverShelf = over
-        pinnedBox.background = if (over && drag.shelfSlotViews.isEmpty()) rounded(tileSel, 10, accent, 2) else null
-    }
-
-    /** Drop handling for a tab-list drag. Over the grid — judged by
-     *  the verdict latched at finger-release, not by where the
-     *  settle animation left the row (v11) — the tab is registered
-     *  as a tile and the drag's reordering is discarded (the v8
-     *  rule). Over the shelf (v16, likewise latched) the tab is
-     *  stocked. Anywhere else, the adapter's final
-     *  visual order becomes the tab order; the dragged tab alone
-     *  changes folders, taking the folder of whatever ended up
-     *  directly above it — a folder header means that folder, a tab
-     *  means that tab's folder, the very top means unfiled (the v8
-     *  drop-on-a-row rule, generalised). The folder inheritance only
-     *  applies when the row actually moved: with the framework's
-     *  long-press drag (v11) a stationary press also runs this
-     *  handler, and the flattened list places the unfiled tabs below
-     *  every folder, so reading the neighbour above an unmoved first
-     *  unfiled tab would file it into a folder it never entered. */
-    private fun finishTabListDrag() {
-        val dragged = dragTabItem
-        dragTabItem = null
-        val overFav = favDropLatched
-        favDropLatched = false
-        dragOverFav = false
-        favBox.background = null
-        val overShelf = shelfDropLatched
-        shelfDropLatched = false
-        dragOverShelf = false
-        if (::pinnedBox.isInitialized) pinnedBox.background = null
-        if (dragged == null) return
-        val tab = dragged.tab
-        if (overFav) {
-            val insertAt = drag.favInsertIdx
-            resetAllDisplacements()
-            if (state.favorites.none { it.url == tab.url }) {
-                val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                val pos = (insertAt ?: state.favorites.size).coerceIn(0, state.favorites.size)
-                state.favorites.add(pos, entry)
-            }
-            saveState()
-            refreshSidebarDynamic()
-            return
-        }
-        if (overShelf) {
-            // Stocked (v16): the tab leaves the list for the shelf,
-            // landing at the slot that opened under the finger. The
-            // list's reordering is discarded, as with the grid drop.
-            val insertAt = drag.shelfInsertIdx
-            resetAllDisplacements()
-            tab.pinned = true
-            tab.folderId = null
-            val listed = tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
-                .map { it.tab.id }.toHashSet()
-            val pinnedNow = space.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
-            val pos = (insertAt ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
-            pinnedNow.add(pos, tab)
-            val newTabs = mutableListOf<TabData>()
-            newTabs += pinnedNow
-            newTabs += tabAdapter.items.filterIsInstance<TabListItem.TabItem>()
-                .map { it.tab }.filter { it.id != tab.id }
-            newTabs += space.tabs.filter { !it.pinned && it.id !in listed && it.id != tab.id }
-            space.tabs.clear()
-            space.tabs.addAll(newTabs)
-            saveState()
-            refreshSidebarDynamic()
-            return
-        }
-        resetAllDisplacements()
-        val items = tabAdapter.items
-        val idx = items.indexOf(dragged)
-        if (idx >= 0 && idx != dragStartIndex) {
-            tab.folderId = when (val above = items.getOrNull(idx - 1)) {
-                is TabListItem.FolderItem -> above.folder.id
-                is TabListItem.TabItem -> above.tab.folderId
-                else -> null
-            }
-        }
-        dragStartIndex = -1
-        val inList = items.filterIsInstance<TabListItem.TabItem>()
-            .map { it.tab.id }.toHashSet()
-        val newTabs = mutableListOf<TabData>()
-        newTabs += space.tabs.filter { it.pinned }
-        newTabs += items.filterIsInstance<TabListItem.TabItem>().map { it.tab }
-        newTabs += space.tabs.filter { !it.pinned && it.id !in inList }
-        space.tabs.clear()
-        space.tabs.addAll(newTabs)
-        saveState()
-        refreshSidebarDynamic()
-    }
+    /** True while a ghost drag holds a gesture. Sidebar rebuilds are suspended
+     *  for the duration, because a rebuild detaches the views the drag is holding. */
+    internal val dragInProgress: Boolean get() = drag.ghostDragActive
 
     private fun showFolderMenu(folder: FolderData) {
-        showDarkMenuDialog(folder.name, listOf("このフォルダに新しいタブ", "フォルダを削除（タブは外に出ます）")) { which ->
-            when (which) {
-                0 -> addTab(folder.id)
-                1 -> {
-                    space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
-                    space.folders.remove(folder)
-                    saveState()
-                    refreshSidebarDynamic()
-                }
+        val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
+        showFolderConfigDialog(
+            title = "フォルダを編集",
+            placeholderName = placeholder,
+            initialName = folder.name,
+            initialColor = folder.color,
+            positiveLabel = "保存",
+            onDelete = {
+                space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
+                space.folders.remove(folder)
+                saveState()
+                refreshSidebarDynamic()
             }
+        ) { name, color ->
+            folder.name = name
+            folder.color = color
+            saveState()
+            refreshSidebarDynamic()
         }
     }
 
-    /** Name-input popup for a new folder; returns the created folder via callback. */
-    private fun promptNewFolder(onCreated: ((FolderData) -> Unit)? = null) {
-        showDarkCenterInputDialog(
+    /** Name + color popup for a new folder; defaults to Stock with a random animal placeholder. */
+    internal fun promptNewFolder(
+        defaultPinned: Boolean = true,
+        onCreated: ((FolderData) -> Unit)? = null
+    ) {
+        val placeholder = pickRandomFolderName(space.folders)
+        val defaultColor = pickDefaultFolderColor(space.folders)
+        showFolderConfigDialog(
             title = "フォルダを作成",
-            hintText = "フォルダ名",
+            placeholderName = placeholder,
+            initialName = "",
+            initialColor = defaultColor,
             positiveLabel = "作成"
-        ) { name ->
-            if (name.isNotEmpty()) {
-                val folder = FolderData(state.newId(), name)
-                space.folders += folder
-                saveState()
-                refreshSidebarDynamic()
-                onCreated?.invoke(folder)
-            }
+        ) { name, color ->
+            val folder = FolderData(
+                id = state.newId(),
+                name = name,
+                expanded = true,
+                pinned = defaultPinned,
+                color = color
+            )
+            space.folders += folder
+            saveState()
+            refreshSidebarDynamic()
+            onCreated?.invoke(folder)
         }
     }
 
@@ -2372,6 +2329,7 @@ class MainActivity : Activity() {
     private fun togglePin(tab: TabData) {
         if (tab.pinned) {
             tab.pinned = false
+            tab.folderId = null
         } else {
             tab.pinned = true
             tab.folderId = null
@@ -2435,14 +2393,19 @@ class MainActivity : Activity() {
             when {
                 which == 0 -> tab.folderId = null
                 which == labels.lastIndex -> {
-                    promptNewFolder { created ->
+                    promptNewFolder(defaultPinned = tab.pinned) { created ->
                         tab.folderId = created.id
+                        tab.pinned = created.pinned
                         saveState()
                         refreshSidebarDynamic()
                     }
                     return@showDarkMenuDialog
                 }
-                else -> tab.folderId = sp.folders[which - 1].id
+                else -> {
+                    val target = sp.folders[which - 1]
+                    tab.folderId = target.id
+                    tab.pinned = target.pinned
+                }
             }
             saveState()
             refreshSidebarDynamic()
@@ -2595,7 +2558,10 @@ class MainActivity : Activity() {
     }
 
     private fun addTab(folderId: Long? = null) {
-        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, folderId = folderId)
+        val folder = folderId?.let { id -> space.folders.firstOrNull { it.id == id } }
+        if (folder != null) folder.expanded = true
+        val folderPinned = folder?.pinned ?: false
+        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, pinned = folderPinned, folderId = folderId)
         space.tabs += tab
         space.activeTabId = tab.id
         showTabWebView(tab, quietInitialLoad = true)
@@ -2681,6 +2647,14 @@ class MainActivity : Activity() {
             destroyTabWebView(fallbackNewTab.id)
         }
         if (sp.tabs.none { it.id == tab.id }) {
+            // Ensure folder link is still valid if the folder was deleted or moved before undo.
+            val fid = tab.folderId
+            if (fid != null) {
+                val folder = sp.folders.firstOrNull { it.id == fid }
+                if (folder == null || folder.pinned != tab.pinned) {
+                    tab.folderId = null
+                }
+            }
             sp.tabs.add(originalIdx.coerceIn(0, sp.tabs.size), tab)
         }
         if (wasActive) {
@@ -2735,6 +2709,13 @@ class MainActivity : Activity() {
         showUndoSnackbar("${removed.size} 件のタブを削除しました") {
             for ((idx, t) in removed) {
                 if (sp.tabs.none { it.id == t.id }) {
+                    val fid = t.folderId
+                    if (fid != null) {
+                        val folder = sp.folders.firstOrNull { it.id == fid }
+                        if (folder == null || folder.pinned != t.pinned) {
+                            t.folderId = null
+                        }
+                    }
                     sp.tabs.add(idx.coerceIn(0, sp.tabs.size), t)
                 }
             }
@@ -2809,5 +2790,6 @@ class MainActivity : Activity() {
         const val SWIPE_DESC_UNGRID = "グリッドから外す"
         const val SWIPE_DESC_ARCHIVE = "アーカイブ"
         const val SWIPE_DESC_RENAME = "名前を変更"
+        const val FOLDER_BAR_TAG = "arch_folder_bar"
     }
 }

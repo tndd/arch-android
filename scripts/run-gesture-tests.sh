@@ -24,6 +24,8 @@ TESTS=(
   stockDrag_ontoGrid_registersTile_stockStays
   favDrag_reordersGrid
   stockDrag_reordersShelf
+  folderTabDrag_intoFolder_reorderWithin_and_pullOut
+  folderDrag_reorderDownward_and_moveAcrossSections
 )
 
 # Guard against drift: fail fast if GestureJourneyTest.kt declares a @Test

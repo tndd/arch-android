@@ -28,11 +28,17 @@ internal fun MainActivity.buildSwipeRowWrap(
         setBackgroundColor(Color.TRANSPARENT)
         this.layoutParams = layoutParams
     }
+    // Inner swipe container so folder indentation shifts and clips the entire
+    // swipeable row (face + action buttons) without colliding with the folder bar.
+    val swipeArea = FrameLayout(this).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        clipChildren = true
+    }
     val rightActions = buildRightSwipeActions(
         onArchive = onArchive,
         onRename = onRename
     )
-    wrap.addView(
+    swipeArea.addView(
         rightActions,
         FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.END
@@ -44,13 +50,14 @@ internal fun MainActivity.buildSwipeRowWrap(
         onPin = onPin,
         onFav = onFav
     )
-    wrap.addView(
+    swipeArea.addView(
         leftActions,
         FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.START
         }
     )
-    wrap.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
+    swipeArea.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
+    wrap.addView(swipeArea, FrameLayout.LayoutParams(-1, tabRowH))
     installUnifiedTabRowSwipe(face, resolveTab = resolveTab, claimParentOnDown = claimParentOnDown)
     return wrap
 }
@@ -133,6 +140,7 @@ internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.
 internal fun MainActivity.isFaceActiveTab(face: View): Boolean {
     val tab = (face.tag as? TabData)
         ?: ((face.parent as? View)?.tag as? MainActivity.TabRowHolder)?.tab
+        ?: ((face.parent?.parent as? View)?.tag as? MainActivity.TabRowHolder)?.tab
     return tab != null && space.activeTab()?.id == tab.id
 }
 
@@ -160,14 +168,20 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
 }
 
 internal fun MainActivity.closeSwipeRow(v: View) {
+    v.animate().cancel()
     v.animate().translationX(0f).setDuration(MainActivity.SWIPE_ANIM_DURATION_MS)
-        .withEndAction { setRowSwipeLayersVisible(v, false) }
+        .withEndAction {
+            if (v.translationX == 0f) {
+                setRowSwipeLayersVisible(v, false)
+            }
+        }
         .start()
     if (openSwipeView === v) openSwipeView = null
 }
 
 internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
     val tx = face.translationX
+    face.animate().cancel()
     when {
         tx > revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO -> {
             face.animate().translationX(revealW.toFloat())
@@ -210,6 +224,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
     face.setOnTouchListener { v, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                v.animate().cancel()
                 openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
                 downRawX = ev.rawX
                 downRawY = ev.rawY
@@ -225,6 +240,9 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                    return@setOnTouchListener false
+                }
                 lastTouchRawX = ev.rawX
                 lastTouchRawY = ev.rawY
                 val dx = ev.rawX - downRawX
@@ -240,6 +258,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                             decided = true
                             dragging = true
                             v.cancelLongPress()
+                            v.animate().cancel()
                             if (v.translationX != 0f) {
                                 v.translationX = 0f
                                 setRowSwipeLayersVisible(v, false)
@@ -258,6 +277,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                             decided = true
                             horizontal = true
                             v.cancelLongPress()
+                            v.animate().cancel()
                             v.parent?.requestDisallowInterceptTouchEvent(true)
                             setRowSwipeLayersVisible(v, true)
                         }

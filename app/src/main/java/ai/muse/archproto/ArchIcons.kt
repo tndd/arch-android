@@ -176,7 +176,85 @@ internal class AddFolderIconView(
     }
 }
 
-/** Vector lock icon for HTTPS host badge in Site Control Center. */
+/** Small filled corner triangle indicator for Edge-style tab group pills. */
+internal class PlusIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 5.5f * resources.displayMetrics.density
+        canvas.drawLine(cx - r, cy, cx + r, cy, paint)
+        canvas.drawLine(cx, cy - r, cx, cy + r, paint)
+    }
+}
+
+internal class GroupTriangleIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var expanded: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+    private val path = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 4.2f * resources.displayMetrics.density
+        path.reset()
+        if (expanded) {
+            // Solid bottom-right corner triangle (◢), flush-balanced inside its bounds.
+            path.moveTo(cx + r, cy - r)
+            path.lineTo(cx + r, cy + r)
+            path.lineTo(cx - r, cy + r)
+        } else {
+            // Compact right-pointing triangle, visually centered horizontally.
+            path.moveTo(cx - r * 0.85f, cy - r)
+            path.lineTo(cx + r * 0.85f, cy)
+            path.lineTo(cx - r * 0.85f, cy + r)
+        }
+        path.close()
+        canvas.drawPath(path, paint)
+    }
+}
 internal class LockIconView(
     context: Context,
     tint: Int
@@ -644,6 +722,27 @@ internal class MoonIconView(
 }
 
 /** Left arrow icon for full-screen Detailed Settings back button. */
+internal class MoreDotsIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 1.9f * resources.displayMetrics.density
+        val gap = 6.2f * resources.displayMetrics.density
+        canvas.drawCircle(cx - gap, cy, r, paint)
+        canvas.drawCircle(cx, cy, r, paint)
+        canvas.drawCircle(cx + gap, cy, r, paint)
+    }
+}
+
 internal class BackArrowIconView(
     context: Context,
     tint: Int

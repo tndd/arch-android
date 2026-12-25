@@ -189,4 +189,34 @@ class BrowserStateTest {
         assertEquals(0, restored.domainTextZooms.size)
         assertEquals(90, restored.effectiveTextZoomForUrl(otherUrl))
     }
+
+    @Test
+    fun fromJson_repairsOrphanedAndMismatchedFolderLinks() {
+        val state = BrowserState.defaults()
+        val sp = state.currentSpace()
+        val pinnedFolder = FolderData(id = 10L, name = "StockFolder", expanded = true, pinned = true)
+        val flowFolder = FolderData(id = 11L, name = "FlowFolder", expanded = true, pinned = false)
+        sp.folders += pinnedFolder
+        sp.folders += flowFolder
+        sp.tabs.clear()
+        // Valid pinned-folder tab
+        sp.tabs += TabData(20L, "https://a.example/", "A", pinned = true, folderId = 10L)
+        // Valid flow-folder tab
+        sp.tabs += TabData(21L, "https://b.example/", "B", pinned = false, folderId = 11L)
+        // Mismatched: unpinned tab pointing at pinned folder (zombie tab bug)
+        sp.tabs += TabData(22L, "https://c.example/", "C", pinned = false, folderId = 10L)
+        // Mismatched: pinned tab pointing at flow folder
+        sp.tabs += TabData(23L, "https://d.example/", "D", pinned = true, folderId = 11L)
+        // Orphaned: pointing at deleted folder
+        sp.tabs += TabData(24L, "https://e.example/", "E", pinned = false, folderId = 999L)
+
+        val restored = BrowserState.fromJson(state.toJson())
+        assertNotNull(restored)
+        val tabs = restored!!.currentSpace().tabs.associateBy { it.id }
+        assertEquals(10L, tabs[20L]?.folderId)
+        assertEquals(11L, tabs[21L]?.folderId)
+        assertEquals(null, tabs[22L]?.folderId)
+        assertEquals(null, tabs[23L]?.folderId)
+        assertEquals(null, tabs[24L]?.folderId)
+    }
 }
