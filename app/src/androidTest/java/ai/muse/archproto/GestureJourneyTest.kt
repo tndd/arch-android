@@ -839,8 +839,10 @@ class GestureJourneyTest {
     }
 
     private fun createFolderFromHeader(name: String) {
-        val addBtn = awaitObject("add folder button") { device.findObject(By.desc("フォルダを作成")) }
-        addBtn.click()
+        val menuBtn = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
+        menuBtn.click()
+        val addFolderItem = awaitObject("create folder menu item") { device.findObject(By.text("フォルダを作成")) }
+        addFolderItem.click()
         val input = awaitObject("folder name input") {
             device.findObjects(By.clazz("android.widget.EditText")).lastOrNull { obj ->
                 obj.visibleBounds.top > 200

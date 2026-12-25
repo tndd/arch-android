@@ -612,6 +612,25 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }
 
+internal fun MainActivity.showSpaceActionsMenu() {
+    val current = space
+    val canDelete = state.spaces.size > 1
+    val items = mutableListOf(
+        "スペースを追加",
+        "フォルダを作成",
+        "スペース名を変更"
+    )
+    if (canDelete) items += "スペースを削除"
+    showDarkMenuDialog(current.name, items) { which ->
+        when (items[which]) {
+            "スペースを追加" -> promptNewSpace()
+            "フォルダを作成" -> promptNewFolder()
+            "スペース名を変更" -> promptRenameSpace(current)
+            "スペースを削除" -> confirmDeleteCurrentSpace(current)
+        }
+    }
+}
+
 internal fun MainActivity.showSpaceManageMenu() {
     val current = space
     val canDelete = state.spaces.size > 1

@@ -722,6 +722,27 @@ internal class MoonIconView(
 }
 
 /** Left arrow icon for full-screen Detailed Settings back button. */
+internal class MoreDotsIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = 1.9f * resources.displayMetrics.density
+        val gap = 6.2f * resources.displayMetrics.density
+        canvas.drawCircle(cx - gap, cy, r, paint)
+        canvas.drawCircle(cx, cy, r, paint)
+        canvas.drawCircle(cx + gap, cy, r, paint)
+    }
+}
+
 internal class BackArrowIconView(
     context: Context,
     tint: Int

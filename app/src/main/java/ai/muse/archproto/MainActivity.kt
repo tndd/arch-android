@@ -1572,14 +1572,13 @@ class MainActivity : Activity() {
             setPadding(dp(9), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
-        // Capsule (+folder) button immediately to the left of the chevron.
-        spaceHeaderBox.addView(AddFolderIconView(this, muted).apply {
-            background = rounded(Color.argb(0x66, 0x36, 0x3C, 0x5F), 14, Color.argb(0x40, 0xA3, 0xA8, 0xC2), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(26)).apply {
-                rightMargin = dp(6)
+        // Three-dot overflow menu button immediately to the left of the chevron.
+        spaceHeaderBox.addView(MoreDotsIconView(this, muted).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply {
+                rightMargin = dp(2)
             }
-            contentDescription = "フォルダを作成"
-            setOnClickListener { promptNewFolder() }
+            contentDescription = "スペースメニュー"
+            setOnClickListener { showSpaceActionsMenu() }
         })
         val chevron = ChevronIconView(this, muted).apply {
             rotation = if (stockExpanded) 0f else 90f
@@ -1762,8 +1761,8 @@ class MainActivity : Activity() {
         if (showCount) {
             row.addView(TextView(this).apply {
                 text = space.tabs.count { it.folderId == folder.id && it.pinned == folder.pinned && !state.isFavoriteUrl(it.url) }.toString()
-                textSize = 12.5f
-                setTextColor(muted)
+                textSize = 14.5f
+                setTextColor(fg)
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             })
@@ -2042,6 +2041,7 @@ class MainActivity : Activity() {
             addIcon.tintColor = fg
             countText.text =
                 space.tabs.count { !it.pinned && it.folderId == f.id && !state.isFavoriteUrl(it.url) }.toString()
+            countText.setTextColor(fg)
         }
     }
 
@@ -2082,8 +2082,8 @@ class MainActivity : Activity() {
             addTab(f.id)
         })
         row.addView(TextView(this).apply {
-            textSize = 12.5f
-            setTextColor(muted)
+            textSize = 14.5f
+            setTextColor(folderPillTextColor(DEFAULT_FOLDER_COLOR))
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         })
@@ -2267,7 +2267,7 @@ class MainActivity : Activity() {
     }
 
     /** Name + color popup for a new folder; defaults to Stock with a random animal placeholder. */
-    private fun promptNewFolder(
+    internal fun promptNewFolder(
         defaultPinned: Boolean = true,
         onCreated: ((FolderData) -> Unit)? = null
     ) {
