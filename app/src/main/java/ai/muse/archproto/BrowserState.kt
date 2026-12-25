@@ -25,6 +25,21 @@ class TabData(
     val displayTitle: String
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
 
+    /** Origin label for a stocked tab: user rename if set, otherwise the title saved when pinned. */
+    val originTitle: String
+        get() = customTitle?.takeIf { it.isNotBlank() }
+            ?: pinnedTitle?.takeIf { it.isNotBlank() }
+            ?: pinnedUrl?.takeIf { it.isNotBlank() }
+            ?: url
+
+    /**
+     * Label shown in the sidebar. For drifted stocked tabs this follows
+     * desktop Arc's `{origin} / {current}` format, keeping a user rename on
+     * the origin side while showing the navigated page's title on the right.
+     */
+    fun sidebarLabel(): String =
+        if (hasDriftedFromPinnedUrl()) "$originTitle / ${title.ifBlank { url }}" else displayTitle
+
     /**
      * True when this stocked (pinned) tab has navigated away from its
      * originally registered [pinnedUrl], matching desktop Arc's `/` + `−` state.

@@ -181,33 +181,47 @@ private fun MainActivity.tabRow(
     }
     row.addView(faviconDot(tab.url))
     if (drifted) {
-        row.addView(TextView(this).apply {
-            text = "/"
+        val labelBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        labelBox.addView(TextView(this).apply {
+            text = tab.originTitle
+            textSize = 15.5f
+            setTextColor(if (isActive) textMain else muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(100)
+        })
+        labelBox.addView(TextView(this).apply {
+            text = " / "
             textSize = 14.5f
-            typeface = Typeface.DEFAULT_BOLD
             setTextColor(ThemePaletteFactory.withAlpha(muted, 0xCC))
-            setPadding(dp(9), 0, dp(5), 0)
+            maxLines = 1
+        })
+        labelBox.addView(TextView(this).apply {
+            text = tab.title.ifBlank { tab.url }
+            textSize = 15.5f
+            setTextColor(if (isActive) textMain else muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        row.addView(labelBox)
+    } else {
+        row.addView(TextView(this).apply {
+            text = tab.displayTitle
+            textSize = 15.5f
+            setTextColor(if (isActive) textMain else muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(12), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
     }
-    row.addView(TextView(this).apply {
-        text = tab.displayTitle
-        textSize = 15.5f
-        setTextColor(if (isActive) textMain else muted)
-        maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(if (drifted) 0 else dp(12), 0, dp(6), 0)
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-    })
-    if (!tab.pinned) {
-        row.addView(TextView(this).apply {
-            text = "✕"
-            textSize = 13f
-            setTextColor(muted)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
-            setOnClickListener { closeTab(tab) }
-        })
-    } else if (drifted) {
+    if (drifted) {
         row.addView(TextView(this).apply {
             text = "−"
             contentDescription = "登録ページに戻す"
@@ -217,6 +231,16 @@ private fun MainActivity.tabRow(
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setOnClickListener { resetStockTabToHome(tab) }
+        })
+    } else {
+        row.addView(TextView(this).apply {
+            text = "✕"
+            contentDescription = "タブを閉じる"
+            textSize = 13f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            setOnClickListener { closeTab(tab) }
         })
     }
 

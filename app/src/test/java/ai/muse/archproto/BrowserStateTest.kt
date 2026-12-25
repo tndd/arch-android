@@ -300,8 +300,17 @@ class BrowserStateTest {
 
         // Subpath, query, or different host IS drift
         stock.url = "https://github.com/tndd/arch/issues/22"
+        stock.title = "Issue #22"
         assertTrue(stock.hasDriftedFromPinnedUrl())
         assertEquals("tndd/arch", stock.pinnedTitle)
+        assertEquals("tndd/arch / Issue #22", stock.sidebarLabel())
+
+        // User rename becomes the origin side when drifted, and standalone when at home
+        stock.customTitle = "Arch"
+        assertEquals("Arch / Issue #22", stock.sidebarLabel())
+        stock.url = "https://github.com/tndd/arch"
+        assertFalse(stock.hasDriftedFromPinnedUrl())
+        assertEquals("Arch", stock.sidebarLabel())
 
         stock.url = "https://example.com/"
         assertTrue(stock.hasDriftedFromPinnedUrl())
@@ -309,5 +318,6 @@ class BrowserStateTest {
         // Non-pinned tabs never report stock drift
         val flow = TabData(id = 11L, url = "https://example.com/", title = "Ex", pinned = false)
         assertFalse(flow.hasDriftedFromPinnedUrl())
+        assertEquals("Ex", flow.sidebarLabel())
     }
 }
