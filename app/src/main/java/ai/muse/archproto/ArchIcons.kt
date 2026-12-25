@@ -765,3 +765,32 @@ internal class BackArrowIconView(
         canvas.drawLine(cx - 6f * s, cy, cx - 0.8f * s, cy + 5.2f * s, paint)
     }
 }
+
+/** Crisp document lines icon for Reader Mode toggle. */
+internal class ReaderIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        canvas.drawRoundRect(
+            cx - 6.2f * s, cy - 7.4f * s,
+            cx + 6.2f * s, cy + 7.4f * s,
+            2f * s, 2f * s, paint
+        )
+        canvas.drawLine(cx - 3.4f * s, cy - 3.2f * s, cx + 3.4f * s, cy - 3.2f * s, paint)
+        canvas.drawLine(cx - 3.4f * s, cy, cx + 3.4f * s, cy, paint)
+        canvas.drawLine(cx - 3.4f * s, cy + 3.2f * s, cx + 1.4f * s, cy + 3.2f * s, paint)
+    }
+}

@@ -706,6 +706,49 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             setTextColor(activity.muted)
         })
         heroCard.addView(findBtn)
+
+        val readerActive = activity.isReaderModeShown()
+        val readerBtn = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = if (readerActive) {
+                activity.rounded(
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0x33),
+                    12,
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0xA8),
+                    1
+                )
+            } else {
+                activity.rounded(cardSurfaceColor(0x6E), 12)
+            }
+            setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
+            setOnClickListener {
+                hideQuickSheet()
+                activity.closeSidebar()
+                activity.toggleReaderMode()
+            }
+        }
+        readerBtn.addView(
+            ReaderIconView(activity, if (readerActive) palette.accentColor else iconTint),
+            LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
+                rightMargin = activity.dp(10)
+            }
+        )
+        readerBtn.addView(TextView(activity).apply {
+            text = if (readerActive) "リーダー表示を終了" else "リーダー表示"
+            textSize = 13.5f
+            typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(activity.textMain)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        readerBtn.addView(TextView(activity).apply {
+            text = if (readerActive) "ON" else "›"
+            textSize = if (readerActive) 11f else 16f
+            typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(if (readerActive) palette.accentColor else activity.muted)
+        })
+        heroCard.addView(readerBtn)
         quickBody.addView(heroCard)
 
         // 2. Per-domain zoom card

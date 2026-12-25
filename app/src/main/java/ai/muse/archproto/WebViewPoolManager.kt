@@ -565,6 +565,7 @@ internal class WebViewPoolManager(
 
     /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */
     fun showFavorite(fav: FavoriteData, quietInitialLoad: Boolean = false) {
+        if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         activity.hideCommandBar()
         val alreadyPooled = pool.containsKey(fav.tabId)
@@ -594,6 +595,7 @@ internal class WebViewPoolManager(
 
     /** Switch visible WebView to [tab], preserving page state & history when pooled. */
     fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
+        if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
