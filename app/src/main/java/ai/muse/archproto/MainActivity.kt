@@ -284,6 +284,7 @@ class MainActivity : Activity() {
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
     internal fun isFavBoxInitialized(): Boolean = ::favBox.isInitialized
+    internal fun isWebContainerInitialized(): Boolean = ::webContainer.isInitialized
     internal fun isPullRefreshInitialized(): Boolean = ::pullRefreshBadge.isInitialized
     internal fun isPinnedBoxInitialized(): Boolean = ::pinnedBox.isInitialized
     internal fun isTabRecyclerInitialized(): Boolean = ::tabRecycler.isInitialized
@@ -623,7 +624,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addBackgroundTabWithUrl(url: String, title: String) {
+    internal fun addBackgroundTabWithUrl(url: String, title: String) {
         val tab = TabData(state.newId(), url, title)
         val activeIdx = space.tabs.indexOfFirst { it.id == space.activeTabId }
         if (activeIdx >= 0) {
@@ -638,14 +639,18 @@ class MainActivity : Activity() {
 
     internal fun showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
         hapticTick(webView)
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            val dlImage = imageUrl ?: if (isImage) url else null
+            showPeekSheet(
+                initialUrl = url,
+                originRawX = lastTouchRawX,
+                originRawY = lastTouchRawY,
+                imageUrl = dlImage
+            )
+            return
+        }
         val display = Uri.parse(url).host?.ifBlank { null } ?: url
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            actions += "Peek（プレビュー）" to { showPeekSheet(url) }
-            actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
-            actions += "シークレットタブで開く" to { addIncognitoTab(url, display) }
-            actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
-        }
         val dlImage = imageUrl ?: if (isImage) url else null
         if (!dlImage.isNullOrBlank()) {
             actions += "画像を保存" to {
@@ -706,11 +711,10 @@ class MainActivity : Activity() {
             }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
             overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
-            if (activeSheetIsCentered) {
+            if (activeSheetOverlay?.tag == PEEK_SHEET_TAG) {
+                activeSheetOverlay?.setPadding(dp(16), topInset + dp(16), dp(16), maxOf(bottomInset, imeInset) + dp(16))
+            } else if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
-            } else if (activeSheetCard?.tag == PEEK_SHEET_TAG) {
-                activeSheetOverlay?.setPadding(0, 0, 0, 0)
-                activeSheetCard?.setPadding(0, dp(4), 0, maxOf(bottomInset, imeInset))
             } else {
                 activeSheetOverlay?.setPadding(0, 0, 0, 0)
                 activeSheetCard?.setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(bottomInset, imeInset))
