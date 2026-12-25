@@ -23,7 +23,6 @@ import kotlin.math.sqrt
 
 internal enum class DropZoneKind {
     FAV,
-    ROW,
     FOLDER,
     LIST,
     TILE,
@@ -34,10 +33,18 @@ internal class DropZone(
     val rect: Rect,
     val kind: DropZoneKind,
     val folder: FolderData?,
-    val rowTab: TabData?,
     val view: View?,
     val favItem: FavoriteData? = null
 )
+
+internal class FolderBlock(
+    val folder: FolderData,
+    val headerView: View,
+    val childViews: List<View>,
+    val rect: Rect
+) {
+    val allViews: List<View> = listOf(headerView) + childViews
+}
 
 internal class DragDropState {
     var dragGhost: MorphGhost? = null
@@ -47,6 +54,7 @@ internal class DragDropState {
     var dragFav: FavoriteData? = null
     var dragFolder: FolderData? = null
     var draggedFolderChildViews: List<View> = emptyList()
+    var draggedFolderBlockH: Int = 0
     var dragGrabFracX = 0f
     var dragGrabFracY = 0f
     var dragRootX = 0
@@ -55,6 +63,7 @@ internal class DragDropState {
     var dragZone: DropZone? = null
     var dragHighlightRestore: (() -> Unit)? = null
 
+    // Favorites grid slots
     var favSlotViews: List<View> = emptyList()
     var favSlotRects: List<Rect> = emptyList()
     var favFromIdx: Int? = null
@@ -63,18 +72,46 @@ internal class DragDropState {
     var favExpandedExtraRows: Int = 0
     var favHeightAnimator: ValueAnimator? = null
 
+    // Stock (pinned) unfiled tab slots
     var shelfSlotViews: List<View> = emptyList()
     var shelfSlotRects: List<Rect> = emptyList()
-    var shelfSlotFolders: List<FolderData?> = emptyList()
+    var shelfSlotTabs: List<TabData> = emptyList()
     var shelfFromIdx: Int? = null
     var shelfInsertIdx: Int? = null
+    var shelfUnfiledTopY: Int = 0
+    var shelfHasFolders: Boolean = false
 
+    // Flow (unpinned) unfiled tab slots
     var flowSlotViews: List<View> = emptyList()
     var flowSlotRects: List<Rect> = emptyList()
     var flowSlotTabs: List<TabData> = emptyList()
-    var flowSlotFolders: List<FolderData?> = emptyList()
     var flowFromIdx: Int? = null
     var flowInsertIdx: Int? = null
+    var flowUnfiledTopY: Int = 0
+    var flowHasFolders: Boolean = false
+
+    // Source folder child slots (when dragging a tab that already belongs to a folder)
+    var sourceFolderId: Long? = null
+    var sourceFolderPinned: Boolean = false
+    var sourceFolderColor: Int = DEFAULT_FOLDER_COLOR
+    var sourceFolderSlotViews: List<View> = emptyList()
+    var sourceFolderSlotRects: List<Rect> = emptyList()
+    var sourceFolderSlotTabs: List<TabData> = emptyList()
+    var sourceFolderFromIdx: Int? = null
+    var sourceFolderInsertIdx: Int? = null
+    var sourceFolderHiddenBars: List<View> = emptyList()
+    var sourceFolderBarOverlay: View? = null
+
+    // Folder-block slots (when dragging a folder itself)
+    var shelfFolderBlocks: List<FolderBlock> = emptyList()
+    var shelfUnfiledViewsForFolder: List<View> = emptyList()
+    var shelfFolderFromIdx: Int? = null
+    var shelfFolderInsertIdx: Int? = null
+
+    var flowFolderBlocks: List<FolderBlock> = emptyList()
+    var flowUnfiledViewsForFolder: List<View> = emptyList()
+    var flowFolderFromIdx: Int? = null
+    var flowFolderInsertIdx: Int? = null
 }
 
 /**
@@ -109,7 +146,7 @@ internal class MorphGhost(
         bg.setColor(rowColor)
         bg.cornerRadius = dpPx(10)
         background = bg
-        // Above the sidebar (10dp) and full-screen pages (12dp).
+        // Above the sidebar (10dp), continuous folder bar overlay (11dp), and full-screen pages (12dp).
         elevation = dpPx(24)
         addView(tileFace, LayoutParams(tileW, tileH).apply {
             gravity = Gravity.CENTER
@@ -149,6 +186,181 @@ internal class MorphGhost(
     }
 }
 
+// ---- Live view-tree collectors (never rely on stale view caches) -----------
+
+private fun findFolderBar(wrap: View): View? {
+    val vg = wrap as? ViewGroup ?: return null
+    for (i in 0 until vg.childCount) {
+        val child = vg.getChildAt(i)
+        if (child.tag == MainActivity.FOLDER_BAR_TAG) return child
+    }
+    return null
+}
+
+private fun MainActivity.collectPinnedFolderBlocks(): List<FolderBlock> {
+    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+        return emptyList()
+    }
+    val blocks = mutableListOf<FolderBlock>()
+    var curFolder: FolderData? = null
+    var curHeader: View? = null
+    var curChildren = mutableListOf<View>()
+    var curRect: Rect? = null
+
+    fun flush() {
+        val f = curFolder
+        val h = curHeader
+        val r = curRect
+        if (f != null && h != null && r != null) {
+            blocks += FolderBlock(f, h, curChildren.toList(), r)
+        }
+        curFolder = null
+        curHeader = null
+        curChildren = mutableListOf()
+        curRect = null
+    }
+
+    for (i in 0 until pinnedBox.childCount) {
+        val v = pinnedBox.getChildAt(i)
+        when (val tag = v.tag) {
+            is FolderData -> {
+                flush()
+                curFolder = tag
+                curHeader = v
+                curRect = screenRect(v)
+            }
+            is TabData -> {
+                if (curFolder != null && tag.folderId == curFolder!!.id) {
+                    curChildren += v
+                    curRect?.union(screenRect(v))
+                } else {
+                    flush()
+                }
+            }
+            else -> flush()
+        }
+    }
+    flush()
+    return blocks
+}
+
+private fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
+    if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+    val ordered = mutableListOf<Pair<View, Rect>>()
+    for (i in 0 until tabRecycler.childCount) {
+        val child = tabRecycler.getChildAt(i)
+        ordered += child to screenRect(child)
+    }
+    ordered.sortBy { it.second.top }
+
+    val blocks = mutableListOf<FolderBlock>()
+    var curFolder: FolderData? = null
+    var curHeader: View? = null
+    var curChildren = mutableListOf<View>()
+    var curRect: Rect? = null
+
+    fun flush() {
+        val f = curFolder
+        val h = curHeader
+        val r = curRect
+        if (f != null && h != null && r != null) {
+            blocks += FolderBlock(f, h, curChildren.toList(), r)
+        }
+        curFolder = null
+        curHeader = null
+        curChildren = mutableListOf()
+        curRect = null
+    }
+
+    for ((child, rect) in ordered) {
+        when (val holder = tabRecycler.getChildViewHolder(child)) {
+            is MainActivity.FolderRowHolder -> {
+                val f = holder.folder
+                if (f != null) {
+                    flush()
+                    curFolder = f
+                    curHeader = child
+                    curRect = Rect(rect)
+                } else {
+                    flush()
+                }
+            }
+            is MainActivity.TabRowHolder -> {
+                val t = holder.tab
+                if (curFolder != null && t != null && t.folderId == curFolder!!.id) {
+                    curChildren += child
+                    curRect?.union(rect)
+                } else {
+                    flush()
+                }
+            }
+            else -> flush()
+        }
+    }
+    flush()
+    return blocks
+}
+
+private fun MainActivity.collectPinnedUnfiledTabs(): List<Triple<View, Rect, TabData>> {
+    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+        return emptyList()
+    }
+    val out = mutableListOf<Triple<View, Rect, TabData>>()
+    for (i in 0 until pinnedBox.childCount) {
+        val v = pinnedBox.getChildAt(i)
+        val t = v.tag as? TabData ?: continue
+        if (t.folderId == null) {
+            out += Triple(v, screenRect(v), t)
+        }
+    }
+    return out
+}
+
+private fun MainActivity.collectFlowUnfiledTabs(): List<Triple<View, Rect, TabData>> {
+    if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+    val out = mutableListOf<Triple<View, Rect, TabData>>()
+    for (i in 0 until tabRecycler.childCount) {
+        val child = tabRecycler.getChildAt(i)
+        val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+        val t = holder.tab ?: continue
+        if (t.folderId == null) {
+            out += Triple(child, screenRect(child), t)
+        }
+    }
+    out.sortBy { it.second.top }
+    return out
+}
+
+private fun MainActivity.collectFolderChildTabs(folderId: Long, pinned: Boolean): List<Triple<View, Rect, TabData>> {
+    val out = mutableListOf<Triple<View, Rect, TabData>>()
+    if (pinned) {
+        if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+            return emptyList()
+        }
+        for (i in 0 until pinnedBox.childCount) {
+            val v = pinnedBox.getChildAt(i)
+            val t = v.tag as? TabData ?: continue
+            if (t.folderId == folderId) {
+                out += Triple(v, screenRect(v), t)
+            }
+        }
+    } else {
+        if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+        for (i in 0 until tabRecycler.childCount) {
+            val child = tabRecycler.getChildAt(i)
+            val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
+            val t = holder.tab ?: continue
+            if (t.folderId == folderId) {
+                out += Triple(child, screenRect(child), t)
+            }
+        }
+    }
+    out.sortBy { it.second.top }
+    return out
+}
+
+// ---- Slot capture ----------------------------------------------------------
+
 internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
@@ -174,137 +386,165 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
 }
 
 internal fun MainActivity.captureShelfSlots(dragged: TabData?) {
-    val views = mutableListOf<View>()
-    val rects = mutableListOf<Rect>()
-    var from: Int? = null
-    if (isPinnedBoxInitialized()) {
-        val pinned = space.tabs.filter { it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
-        val unfiledViews = mutableListOf<View>()
-        for (i in 0 until pinnedBox.childCount) {
-            val v = pinnedBox.getChildAt(i)
-            if (v.tag is TabData) unfiledViews += v
-        }
-        val count = minOf(unfiledViews.size, pinned.size)
-        for (i in 0 until count) {
-            val v = unfiledViews[i]
-            if (dragged != null && pinned[i].id == dragged.id) from = i
-            views += v
-            rects += screenRect(v)
-        }
-    }
-    drag.shelfSlotViews = views
-    drag.shelfSlotRects = rects
-    drag.shelfSlotFolders = emptyList()
-    drag.shelfFromIdx = from
-    drag.shelfInsertIdx = null
-}
-
-internal fun MainActivity.captureShelfSlotsForFolder(dragged: FolderData) {
-    val views = mutableListOf<View>()
-    val rects = mutableListOf<Rect>()
-    val folders = mutableListOf<FolderData?>()
-    val childViews = mutableListOf<View>()
-    var from: Int? = null
-    if (isPinnedBoxInitialized()) {
-        for (i in 0 until pinnedBox.childCount) {
-            val v = pinnedBox.getChildAt(i)
-            when (val tag = v.tag) {
-                is FolderData -> {
-                    if (tag.id == dragged.id) from = views.size
-                    views += v
-                    rects += screenRect(v)
-                    folders += tag
-                }
-                is TabData -> {
-                    if (tag.folderId == dragged.id) {
-                        childViews += v
-                    } else if (tag.folderId == null) {
-                        views += v
-                        rects += screenRect(v)
-                        folders += null
-                    }
-                }
-            }
-        }
-    }
-    drag.shelfSlotViews = views
-    drag.shelfSlotRects = rects
-    drag.shelfSlotFolders = folders
-    drag.shelfFromIdx = from
-    drag.shelfInsertIdx = null
-    drag.draggedFolderChildViews = drag.draggedFolderChildViews + childViews
-}
-
-internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
+    val blocks = collectPinnedFolderBlocks()
+    val unfiled = collectPinnedUnfiledTabs()
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
     val tabs = mutableListOf<TabData>()
     var from: Int? = null
-    if (isTabRecyclerInitialized()) {
-        val pairs = mutableListOf<Triple<View, Rect, TabData>>()
-        for (i in 0 until tabRecycler.childCount) {
-            val child = tabRecycler.getChildAt(i)
-            val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
-            val t = holder.tab ?: continue
-            pairs += Triple(child, screenRect(child), t)
-        }
-        pairs.sortBy { it.second.top }
-        for ((v, r, t) in pairs) {
-            if (dragged != null && t.id == dragged.id) from = views.size
-            views += v
-            rects += r
-            tabs += t
-        }
+    for ((v, r, t) in unfiled) {
+        if (dragged != null && t.id == dragged.id) from = views.size
+        views += v
+        rects += r
+        tabs += t
     }
+    val pinnedRect = if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow) screenRect(pinnedBox) else Rect()
+    drag.shelfSlotViews = views
+    drag.shelfSlotRects = rects
+    drag.shelfSlotTabs = tabs
+    drag.shelfFromIdx = from
+    drag.shelfInsertIdx = null
+    drag.shelfHasFolders = blocks.isNotEmpty()
+    drag.shelfUnfiledTopY = blocks.lastOrNull()?.rect?.bottom ?: pinnedRect.top
+}
+
+internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
+    val blocks = collectFlowFolderBlocks()
+    val unfiled = collectFlowUnfiledTabs()
+    val views = mutableListOf<View>()
+    val rects = mutableListOf<Rect>()
+    val tabs = mutableListOf<TabData>()
+    var from: Int? = null
+    for ((v, r, t) in unfiled) {
+        if (dragged != null && t.id == dragged.id) from = views.size
+        views += v
+        rects += r
+        tabs += t
+    }
+    val wrapRect = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) screenRect(tabScrollWrap) else Rect()
     drag.flowSlotViews = views
     drag.flowSlotRects = rects
     drag.flowSlotTabs = tabs
-    drag.flowSlotFolders = emptyList()
     drag.flowFromIdx = from
     drag.flowInsertIdx = null
+    drag.flowHasFolders = blocks.isNotEmpty()
+    drag.flowUnfiledTopY = blocks.lastOrNull()?.rect?.bottom ?: wrapRect.top
 }
 
-internal fun MainActivity.captureFlowSlotsForFolder(dragged: FolderData) {
+private fun MainActivity.captureSourceFolderSlots(tab: TabData) {
+    val fid = tab.folderId
+    if (fid == null) {
+        clearSourceFolderSlots()
+        return
+    }
+    val folder = space.folders.firstOrNull { it.id == fid }
+    val children = collectFolderChildTabs(fid, tab.pinned)
+    if (folder == null || children.isEmpty()) {
+        clearSourceFolderSlots()
+        return
+    }
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
-    val folders = mutableListOf<FolderData?>()
-    val childViews = mutableListOf<View>()
+    val tabs = mutableListOf<TabData>()
     var from: Int? = null
-    if (isTabRecyclerInitialized()) {
-        val pairs = mutableListOf<Triple<View, Rect, FolderData?>>()
-        for (i in 0 until tabRecycler.childCount) {
-            val child = tabRecycler.getChildAt(i)
-            when (val holder = tabRecycler.getChildViewHolder(child)) {
-                is MainActivity.FolderRowHolder -> {
-                    val f = holder.folder ?: continue
-                    pairs += Triple(child, screenRect(child), f)
-                }
-                is MainActivity.TabRowHolder -> {
-                    val t = holder.tab ?: continue
-                    if (t.folderId == dragged.id) {
-                        childViews += child
-                    } else if (t.folderId == null) {
-                        pairs += Triple(child, screenRect(child), null)
-                    }
-                }
-            }
-        }
-        pairs.sortBy { it.second.top }
-        for ((v, r, f) in pairs) {
-            if (f != null && f.id == dragged.id) from = views.size
-            views += v
-            rects += r
-            folders += f
+    for ((v, r, t) in children) {
+        if (t.id == tab.id) from = views.size
+        views += v
+        rects += r
+        tabs += t
+    }
+    if (from == null) {
+        clearSourceFolderSlots()
+        return
+    }
+
+    drag.sourceFolderId = fid
+    drag.sourceFolderPinned = tab.pinned
+    drag.sourceFolderColor = folder.color
+    drag.sourceFolderSlotViews = views
+    drag.sourceFolderSlotRects = rects
+    drag.sourceFolderSlotTabs = tabs
+    drag.sourceFolderFromIdx = from
+    drag.sourceFolderInsertIdx = from
+
+    // Replace per-row folder bars with a single continuous vertical bar overlay
+    // while dragging inside/out of this folder so the colored bar never splits.
+    val hiddenBars = mutableListOf<View>()
+    for (v in views) {
+        val bar = findFolderBar(v)
+        if (bar != null && bar.visibility == View.VISIBLE) {
+            bar.visibility = View.INVISIBLE
+            hiddenBars += bar
         }
     }
-    drag.flowSlotViews = views
-    drag.flowSlotRects = rects
-    drag.flowSlotTabs = emptyList()
-    drag.flowSlotFolders = folders
-    drag.flowFromIdx = from
-    drag.flowInsertIdx = null
-    drag.draggedFolderChildViews = drag.draggedFolderChildViews + childViews
+    drag.sourceFolderHiddenBars = hiddenBars
+
+    val firstRect = rects.first()
+    val barCol = folderBarColor(folder.color)
+    val initialH = (views.size * tabRowH - dp(4)).coerceAtLeast(dp(4))
+    val overlay = View(this).apply {
+        background = roundedSide(barCol, 0, 0, 2, 2)
+        // Above sidebar (10dp), below MorphGhost (24dp).
+        elevation = dpF(11)
+        isClickable = false
+        isFocusable = false
+    }
+    val lp = FrameLayout.LayoutParams(dp(3), initialH).apply {
+        leftMargin = firstRect.left + dp(8) - drag.dragRootX
+        topMargin = firstRect.top - drag.dragRootY
+    }
+    root.addView(overlay, lp)
+    drag.sourceFolderBarOverlay = overlay
 }
+
+private fun MainActivity.clearSourceFolderSlots() {
+    drag.sourceFolderBarOverlay?.let { root.removeView(it) }
+    drag.sourceFolderBarOverlay = null
+    drag.sourceFolderHiddenBars.forEach { it.visibility = View.VISIBLE }
+    drag.sourceFolderHiddenBars = emptyList()
+    resetSlotDisplacement(drag.sourceFolderSlotViews, immediate = true)
+    drag.sourceFolderId = null
+    drag.sourceFolderPinned = false
+    drag.sourceFolderSlotViews = emptyList()
+    drag.sourceFolderSlotRects = emptyList()
+    drag.sourceFolderSlotTabs = emptyList()
+    drag.sourceFolderFromIdx = null
+    drag.sourceFolderInsertIdx = null
+}
+
+private fun MainActivity.captureFolderDragSlots(dragged: FolderData) {
+    val shelfBlocks = collectPinnedFolderBlocks()
+    val flowBlocks = collectFlowFolderBlocks()
+    val shelfUnfiled = collectPinnedUnfiledTabs().map { it.first }
+    val flowUnfiled = collectFlowUnfiledTabs().map { it.first }
+
+    val shelfFrom = shelfBlocks.indexOfFirst { it.folder.id == dragged.id }.takeIf { it >= 0 }
+    val flowFrom = flowBlocks.indexOfFirst { it.folder.id == dragged.id }.takeIf { it >= 0 }
+
+    val draggedBlock = shelfFrom?.let { shelfBlocks[it] } ?: flowFrom?.let { flowBlocks[it] }
+
+    drag.shelfFolderBlocks = shelfBlocks
+    drag.shelfUnfiledViewsForFolder = shelfUnfiled
+    drag.shelfFolderFromIdx = shelfFrom
+    drag.shelfFolderInsertIdx = shelfFrom
+
+    drag.flowFolderBlocks = flowBlocks
+    drag.flowUnfiledViewsForFolder = flowUnfiled
+    drag.flowFolderFromIdx = flowFrom
+    drag.flowFolderInsertIdx = flowFrom
+
+    drag.draggedFolderChildViews = draggedBlock?.childViews ?: emptyList()
+    drag.draggedFolderBlockH = draggedBlock?.rect?.height()?.coerceAtLeast(tabRowH) ?: tabRowH
+}
+
+// ---- Displacement math -----------------------------------------------------
+
+private fun MainActivity.favExpansionOffsetY(): Int =
+    if (isFavBoxInitialized() && drag.favBaseHeight > 0) {
+        (favBox.height - drag.favBaseHeight).coerceAtLeast(0)
+    } else {
+        0
+    }
 
 private fun MainActivity.slotTargetPoint(rects: List<Rect>, slotIdx: Int, gridColumns: Int?): Pair<Float, Float> {
     if (slotIdx in rects.indices) {
@@ -331,14 +571,17 @@ private fun MainActivity.applySlotDisplacement(
     rects: List<Rect>,
     fromIdx: Int?,
     insertIdx: Int?,
-    gridColumns: Int?
+    gridColumns: Int?,
+    collapseWhenOutside: Boolean = false
 ) {
     val count = minOf(views.size, rects.size)
     for (i in 0 until count) {
         if (fromIdx != null && i == fromIdx) continue
         val v = views[i]
         val targetIdx = when {
-            insertIdx == null -> i
+            insertIdx == null -> {
+                if (collapseWhenOutside && fromIdx != null && i > fromIdx) i - 1 else i
+            }
             fromIdx == null -> if (i >= insertIdx) i + 1 else i
             fromIdx < insertIdx && i in (fromIdx + 1)..insertIdx -> i - 1
             fromIdx > insertIdx && i in insertIdx until fromIdx -> i + 1
@@ -356,6 +599,57 @@ private fun MainActivity.applySlotDisplacement(
         }
         if (v.translationX != dx || v.translationY != dy) {
             v.animate().translationX(dx).translationY(dy).setDuration(140).start()
+        }
+    }
+}
+
+private fun MainActivity.updateSourceFolderBarOverlay(insideFolder: Boolean) {
+    val overlay = drag.sourceFolderBarOverlay ?: return
+    val totalCount = drag.sourceFolderSlotViews.size
+    val displayCount = if (insideFolder) totalCount else (totalCount - 1)
+    if (displayCount <= 0) {
+        overlay.visibility = View.GONE
+        return
+    }
+    overlay.visibility = View.VISIBLE
+    val targetH = (displayCount * tabRowH - dp(4)).coerceAtLeast(dp(4))
+    val lp = overlay.layoutParams
+    if (lp != null && lp.height != targetH) {
+        lp.height = targetH
+        overlay.layoutParams = lp
+    }
+    overlay.translationY = favExpansionOffsetY().toFloat()
+}
+
+private fun MainActivity.applyFolderBlockDisplacement(
+    blocks: List<FolderBlock>,
+    unfiledViews: List<View>,
+    fromIdx: Int?,
+    insertIdx: Int?
+) {
+    val blockShift = drag.draggedFolderBlockH.coerceAtLeast(tabRowH).toFloat()
+    val incomingShift = tabRowH.toFloat()
+
+    for (i in blocks.indices) {
+        if (fromIdx != null && i == fromIdx) continue
+        val dy = when {
+            insertIdx == null -> 0f
+            fromIdx == null -> if (i >= insertIdx) incomingShift else 0f
+            fromIdx < insertIdx && i in (fromIdx + 1)..insertIdx -> -blockShift
+            fromIdx > insertIdx && i in insertIdx until fromIdx -> blockShift
+            else -> 0f
+        }
+        for (v in blocks[i].allViews) {
+            if (v.translationY != dy) {
+                v.animate().translationY(dy).setDuration(140).start()
+            }
+        }
+    }
+
+    val unfiledDy = if (fromIdx == null && insertIdx != null) incomingShift else 0f
+    for (v in unfiledViews) {
+        if (v.translationY != unfiledDy) {
+            v.animate().translationY(unfiledDy).setDuration(140).start()
         }
     }
 }
@@ -387,14 +681,27 @@ internal fun MainActivity.resetAllDisplacements() {
     resetSlotDisplacement(drag.favSlotViews, immediate = true)
     resetSlotDisplacement(drag.shelfSlotViews, immediate = true)
     resetSlotDisplacement(drag.flowSlotViews, immediate = true)
+    clearSourceFolderSlots()
+    drag.shelfFolderBlocks.forEach { resetSlotDisplacement(it.allViews, immediate = true) }
+    resetSlotDisplacement(drag.shelfUnfiledViewsForFolder, immediate = true)
+    drag.flowFolderBlocks.forEach { resetSlotDisplacement(it.allViews, immediate = true) }
+    resetSlotDisplacement(drag.flowUnfiledViewsForFolder, immediate = true)
+
     drag.favSlotViews = emptyList(); drag.favSlotRects = emptyList()
     drag.favFromIdx = null; drag.favInsertIdx = null
     drag.shelfSlotViews = emptyList(); drag.shelfSlotRects = emptyList()
-    drag.shelfSlotFolders = emptyList()
+    drag.shelfSlotTabs = emptyList()
     drag.shelfFromIdx = null; drag.shelfInsertIdx = null
+    drag.shelfUnfiledTopY = 0; drag.shelfHasFolders = false
     drag.flowSlotViews = emptyList(); drag.flowSlotRects = emptyList()
-    drag.flowSlotTabs = emptyList(); drag.flowSlotFolders = emptyList()
+    drag.flowSlotTabs = emptyList()
     drag.flowFromIdx = null; drag.flowInsertIdx = null
+    drag.flowUnfiledTopY = 0; drag.flowHasFolders = false
+    drag.shelfFolderBlocks = emptyList(); drag.shelfUnfiledViewsForFolder = emptyList()
+    drag.shelfFolderFromIdx = null; drag.shelfFolderInsertIdx = null
+    drag.flowFolderBlocks = emptyList(); drag.flowUnfiledViewsForFolder = emptyList()
+    drag.flowFolderFromIdx = null; drag.flowFolderInsertIdx = null
+    drag.draggedFolderBlockH = 0
 }
 
 private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
@@ -416,6 +723,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
             lp.height = if (extraRows == 0) ViewGroup.LayoutParams.WRAP_CONTENT else targetH
             favBox.layoutParams = lp
         }
+        drag.sourceFolderBarOverlay?.translationY = favExpansionOffsetY().toFloat()
         return
     }
     val anim = ValueAnimator.ofInt(startH, targetH).apply {
@@ -424,6 +732,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
             val lp = favBox.layoutParams ?: return@addUpdateListener
             lp.height = va.animatedValue as Int
             favBox.layoutParams = lp
+            drag.sourceFolderBarOverlay?.translationY = favExpansionOffsetY().toFloat()
         }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -431,6 +740,7 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
                     val lp = favBox.layoutParams ?: return
                     lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
                     favBox.layoutParams = lp
+                    drag.sourceFolderBarOverlay?.translationY = 0f
                 }
             }
         })
@@ -438,6 +748,8 @@ private fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
     drag.favHeightAnimator = anim
     anim.start()
 }
+
+// ---- Hit testing -----------------------------------------------------------
 
 private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
     if (!isFavBoxInitialized() || !favBox.isAttachedToWindow) return null
@@ -450,65 +762,210 @@ private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
     return if (drag.favFromIdx != null) n - 1 else n
 }
 
-private fun MainActivity.shelfInsertIndexAt(rawX: Float, rawY: Float): Int? {
-    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) return null
+private fun MainActivity.sourceFolderInsertIndexAt(rawX: Float, adjY: Float): Int? {
+    val rects = drag.sourceFolderSlotRects
+    if (rects.isEmpty()) return null
+    val box = Rect(rects.first().left, rects.first().top, rects.first().right, rects.last().bottom)
+    if (!box.contains(rawX.toInt(), adjY.toInt())) return null
+    for (i in rects.indices) {
+        if (adjY < rects[i].bottom) return i
+    }
+    return rects.lastIndex
+}
+
+private fun MainActivity.shelfUnfiledDropRect(): Rect? {
+    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+        return null
+    }
     val r = screenRect(pinnedBox)
-    if (r.height() == 0) r.bottom = r.top + tabRowH
-    if (!r.contains(rawX.toInt(), rawY.toInt())) return null
+    val offset = favExpansionOffsetY()
+    // Shift back into snapshot coordinates so all comparisons use adjY consistently.
+    r.offset(0, -offset)
+    val top = maxOf(r.top, drag.shelfUnfiledTopY)
+    val maxBottom = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
+        screenRect(tabScrollWrap).top - offset
+    } else {
+        Int.MAX_VALUE
+    }
+    var bottom = r.bottom
+    if (drag.shelfSlotRects.isEmpty()) {
+        bottom = if (!drag.shelfHasFolders) {
+            minOf(top + tabRowH, maxBottom)
+        } else {
+            // Give a small escape strip below pinned folders so a pinned-folder tab
+            // can be pulled out into unfiled Stock without dropping straight into Flow.
+            minOf(top + dp(24), maxBottom)
+        }
+    }
+    if (bottom <= top) return null
+    return Rect(r.left, top, r.right, bottom)
+}
+
+private fun MainActivity.shelfInsertIndexAt(rawX: Float, adjY: Float): Int? {
+    val r = shelfUnfiledDropRect() ?: return null
+    if (!r.contains(rawX.toInt(), adjY.toInt())) return null
     val n = drag.shelfSlotRects.size
     if (n == 0) return 0
     if (drag.shelfFromIdx != null) {
         for (i in 0 until n) {
-            if (rawY < drag.shelfSlotRects[i].bottom) return i
+            if (adjY < drag.shelfSlotRects[i].bottom) return i
         }
         return n - 1
     }
     for (i in 0 until n) {
-        if (rawY < drag.shelfSlotRects[i].centerY()) return i
+        if (adjY < drag.shelfSlotRects[i].centerY()) return i
     }
     return n
 }
 
-private fun MainActivity.flowInsertIndexAt(rawX: Float, rawY: Float): Int? {
+private fun MainActivity.flowUnfiledDropRect(): Rect? {
     if (!isTabScrollWrapInitialized() || !tabScrollWrap.isAttachedToWindow) return null
-    if (!screenRect(tabScrollWrap).contains(rawX.toInt(), rawY.toInt())) return null
+    val r = screenRect(tabScrollWrap)
+    r.offset(0, -favExpansionOffsetY())
+    val top = maxOf(r.top, drag.flowUnfiledTopY)
+    if (r.bottom <= top) return null
+    return Rect(r.left, top, r.right, r.bottom)
+}
+
+private fun MainActivity.flowInsertIndexAt(rawX: Float, adjY: Float): Int? {
+    val r = flowUnfiledDropRect() ?: return null
+    if (!r.contains(rawX.toInt(), adjY.toInt())) return null
     val n = drag.flowSlotRects.size
     if (n == 0) return 0
     if (drag.flowFromIdx != null) {
         for (i in 0 until n) {
-            if (rawY < drag.flowSlotRects[i].bottom) return i
+            if (adjY < drag.flowSlotRects[i].bottom) return i
         }
         return n - 1
     }
     for (i in 0 until n) {
-        if (rawY < drag.flowSlotRects[i].centerY()) return i
+        if (adjY < drag.flowSlotRects[i].centerY()) return i
     }
     return n
 }
 
-internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
-    if (drag.dragFolder == null) {
-        val nextFav = favInsertIndexAt(rawX, rawY)
-        if (nextFav != drag.favInsertIdx) {
-            if (drag.favInsertIdx != null && nextFav != null) hapticTick(favBox)
-            drag.favInsertIdx = nextFav
-            updateFavGridExpansion(nextFav)
-            applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
+private fun MainActivity.folderSectionInsertIndexAt(
+    sectionRect: Rect?,
+    blocks: List<FolderBlock>,
+    fromIdx: Int?,
+    rawX: Float,
+    rawY: Float
+): Int? {
+    if (sectionRect == null || !sectionRect.contains(rawX.toInt(), rawY.toInt())) return null
+    if (blocks.isEmpty()) return 0
+    if (fromIdx != null) {
+        for (i in blocks.indices) {
+            if (rawY < blocks[i].rect.bottom) return i
         }
+        return blocks.lastIndex
     }
-    val nextShelf = shelfInsertIndexAt(rawX, rawY)
+    for (i in blocks.indices) {
+        if (rawY < blocks[i].rect.centerY()) return i
+    }
+    return blocks.size
+}
+
+private fun MainActivity.hoverFolderZoneAt(rawX: Float, adjY: Float): DropZone? =
+    drag.dragZones.firstOrNull {
+        it.kind == DropZoneKind.FOLDER && it.rect.contains(rawX.toInt(), adjY.toInt())
+    }
+
+internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
+    if (drag.dragFolder != null) {
+        val shelfRect = if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
+            screenRect(pinnedBox).apply {
+                if (height() == 0) bottom = top + tabRowH
+            }
+        } else null
+        val flowRect = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
+            screenRect(tabScrollWrap)
+        } else null
+
+        val nextShelfFolder = folderSectionInsertIndexAt(
+            shelfRect, drag.shelfFolderBlocks, drag.shelfFolderFromIdx, rawX, rawY
+        )
+        val nextFlowFolder = if (nextShelfFolder == null) {
+            folderSectionInsertIndexAt(
+                flowRect, drag.flowFolderBlocks, drag.flowFolderFromIdx, rawX, rawY
+            )
+        } else null
+
+        if (nextShelfFolder != drag.shelfFolderInsertIdx) {
+            if (drag.shelfFolderInsertIdx != null && nextShelfFolder != null) hapticTick(pinnedBox)
+            drag.shelfFolderInsertIdx = nextShelfFolder
+            applyFolderBlockDisplacement(
+                drag.shelfFolderBlocks,
+                drag.shelfUnfiledViewsForFolder,
+                drag.shelfFolderFromIdx,
+                nextShelfFolder
+            )
+        }
+        if (nextFlowFolder != drag.flowFolderInsertIdx) {
+            if (drag.flowFolderInsertIdx != null && nextFlowFolder != null) hapticTick(tabRecycler)
+            drag.flowFolderInsertIdx = nextFlowFolder
+            applyFolderBlockDisplacement(
+                drag.flowFolderBlocks,
+                drag.flowUnfiledViewsForFolder,
+                drag.flowFolderFromIdx,
+                nextFlowFolder
+            )
+        }
+        return
+    }
+
+    val nextFav = favInsertIndexAt(rawX, rawY)
+    if (nextFav != drag.favInsertIdx) {
+        if (drag.favInsertIdx != null && nextFav != null) hapticTick(favBox)
+        drag.favInsertIdx = nextFav
+        updateFavGridExpansion(nextFav)
+        applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
+    }
+
+    val adjY = rawY - favExpansionOffsetY()
+    // When hovering a target folder (header pill or any of its expanded children),
+    // never displace unfiled slots so folder child rows and vertical indicator bars stay intact.
+    val overOtherFolder = nextFav == null && hoverFolderZoneAt(rawX, adjY) != null
+
+    val nextSourceFolder = if (nextFav == null && !overOtherFolder && drag.sourceFolderId != null) {
+        sourceFolderInsertIndexAt(rawX, adjY)
+    } else null
+
+    val nextShelf = if (nextFav == null && !overOtherFolder && nextSourceFolder == null) {
+        shelfInsertIndexAt(rawX, adjY)
+    } else null
+
+    val nextFlow = if (drag.ghostDragActive && nextFav == null && !overOtherFolder &&
+        nextSourceFolder == null && nextShelf == null
+    ) {
+        flowInsertIndexAt(rawX, adjY)
+    } else null
+
+    if (drag.sourceFolderId != null && nextSourceFolder != drag.sourceFolderInsertIdx) {
+        if (drag.sourceFolderInsertIdx != null && nextSourceFolder != null) {
+            hapticTick(if (drag.sourceFolderPinned) pinnedBox else tabRecycler)
+        }
+        drag.sourceFolderInsertIdx = nextSourceFolder
+        applySlotDisplacement(
+            drag.sourceFolderSlotViews,
+            drag.sourceFolderSlotRects,
+            drag.sourceFolderFromIdx,
+            nextSourceFolder,
+            gridColumns = null,
+            collapseWhenOutside = true
+        )
+        updateSourceFolderBarOverlay(insideFolder = nextSourceFolder != null)
+    }
+
     if (nextShelf != drag.shelfInsertIdx) {
         if (drag.shelfInsertIdx != null && nextShelf != null) hapticTick(pinnedBox)
         drag.shelfInsertIdx = nextShelf
         applySlotDisplacement(drag.shelfSlotViews, drag.shelfSlotRects, drag.shelfFromIdx, nextShelf, gridColumns = null)
     }
-    if (drag.ghostDragActive) {
-        val nextFlow = flowInsertIndexAt(rawX, rawY)
-        if (nextFlow != drag.flowInsertIdx) {
-            if (drag.flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
-            drag.flowInsertIdx = nextFlow
-            applySlotDisplacement(drag.flowSlotViews, drag.flowSlotRects, drag.flowFromIdx, nextFlow, gridColumns = null)
-        }
+
+    if (nextFlow != drag.flowInsertIdx) {
+        if (drag.flowInsertIdx != null && nextFlow != null) hapticTick(tabRecycler)
+        drag.flowInsertIdx = nextFlow
+        applySlotDisplacement(drag.flowSlotViews, drag.flowSlotRects, drag.flowFromIdx, nextFlow, gridColumns = null)
     }
 }
 
@@ -517,6 +974,8 @@ internal fun screenRect(v: View): Rect {
     v.getLocationOnScreen(loc)
     return Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
 }
+
+// ---- Ghost builders --------------------------------------------------------
 
 private fun MainActivity.tabRowFace(tab: TabData): View {
     val isActive = space.activeTab()?.id == tab.id
@@ -592,25 +1051,35 @@ internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
     return (1f - dist / dpF(40)).coerceIn(0f, 1f)
 }
 
+// ---- Drag lifecycle: Tabs --------------------------------------------------
+
 internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
-    val wrap = face.parent as? View ?: return
+    // Row hierarchy is: wrap (FrameLayout, holds folderBar) -> swipeArea (FrameLayout) -> face.
+    val swipeArea = face.parent as? View ?: return
+    val wrap = swipeArea.parent as? View ?: swipeArea
     drag.ghostDragActive = true
     hapticTick(wrap)
-    face.parent?.requestDisallowInterceptTouchEvent(true)
+    wrap.parent?.requestDisallowInterceptTouchEvent(true)
     wrap.scaleX = 1f; wrap.scaleY = 1f
     val rootLoc = IntArray(2)
     root.getLocationOnScreen(rootLoc)
     drag.dragRootX = rootLoc[0]; drag.dragRootY = rootLoc[1]
     val loc = IntArray(2)
     wrap.getLocationOnScreen(loc)
-    drag.dragGrabFracX = if (wrap.width > 0) (downRawX - loc[0]) / wrap.width else 0.5f
-    drag.dragGrabFracY = if (wrap.height > 0) (downRawY - loc[1]) / wrap.height else 0.5f
-    val ghost = buildMorphGhostForTab(tab, wrap.width)
-    drag.dragGhost = ghost
-    root.addView(ghost, FrameLayout.LayoutParams(wrap.width, tabRowH))
+    val rowW = wrap.width.coerceAtLeast(dp(180))
+    val rowH = wrap.height.coerceAtLeast(tabRowH)
+    drag.dragGrabFracX = ((downRawX - loc[0]) / rowW).coerceIn(0f, 1f)
+    drag.dragGrabFracY = ((downRawY - loc[1]) / rowH).coerceIn(0f, 1f)
+
     captureFavSlots(null)
-    captureShelfSlots(if (tab.pinned) tab else null)
-    captureFlowSlots(if (!tab.pinned) tab else null)
+    captureShelfSlots(if (tab.pinned && tab.folderId == null) tab else null)
+    captureFlowSlots(if (!tab.pinned && tab.folderId == null) tab else null)
+    captureSourceFolderSlots(tab)
+
+    val ghost = buildMorphGhostForTab(tab, rowW)
+    drag.dragGhost = ghost
+    root.addView(ghost, FrameLayout.LayoutParams(rowW, tabRowH))
+
     positionDragGhost(downRawX, downRawY)
     wrap.alpha = 0.0f
     drag.dragSource = wrap
@@ -620,6 +1089,29 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     drag.dragZones = buildTabZones(tab)
     drag.dragZone = null
 }
+
+private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
+    val zones = mutableListOf<DropZone>()
+    // Other folders (header pill + all expanded children as one atomic drop block)
+    // come first so hovering or dropping onto a folder never splits its vertical bar.
+    // The tab's own folder is excluded so it can be reordered inside or dragged out.
+    for (block in collectPinnedFolderBlocks() + collectFlowFolderBlocks()) {
+        if (block.folder.id == tab.folderId) continue
+        zones += DropZone(block.rect, DropZoneKind.FOLDER, block.folder, block.headerView)
+    }
+    if (isFavBoxInitialized() && favBox.isAttachedToWindow) {
+        zones += DropZone(screenRect(favBox), DropZoneKind.FAV, null, favBox)
+    }
+    shelfUnfiledDropRect()?.let { r ->
+        zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
+    }
+    flowUnfiledDropRect()?.let { r ->
+        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+    }
+    return zones
+}
+
+// ---- Drag lifecycle: Folders -----------------------------------------------
 
 internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRawX: Float, downRawY: Float) {
     drag.ghostDragActive = true
@@ -632,8 +1124,8 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     row.getLocationOnScreen(loc)
     val w = row.width.coerceAtLeast(dp(180))
     val h = row.height.coerceAtLeast(tabRowH)
-    drag.dragGrabFracX = if (w > 0) (downRawX - loc[0]) / w else 0.5f
-    drag.dragGrabFracY = if (h > 0) (downRawY - loc[1]) / h else 0.5f
+    drag.dragGrabFracX = ((downRawX - loc[0]) / w).coerceIn(0f, 1f)
+    drag.dragGrabFracY = ((downRawY - loc[1]) / h).coerceIn(0f, 1f)
     val pillFace = buildFolderPillFace(folder, showCount = true)
     val ghost = MorphGhost(
         this,
@@ -643,35 +1135,27 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     )
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(w, h))
-    drag.draggedFolderChildViews = emptyList()
-    captureShelfSlotsForFolder(folder)
-    captureFlowSlotsForFolder(folder)
+    captureFolderDragSlots(folder)
     drag.dragSource = row
     drag.dragTab = null
     drag.dragFav = null
     drag.dragFolder = folder
-    drag.dragZones = buildFolderZones(folder)
+    drag.dragZones = buildFolderZones()
     drag.dragZone = null
     positionDragGhost(downRawX, downRawY)
     row.alpha = 0f
     drag.draggedFolderChildViews.forEach { it.alpha = 0f }
 }
 
-private fun MainActivity.buildFolderZones(dragged: FolderData): List<DropZone> {
+private fun MainActivity.buildFolderZones(): List<DropZone> {
     val zones = mutableListOf<DropZone>()
-    for (other in space.folders) {
-        if (other.id == dragged.id) continue
-        val header = folderHeaderViews[other.id] ?: continue
-        if (!header.isAttachedToWindow) continue
-        zones += DropZone(screenRect(header), DropZoneKind.FOLDER, other, null, header)
-    }
     if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
         val shelfRect = screenRect(pinnedBox)
         if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
-        zones += DropZone(shelfRect, DropZoneKind.SHELF, null, null, pinnedBox)
+        zones += DropZone(shelfRect, DropZoneKind.SHELF, null, pinnedBox)
     }
     if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
-        zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, null, tabScrollWrap)
+        zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, tabScrollWrap)
     }
     return zones
 }
@@ -695,6 +1179,9 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                 false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                    return@setOnTouchListener false
+                }
                 lastTouchRawX = ev.rawX
                 lastTouchRawY = ev.rawY
                 val dx = ev.rawX - downRawX
@@ -735,6 +1222,8 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
     }
 }
 
+// ---- Drag lifecycle: Favorites ---------------------------------------------
+
 private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
     drag.ghostDragActive = true
     hapticTick(tile)
@@ -745,38 +1234,44 @@ private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: F
     drag.dragRootX = rootLoc[0]; drag.dragRootY = rootLoc[1]
     val loc = IntArray(2)
     tile.getLocationOnScreen(loc)
-    drag.dragGrabFracX = if (tile.width > 0) (downRawX - loc[0]) / tile.width else 0.5f
-    drag.dragGrabFracY = if (tile.height > 0) (downRawY - loc[1]) / tile.height else 0.5f
+    drag.dragGrabFracX = if (tile.width > 0) ((downRawX - loc[0]) / tile.width).coerceIn(0f, 1f) else 0.5f
+    drag.dragGrabFracY = if (tile.height > 0) ((downRawY - loc[1]) / tile.height).coerceIn(0f, 1f) else 0.5f
     val ghost = buildMorphGhostForFav(fav, tile.width, tile.height)
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(tile.width, tile.height))
     captureFavSlots(fav)
     captureShelfSlots(null)
-    captureFlowSlots()
+    captureFlowSlots(null)
     positionDragGhost(downRawX, downRawY)
     tile.alpha = 0.0f
     drag.dragSource = tile
     drag.dragFav = fav
     drag.dragTab = null
+    drag.dragFolder = null
     drag.dragZones = buildFavZones(fav)
     drag.dragZone = null
 }
 
 private fun MainActivity.buildFavZones(dragged: FavoriteData): List<DropZone> {
     val zones = mutableListOf<DropZone>()
+    for (block in collectPinnedFolderBlocks() + collectFlowFolderBlocks()) {
+        zones += DropZone(block.rect, DropZoneKind.FOLDER, block.folder, block.headerView)
+    }
     for (i in 0 until favBox.childCount) {
         val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
         for (j in 0 until rowBox.childCount) {
             val v = rowBox.getChildAt(j)
             val f = v.tag as? FavoriteData ?: continue
             if (f === dragged) continue
-            zones += DropZone(screenRect(v), DropZoneKind.TILE, null, null, v, f)
+            zones += DropZone(screenRect(v), DropZoneKind.TILE, null, v, f)
         }
     }
-    val shelfRect = screenRect(pinnedBox)
-    if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
-    zones += DropZone(shelfRect, DropZoneKind.SHELF, null, null, pinnedBox)
-    zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, null, tabScrollWrap)
+    shelfUnfiledDropRect()?.let { r ->
+        zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
+    }
+    flowUnfiledDropRect()?.let { r ->
+        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+    }
     return zones
 }
 
@@ -795,6 +1290,9 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                 false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                    return@setOnTouchListener false
+                }
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 when {
@@ -850,40 +1348,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
     }
 }
 
-private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
-    val zones = mutableListOf<DropZone>()
-    // Put folder headers first so dropping directly onto a folder pill wins over SHELF/LIST/ROW.
-    for (folder in space.folders) {
-        val header = folderHeaderViews[folder.id] ?: continue
-        if (!header.isAttachedToWindow) continue
-        // Only the folder header pill itself is a FOLDER drop zone so dragging a tab
-        // downward past the folder's children can reorder within or escape the folder.
-        zones += DropZone(screenRect(header), DropZoneKind.FOLDER, folder, null, header)
-    }
-    zones += DropZone(screenRect(favBox), DropZoneKind.FAV, null, null, favBox)
-    if (isPinnedBoxInitialized() && pinnedBox.visibility == View.VISIBLE) {
-        val shelfRect = screenRect(pinnedBox)
-        if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
-        zones += DropZone(shelfRect, DropZoneKind.SHELF, null, null, pinnedBox)
-    }
-    for (t in space.tabs) {
-        if (t.id == tab.id) continue
-        val wrap = tabRowWraps[t.id] ?: listRowView(t.id) ?: continue
-        zones += DropZone(screenRect(wrap), DropZoneKind.ROW, null, t, wrap)
-    }
-    zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, null, tabScrollWrap)
-    return zones
-}
-
-private fun MainActivity.listRowView(tabId: Long): View? {
-    if (!isTabRecyclerInitialized()) return null
-    for (i in 0 until tabRecycler.childCount) {
-        val child = tabRecycler.getChildAt(i)
-        val holder = tabRecycler.getChildViewHolder(child) as? MainActivity.TabRowHolder ?: continue
-        if (holder.tab?.id == tabId) return child
-    }
-    return null
-}
+// ---- Move / Highlight / Cleanup --------------------------------------------
 
 private fun MainActivity.positionDragGhost(rawX: Float, rawY: Float) {
     val ghost = drag.dragGhost ?: return
@@ -898,28 +1363,46 @@ internal fun MainActivity.dragMove(rawX: Float, rawY: Float) {
     updateDragZone(rawX, rawY)
 }
 
+private fun MainActivity.zoneAt(rawX: Float, rawY: Float): DropZone? {
+    val adjY = rawY - favExpansionOffsetY()
+    return drag.dragZones.firstOrNull { z ->
+        val y = if (z.kind == DropZoneKind.FAV || z.kind == DropZoneKind.TILE) rawY else adjY
+        z.rect.contains(rawX.toInt(), y.toInt())
+    }
+}
+
 private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
-    val zone = drag.dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+    val zone = zoneAt(rawX, rawY)
     if (zone === drag.dragZone) return
     clearDragHighlight()
     drag.dragZone = zone
     if (zone == null) return
     when (zone.kind) {
-        DropZoneKind.FAV, DropZoneKind.ROW, DropZoneKind.TILE -> Unit
+        DropZoneKind.FAV, DropZoneKind.TILE -> Unit
         DropZoneKind.FOLDER -> {
             val header = zone.view ?: return
             header.background = rounded(tileSel, 10)
             drag.dragHighlightRestore = { header.background = null }
         }
         DropZoneKind.LIST -> {
-            if (drag.flowSlotViews.isEmpty()) {
+            val isEmptyList = if (drag.dragFolder != null) {
+                drag.flowFolderBlocks.isEmpty() && drag.flowUnfiledViewsForFolder.isEmpty()
+            } else {
+                drag.flowSlotViews.isEmpty() && !drag.flowHasFolders
+            }
+            if (isEmptyList) {
                 tabScrollWrap.background =
                     rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
                 drag.dragHighlightRestore = { tabScrollWrap.background = null }
             }
         }
         DropZoneKind.SHELF -> {
-            if (drag.shelfSlotViews.isEmpty()) {
+            val isEmptyShelf = if (drag.dragFolder != null) {
+                drag.shelfFolderBlocks.isEmpty() && drag.shelfUnfiledViewsForFolder.isEmpty()
+            } else {
+                drag.shelfSlotViews.isEmpty() && !drag.shelfHasFolders
+            }
+            if (isEmptyShelf) {
                 pinnedBox.background = rounded(tileSel, 10, accent, 2)
                 drag.dragHighlightRestore = { pinnedBox.background = null }
             }
@@ -953,60 +1436,80 @@ internal fun MainActivity.cancelDrag() {
     cleanupDragViews()
 }
 
-private fun MainActivity.zoneAt(rawX: Float, rawY: Float): DropZone? =
-    drag.dragZones.firstOrNull { it.rect.contains(rawX.toInt(), rawY.toInt()) }
+// ---- Drop execution --------------------------------------------------------
 
 internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, startRawY: Float) {
     val zone = zoneAt(rawX, rawY)
     val tab = drag.dragTab
     val fav = drag.dragFav
     val folder = drag.dragFolder
+
     val favTargetIdx = drag.favInsertIdx
     val shelfTargetIdx = drag.shelfInsertIdx
     val flowTargetIdx = drag.flowInsertIdx
-    val shelfFolderSnapshot = drag.shelfSlotFolders.toList()
-    val flowFolderSnapshot = drag.flowSlotFolders.toList()
+    val sourceFolderId = drag.sourceFolderId
+    val sourceFolderTargetIdx = drag.sourceFolderInsertIdx
+    val sourceFolderSnapshot = drag.sourceFolderSlotTabs.toList()
+    val shelfSnapshot = drag.shelfSlotTabs.toList()
     val flowSnapshot = drag.flowSlotTabs.toList()
-    val flowTargetAnchor = if (flowTargetIdx != null && flowTargetIdx in flowSnapshot.indices) {
-        flowSnapshot[flowTargetIdx]
-    } else null
+
+    val shelfFolderTargetIdx = drag.shelfFolderInsertIdx
+    val flowFolderTargetIdx = drag.flowFolderInsertIdx
+    val shelfFolderSnapshot = drag.shelfFolderBlocks.map { it.folder }
+    val flowFolderSnapshot = drag.flowFolderBlocks.map { it.folder }
+
     val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
     cleanupDragViews()
+
     when {
-        folder != null && shelfTargetIdx != null -> {
-            executeFolderSlotDrop(folder, newPinned = true, targetIdx = shelfTargetIdx, slotFolders = shelfFolderSnapshot)
+        // 1. Folder drags
+        folder != null && shelfFolderTargetIdx != null -> {
+            executeFolderSlotDrop(folder, newPinned = true, targetIdx = shelfFolderTargetIdx, sectionFolders = shelfFolderSnapshot)
         }
-        folder != null && flowTargetIdx != null -> {
-            executeFolderSlotDrop(folder, newPinned = false, targetIdx = flowTargetIdx, slotFolders = flowFolderSnapshot)
+        folder != null && flowFolderTargetIdx != null -> {
+            executeFolderSlotDrop(folder, newPinned = false, targetIdx = flowFolderTargetIdx, sectionFolders = flowFolderSnapshot)
         }
         folder != null && zone != null -> {
-            executeFolderDrop(folder, zone, rawY)
+            executeFolderFallbackDrop(folder, zone)
         }
+
+        // 2. Tab drags
         tab != null && favTargetIdx != null -> {
-            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.FAV, null, null, favBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            executeTabToFav(tab, favTargetIdx)
         }
-        tab != null && zone?.kind == DropZoneKind.FOLDER -> {
-            executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+        tab != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
+            executeTabToFolder(tab, zone.folder)
+        }
+        tab != null && sourceFolderId != null && sourceFolderTargetIdx != null -> {
+            executeTabReorderInFolder(tab, sourceFolderId, sourceFolderTargetIdx, sourceFolderSnapshot)
         }
         tab != null && shelfTargetIdx != null -> {
-            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.SHELF, null, null, pinnedBox), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
-        }
-        tab != null && zone != null -> {
-            executeTabDrop(tab, zone, rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            executeTabToUnfiledShelf(tab, shelfTargetIdx, shelfSnapshot)
         }
         tab != null && flowTargetIdx != null -> {
-            executeTabDrop(tab, DropZone(Rect(), DropZoneKind.LIST, null, null, tabScrollWrap), rawY, favTargetIdx, shelfTargetIdx, flowTargetIdx, flowSnapshot, flowTargetAnchor)
+            executeTabToUnfiledFlow(tab, flowTargetIdx, flowSnapshot)
+        }
+        tab != null && zone?.kind == DropZoneKind.SHELF -> {
+            executeTabToUnfiledShelf(tab, shelfSnapshot.size, shelfSnapshot)
+        }
+        tab != null && zone?.kind == DropZoneKind.LIST -> {
+            executeTabToUnfiledFlow(tab, flowSnapshot.size, flowSnapshot)
+        }
+
+        // 3. Favorite tile drags
+        fav != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
+            executeTileToFolder(fav, zone.folder)
         }
         fav != null && shelfTargetIdx != null -> {
             executeTileToShelf(fav, shelfTargetIdx)
         }
-        fav != null && zone != null && zone.kind == DropZoneKind.SHELF -> {
+        fav != null && zone?.kind == DropZoneKind.SHELF -> {
             executeTileToShelf(fav, shelfTargetIdx)
         }
         fav != null && favTargetIdx != null && moved -> {
             executeTileReorder(fav, favTargetIdx)
         }
-        fav != null && zone != null && zone.kind == DropZoneKind.TILE && zone.favItem != null -> {
+        fav != null && zone?.kind == DropZoneKind.TILE && zone.favItem != null -> {
             val anchorIdx = state.favorites.indexOf(zone.favItem)
             if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
         }
@@ -1015,144 +1518,162 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
             saveState()
             addTabWithUrl(fav.url, fav.name)
         }
-        tab != null && !moved -> Unit
-        fav != null && !moved -> Unit
+
+        else -> Unit
     }
 }
 
-private fun MainActivity.executeTabDrop(
-    tab: TabData,
-    zone: DropZone,
-    rawY: Float,
-    favTargetIdx: Int? = null,
-    shelfTargetIdx: Int? = null,
-    flowTargetIdx: Int? = null,
-    flowSnapshot: List<TabData> = emptyList(),
-    flowTargetAnchor: TabData? = null
-) {
-    when (zone.kind) {
-        DropZoneKind.FAV -> {
-            if (state.favorites.none { it.url == tab.url }) {
-                val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-                val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
-                val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
-                state.favorites.add(pos, entry)
-            }
-            saveState()
-            refreshSidebarDynamic()
-        }
-        DropZoneKind.SHELF -> {
-            val sp = space
-            tab.pinned = true
-            tab.folderId = null
-            val pinnedNow = sp.tabs.filter { it.pinned && it.id != tab.id }.toMutableList()
-            val pos = (shelfTargetIdx ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
-            pinnedNow.add(pos, tab)
-            val rest = sp.tabs.filter { !it.pinned && it.id != tab.id }
-            sp.tabs.clear()
-            sp.tabs.addAll(pinnedNow)
-            sp.tabs.addAll(rest)
-            saveState()
-            refreshSidebarDynamic()
-        }
-        DropZoneKind.FOLDER -> {
-            val folder = zone.folder ?: return
-            val sp = space
-            sp.tabs.remove(tab)
-            tab.pinned = folder.pinned
-            tab.folderId = folder.id
-            sp.tabs += tab
-            saveState()
-            refreshSidebarDynamic()
-        }
-        DropZoneKind.ROW, DropZoneKind.LIST -> {
-            val sp = space
-            if (flowTargetIdx != null) {
-                val remaining = flowSnapshot.filter { it.id != tab.id }.toMutableList()
-                val pos = flowTargetIdx.coerceIn(0, remaining.size)
-                tab.pinned = false
-                val prevFolderId = remaining.getOrNull(pos - 1)?.folderId
-                val nextFolderId = remaining.getOrNull(pos)?.folderId
-                // Only keep/join a folder when inserted strictly between two tabs of that folder.
-                // Dropping below a folder's last tab (or into empty space) pulls the tab out.
-                tab.folderId = if (prevFolderId != null && prevFolderId == nextFolderId) {
-                    prevFolderId
-                } else {
-                    null
-                }
-                remaining.add(pos, tab)
-                val inFlow = remaining.map { it.id }.toHashSet()
-                val newTabs = mutableListOf<TabData>()
-                newTabs += sp.tabs.filter { it.pinned && it.id != tab.id }
-                newTabs += remaining
-                newTabs += sp.tabs.filter { !it.pinned && it.id !in inFlow && it.id != tab.id }
-                sp.tabs.clear()
-                sp.tabs.addAll(newTabs)
-                saveState()
-                refreshSidebarDynamic()
-                return
-            }
-            if (zone.kind == DropZoneKind.ROW) {
-                val anchor = zone.rowTab ?: return
-                val before = rawY < zone.rect.centerY()
-                sp.tabs.remove(tab)
-                if (!anchor.pinned) tab.pinned = false
-                if (!tab.pinned) tab.folderId = anchor.folderId
-                val idx = sp.tabs.indexOf(anchor)
-                if (idx < 0) sp.tabs += tab else sp.tabs.add(if (before) idx else idx + 1, tab)
-                saveState()
-                refreshSidebarDynamic()
-            } else if (tab.pinned || tab.folderId != null) {
-                sp.tabs.remove(tab)
-                tab.pinned = false
-                tab.folderId = null
-                val idx = flowTargetAnchor?.let { sp.tabs.indexOf(it) } ?: -1
-                if (idx < 0) sp.tabs += tab else sp.tabs.add(idx, tab)
-                saveState()
-                refreshSidebarDynamic()
-            }
-        }
-        DropZoneKind.TILE -> Unit
+private fun MainActivity.executeTabToFav(tab: TabData, favTargetIdx: Int?) {
+    if (state.favorites.none { it.url == tab.url }) {
+        val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+        val entry = FavoriteData(tab.title.ifBlank { host }, tab.url)
+        val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
+        state.favorites.add(pos, entry)
     }
+    saveState()
+    refreshSidebarDynamic()
+}
+
+private fun MainActivity.executeTabToFolder(tab: TabData, folder: FolderData) {
+    val sp = space
+    sp.tabs.remove(tab)
+    tab.pinned = folder.pinned
+    tab.folderId = folder.id
+    sp.tabs += tab
+    saveState()
+    refreshSidebarDynamic()
+}
+
+private fun MainActivity.executeTabReorderInFolder(
+    tab: TabData,
+    folderId: Long,
+    targetIdx: Int,
+    folderSnapshot: List<TabData>
+) {
+    val sp = space
+    val remaining = folderSnapshot.filter { it.id != tab.id }.toMutableList()
+    val pos = targetIdx.coerceIn(0, remaining.size)
+    remaining.add(pos, tab)
+
+    // Keep any offscreen/hidden tabs in the same folder after the visible reordered slice.
+    val placedIds = remaining.mapTo(HashSet()) { it.id }
+    val extraInFolder = sp.tabs.filter {
+        it.folderId == folderId && it.pinned == tab.pinned && it.id !in placedIds
+    }
+    val reorderedFolderTabs = remaining + extraInFolder
+    val folderTabIds = reorderedFolderTabs.mapTo(HashSet()) { it.id }
+
+    // Replace in-place at the first index where this folder's tabs appear.
+    val firstIdx = sp.tabs.indexOfFirst { it.id in folderTabIds }.coerceAtLeast(0)
+    val others = sp.tabs.filter { it.id !in folderTabIds }.toMutableList()
+    val insertAt = firstIdx.coerceIn(0, others.size)
+    others.addAll(insertAt, reorderedFolderTabs)
+
+    if (others.map { it.id } != sp.tabs.map { it.id }) {
+        sp.tabs.clear()
+        sp.tabs.addAll(others)
+        saveState()
+    }
+    refreshSidebarDynamic()
+}
+
+private fun MainActivity.executeTabToUnfiledShelf(
+    tab: TabData,
+    targetIdx: Int,
+    shelfSnapshot: List<TabData>
+) {
+    val sp = space
+    val wasPinned = tab.pinned
+    val wasFolderId = tab.folderId
+    tab.pinned = true
+    tab.folderId = null
+
+    val remainingUnfiled = shelfSnapshot.filter { it.id != tab.id }.toMutableList()
+    val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
+    remainingUnfiled.add(pos, tab)
+
+    val unfiledIds = remainingUnfiled.mapTo(HashSet()) { it.id }
+    val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != tab.id }
+    val otherUnfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id !in unfiledIds }
+    val unpinnedTabs = sp.tabs.filter { !it.pinned && it.id != tab.id }
+
+    val newTabs = mutableListOf<TabData>()
+    newTabs += pinnedFolderTabs
+    newTabs += remainingUnfiled
+    newTabs += otherUnfiledPinned
+    newTabs += unpinnedTabs
+
+    val unchanged = wasPinned && wasFolderId == null && newTabs.map { it.id } == sp.tabs.map { it.id }
+    if (!unchanged) {
+        sp.tabs.clear()
+        sp.tabs.addAll(newTabs)
+        saveState()
+    }
+    refreshSidebarDynamic()
+}
+
+private fun MainActivity.executeTabToUnfiledFlow(
+    tab: TabData,
+    targetIdx: Int,
+    flowSnapshot: List<TabData>
+) {
+    val sp = space
+    val wasPinned = tab.pinned
+    val wasFolderId = tab.folderId
+    tab.pinned = false
+    tab.folderId = null
+
+    val remainingUnfiled = flowSnapshot.filter { it.id != tab.id }.toMutableList()
+    val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
+    remainingUnfiled.add(pos, tab)
+
+    val unfiledIds = remainingUnfiled.mapTo(HashSet()) { it.id }
+    val pinnedTabs = sp.tabs.filter { it.pinned && it.id != tab.id }
+    val flowFolderTabs = sp.tabs.filter { !it.pinned && it.folderId != null && it.id != tab.id }
+    val otherUnfiledFlow = sp.tabs.filter { !it.pinned && it.folderId == null && it.id !in unfiledIds }
+
+    val newTabs = mutableListOf<TabData>()
+    newTabs += pinnedTabs
+    newTabs += flowFolderTabs
+    newTabs += remainingUnfiled
+    newTabs += otherUnfiledFlow
+
+    val unchanged = !wasPinned && wasFolderId == null && newTabs.map { it.id } == sp.tabs.map { it.id }
+    if (!unchanged) {
+        sp.tabs.clear()
+        sp.tabs.addAll(newTabs)
+        saveState()
+    }
+    refreshSidebarDynamic()
 }
 
 private fun MainActivity.executeFolderSlotDrop(
     folder: FolderData,
     newPinned: Boolean,
     targetIdx: Int,
-    slotFolders: List<FolderData?>
+    sectionFolders: List<FolderData>
 ) {
     val sp = space
     val fromPinned = folder.pinned
     folder.pinned = newPinned
     sp.tabs.forEach { if (it.folderId == folder.id) it.pinned = newPinned }
 
-    // Rebuild the target section's folder order using the slot snapshot captured at drag start.
-    val remainingFolders = slotFolders
-        .filterNotNull()
+    val remainingFolders = sectionFolders
         .filter { it.id != folder.id }
-    val posInSlots = targetIdx.coerceIn(0, slotFolders.size)
-    // Count how many non-dragged folders appear before the insertion point.
-    var insertOrderIdx = 0
-    val seenIds = HashSet<Long>()
-    for (i in 0 until posInSlots) {
-        val f = slotFolders.getOrNull(i) ?: continue
-        if (f.id != folder.id && seenIds.add(f.id)) insertOrderIdx++
-    }
-    val orderedSection = remainingFolders.toMutableList()
-    insertOrderIdx = insertOrderIdx.coerceIn(0, orderedSection.size)
-    orderedSection.add(insertOrderIdx, folder)
+        .toMutableList()
+    val insertOrderIdx = targetIdx.coerceIn(0, remainingFolders.size)
+    remainingFolders.add(insertOrderIdx, folder)
 
     val otherSection = sp.folders.filter { it.id != folder.id && it.pinned != newPinned }
     val newAllFolders = mutableListOf<FolderData>()
     if (newPinned) {
-        newAllFolders += orderedSection
+        newAllFolders += remainingFolders
         newAllFolders += otherSection
     } else {
         newAllFolders += otherSection
-        newAllFolders += orderedSection
+        newAllFolders += remainingFolders
     }
-    // Preserve any folders not present in the viewport snapshot.
+    // Preserve any folders not visible in the viewport snapshot.
     val placedIds = newAllFolders.mapTo(HashSet()) { it.id }
     newAllFolders += sp.folders.filter { it.id !in placedIds }
 
@@ -1165,22 +1686,9 @@ private fun MainActivity.executeFolderSlotDrop(
     refreshSidebarDynamic()
 }
 
-private fun MainActivity.executeFolderDrop(folder: FolderData, zone: DropZone, rawY: Float) {
+private fun MainActivity.executeFolderFallbackDrop(folder: FolderData, zone: DropZone) {
     val sp = space
     when (zone.kind) {
-        DropZoneKind.FOLDER -> {
-            val target = zone.folder ?: return
-            if (target.id == folder.id) return
-            val before = rawY < zone.rect.centerY()
-            val newPinned = target.pinned
-            folder.pinned = newPinned
-            sp.tabs.forEach { if (it.folderId == folder.id) it.pinned = newPinned }
-            sp.folders.remove(folder)
-            val idx = sp.folders.indexOf(target)
-            if (idx < 0) sp.folders += folder else sp.folders.add(if (before) idx else idx + 1, folder)
-            saveState()
-            refreshSidebarDynamic()
-        }
         DropZoneKind.SHELF -> {
             if (!folder.pinned) {
                 folder.pinned = true
@@ -1217,6 +1725,30 @@ private fun MainActivity.executeTileReorder(fav: FavoriteData, targetIndex: Int)
     refreshSidebarDynamic()
 }
 
+private fun MainActivity.executeTileToFolder(fav: FavoriteData, folder: FolderData) {
+    val sp = space
+    val existing = sp.tabs.firstOrNull { it.url == fav.url }
+    if (existing != null) {
+        sp.tabs.remove(existing)
+        existing.pinned = folder.pinned
+        existing.folderId = folder.id
+        sp.tabs += existing
+    } else {
+        val tab = TabData(
+            state.newId(),
+            fav.url,
+            fav.name,
+            pinned = folder.pinned,
+            folderId = folder.id
+        )
+        sp.tabs += tab
+        if (sp.activeTab() == null) sp.activeTabId = tab.id
+    }
+    state.favorites.remove(fav)
+    saveState()
+    refreshSidebarDynamic()
+}
+
 private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int? = null) {
     val sp = space
     val existing = sp.tabs.firstOrNull { it.url == fav.url }
@@ -1227,22 +1759,26 @@ private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int?
             existing.folderId = null
             state.favorites.remove(fav)
             if (insertIndex != null) {
-                val pinnedNow = sp.tabs.filter { it.pinned && it.id != existing.id }.toMutableList()
-                pinnedNow.add(insertIndex.coerceIn(0, pinnedNow.size), existing)
+                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != existing.id }
+                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id != existing.id }.toMutableList()
+                unfiledPinned.add(insertIndex.coerceIn(0, unfiledPinned.size), existing)
                 val rest = sp.tabs.filter { !it.pinned }
                 sp.tabs.clear()
-                sp.tabs.addAll(pinnedNow)
+                sp.tabs.addAll(pinnedFolderTabs)
+                sp.tabs.addAll(unfiledPinned)
                 sp.tabs.addAll(rest)
             }
         }
         else -> {
             val tab = TabData(state.newId(), fav.url, fav.name, pinned = true)
-            val pinnedNow = sp.tabs.filter { it.pinned }.toMutableList()
-            val pos = (insertIndex ?: pinnedNow.size).coerceIn(0, pinnedNow.size)
-            pinnedNow.add(pos, tab)
+            val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null }
+            val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null }.toMutableList()
+            val pos = (insertIndex ?: unfiledPinned.size).coerceIn(0, unfiledPinned.size)
+            unfiledPinned.add(pos, tab)
             val rest = sp.tabs.filter { !it.pinned }
             sp.tabs.clear()
-            sp.tabs.addAll(pinnedNow)
+            sp.tabs.addAll(pinnedFolderTabs)
+            sp.tabs.addAll(unfiledPinned)
             sp.tabs.addAll(rest)
             if (sp.activeTab() == null) sp.activeTabId = tab.id
             state.favorites.remove(fav)
