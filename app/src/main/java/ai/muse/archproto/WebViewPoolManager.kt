@@ -652,15 +652,19 @@ internal class WebViewPoolManager(
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
         val target = acquire(fav.tabId)
         if (prev != null && prev !== target) {
+            (prev as? ArchWebView)?.cancelOverscroll?.invoke()
             prev.visibility = View.GONE
             if (!shouldKeepPlaying(prev)) {
                 prev.onPause()
             }
         }
+        activity.resetPullRefreshIndicatorImmediate()
         activity.webView = target
         target.visibility = View.VISIBLE
         target.onResume()
+        (target as? ArchWebView)?.cancelOverscroll?.invoke()
         target.translationX = 0f
+        target.translationY = 0f
         target.alpha = 1f
         val loadUrl = fav.effectiveUrl
         val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: loadUrl
@@ -679,7 +683,9 @@ internal class WebViewPoolManager(
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
+            activity.resetPullRefreshIndicatorImmediate()
             if (activity.isWebViewInitialized()) {
+                (activity.webView as? ArchWebView)?.cancelOverscroll?.invoke()
                 activity.webView.visibility = View.GONE
                 if (!shouldKeepPlaying(activity.webView)) {
                     activity.webView.onPause()
@@ -693,15 +699,19 @@ internal class WebViewPoolManager(
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
         val target = acquire(tab.id)
         if (prev != null && prev !== target) {
+            (prev as? ArchWebView)?.cancelOverscroll?.invoke()
             prev.visibility = View.GONE
             if (!shouldKeepPlaying(prev)) {
                 prev.onPause()
             }
         }
+        activity.resetPullRefreshIndicatorImmediate()
         activity.webView = target
         target.visibility = View.VISIBLE
         target.onResume()
+        (target as? ArchWebView)?.cancelOverscroll?.invoke()
         target.translationX = 0f
+        target.translationY = 0f
         target.alpha = 1f
         val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: tab.url
         tabPageUrls[tab.id] = activeUrl
