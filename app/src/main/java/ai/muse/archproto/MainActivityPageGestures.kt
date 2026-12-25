@@ -40,6 +40,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
+                lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                 mode = if (pageAnimBusy) PageSwipeMode.IGNORED else PageSwipeMode.UNDECIDED
                 fired = false
                 pullArmed = false
