@@ -650,6 +650,19 @@ internal fun MainActivity.refreshSidebarDynamic() {
     // path clears its drag flag before calling this, so the
     // settled state is still rendered in full.
     if (dragInProgress) return
+    applySpaceThemeBackground()
+    if (commandBarVisible) {
+        applyCommandBarTheme()
+        refreshCommandBarResults()
+    }
+    syncSettingsSwitches()
+    // Defer heavy sidebar view rebuilds while the sidebar is hidden;
+    // openSidebar() will rebuild once when the user opens it.
+    if (!sidebarOpen) {
+        sidebarDirty = true
+        return
+    }
+    sidebarDirty = false
     openSwipeView = null // rows are rebuilt below; any open swipe row is gone
     // A space with zero tabs must still rebuild the sidebar (empty
     // lists, current space header); returning early here left the
@@ -660,15 +673,9 @@ internal fun MainActivity.refreshSidebarDynamic() {
         val display = if (isNewTabUrl(cur.url)) "" else (Uri.parse(cur.url).host ?: cur.url)
         addressEdit.setText(display)
     }
-    applySpaceThemeBackground()
-    if (commandBarVisible) {
-        applyCommandBarTheme()
-        refreshCommandBarResults()
-    }
     rebuildFavorites()
     rebuildSpaceHeader()
     rebuildPinned()
     rebuildTabList()
     rebuildSpaceIndicators()
-    syncSettingsSwitches()
 }

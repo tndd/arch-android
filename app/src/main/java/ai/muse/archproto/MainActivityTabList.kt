@@ -3,12 +3,15 @@ package ai.muse.archproto
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
 // Flat mid-gradient tone for a swipe row's face. The sidebar behind
@@ -281,12 +284,34 @@ internal fun MainActivity.rebuildTabList() {
 private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
     val items = mutableListOf<TabListItem>()
     val sp = space
+    val activeId = sp.activeTab()?.id
+    fun makeTabItem(tab: TabData, indent: Int, folderColor: Int? = null, isLastInFolder: Boolean = false): TabListItem.TabItem {
+        val host = Uri.parse(tab.url).host ?: ""
+        val hasCached = isFaviconCacheInitialized() && faviconCache.getCached(host) != null
+        return TabListItem.TabItem(
+            tab = tab,
+            indent = indent,
+            folderColor = folderColor,
+            isLastInFolder = isLastInFolder,
+            displayTitle = tab.displayTitle,
+            url = tab.url,
+            isActive = activeId == tab.id,
+            isFav = state.favorites.any { it.url == tab.url },
+            hasCachedFavicon = hasCached
+        )
+    }
     for (folder in sp.folders.filter { !it.pinned }) {
-        items += TabListItem.FolderItem(folder)
+        val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
+        items += TabListItem.FolderItem(
+            folder = folder,
+            name = folder.name,
+            expanded = folder.expanded,
+            color = folder.color,
+            childCount = children.size
+        )
         if (folder.expanded) {
-            val children = sp.tabs.filter { !it.pinned && it.folderId == folder.id && !state.isFavoriteUrl(it.url) }
             children.forEachIndexed { idx, tab ->
-                items += TabListItem.TabItem(
+                items += makeTabItem(
                     tab,
                     indent = 1,
                     folderColor = folder.color,
@@ -296,7 +321,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
         }
     }
     sp.tabs.filter { !it.pinned && it.folderId == null && !state.isFavoriteUrl(it.url) }
-        .forEach { items += TabListItem.TabItem(it, indent = 0) }
+        .forEach { items += makeTabItem(it, indent = 0) }
     return items
 }
 
@@ -328,12 +353,24 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
 // in place, and were not the rough part.
 
 internal sealed class TabListItem {
-    class FolderItem(val folder: FolderData) : TabListItem()
-    class TabItem(
+    data class FolderItem(
+        val folder: FolderData,
+        val name: String,
+        val expanded: Boolean,
+        val color: Int,
+        val childCount: Int
+    ) : TabListItem()
+
+    data class TabItem(
         val tab: TabData,
         val indent: Int,
         val folderColor: Int? = null,
-        val isLastInFolder: Boolean = false
+        val isLastInFolder: Boolean = false,
+        val displayTitle: String = tab.displayTitle,
+        val url: String = tab.url,
+        val isActive: Boolean = false,
+        val isFav: Boolean = false,
+        val hasCachedFavicon: Boolean = false
     ) : TabListItem()
 }
 
@@ -341,8 +378,45 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
     var items: MutableList<TabListItem> = mutableListOf()
 
     fun submit(newItems: MutableList<TabListItem>) {
+        val oldItems = items
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldItems.size
+            override fun getNewListSize(): Int = newItems.size
+
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldItems[oldItemPosition]
+                val nw = newItems[newItemPosition]
+                return when {
+                    old is TabListItem.FolderItem && nw is TabListItem.FolderItem -> old.folder.id == nw.folder.id
+                    old is TabListItem.TabItem && nw is TabListItem.TabItem -> old.tab.id == nw.tab.id
+                    else -> false
+                }
+            }
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldItems[oldItemPosition]
+                val nw = newItems[newItemPosition]
+                return when {
+                    old is TabListItem.FolderItem && nw is TabListItem.FolderItem ->
+                        old.name == nw.name &&
+                            old.expanded == nw.expanded &&
+                            old.color == nw.color &&
+                            old.childCount == nw.childCount
+                    old is TabListItem.TabItem && nw is TabListItem.TabItem ->
+                        old.indent == nw.indent &&
+                            old.folderColor == nw.folderColor &&
+                            old.isLastInFolder == nw.isLastInFolder &&
+                            old.displayTitle == nw.displayTitle &&
+                            old.url == nw.url &&
+                            old.isActive == nw.isActive &&
+                            old.isFav == nw.isFav &&
+                            old.hasCachedFavicon == nw.hasCachedFavicon
+                    else -> false
+                }
+            }
+        })
         items = newItems
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     fun moveItem(from: Int, to: Int) {
@@ -470,6 +544,9 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     RecyclerView.ViewHolder(wrap) {
     val swipeArea: FrameLayout = wrap.getChildAt(0) as FrameLayout
     val face: LinearLayout = swipeArea.getChildAt(2) as LinearLayout
+    val faviconWrap: FrameLayout = face.getChildAt(0) as FrameLayout
+    val faviconFallback: TextView = faviconWrap.getChildAt(0) as TextView
+    val faviconImg: ImageView = faviconWrap.getChildAt(1) as ImageView
     val titleText: TextView = face.getChildAt(1) as TextView
     val favIcon: Grid2x2IconView =
         ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
@@ -477,6 +554,37 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     val folderBar: View = wrap.getChildAt(1)
     var tab: TabData? = null
     var item: TabListItem.TabItem? = null
+    private var boundHost: String = ""
+
+    private fun bindFavicon(url: String) {
+        val rawHost = Uri.parse(url).host ?: ""
+        val normHost = rawHost.removePrefix("www.")
+        boundHost = rawHost
+        val hue = ((normHost.ifEmpty { "?" }).hashCode() and 0xFFFFFF) % 360
+        val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
+        faviconFallback.text = normHost.firstOrNull()?.uppercase() ?: "?"
+        faviconFallback.background = activity.rounded(bg, 11)
+
+        val cached = if (activity.isFaviconCacheInitialized()) activity.faviconCache.getCached(rawHost) else null
+        if (cached != null) {
+            faviconImg.setImageBitmap(cached)
+            faviconImg.visibility = View.VISIBLE
+            faviconFallback.visibility = View.GONE
+        } else {
+            faviconImg.setImageBitmap(null)
+            faviconImg.visibility = View.GONE
+            faviconFallback.visibility = View.VISIBLE
+            if (activity.isFaviconCacheInitialized() && rawHost.isNotBlank()) {
+                activity.faviconCache.fetch(rawHost) { bmp ->
+                    if (boundHost == rawHost) {
+                        faviconImg.setImageBitmap(bmp)
+                        faviconImg.visibility = View.VISIBLE
+                        faviconFallback.visibility = View.GONE
+                    }
+                }
+            }
+        }
+    }
 
     fun bind(it: TabListItem.TabItem) {
         val t = it.tab
@@ -500,8 +608,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         face.setPadding(if (barColor != null) activity.dp(6) else activity.dp(4 + indent * 14), 0, activity.dp(4), 0)
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
-        face.removeViewAt(0)
-        face.addView(activity.faviconDot(t.url), 0)
+        bindFavicon(t.url)
         favIcon.filled = activity.state.favorites.any { it.url == t.url }
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
@@ -540,7 +647,31 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
             else holder()?.tab?.let { selectTab(it) }
         }
     }
-    face.addView(View(this), LinearLayout.LayoutParams(dp(24), dp(24))) // favicon slot
+    // Reusable favicon slot (letter badge + bitmap ImageView) — avoids recreating views on bind.
+    val favWrap = FrameLayout(this).apply {
+        background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
+        layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+    }
+    favWrap.addView(TextView(this).apply {
+        textSize = 12f
+        setTextColor(Color.WHITE)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+    }, FrameLayout.LayoutParams(-1, -1))
+    val favInset = dp(1)
+    favWrap.addView(ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
+            }
+        }
+        clipToOutline = true
+        visibility = View.GONE
+    }, FrameLayout.LayoutParams(-1, -1).apply {
+        setMargins(favInset, favInset, favInset, favInset)
+    })
+    face.addView(favWrap)
     face.addView(TextView(this).apply {
         textSize = 15.5f
         maxLines = 1

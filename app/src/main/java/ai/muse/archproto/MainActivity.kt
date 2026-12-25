@@ -59,24 +59,56 @@ class MainActivity : Activity() {
     internal lateinit var faviconCache: FaviconCache
     internal val space: SpaceData get() = state.currentSpace()
     private val stateFile: File get() = File(filesDir, "arch-state.json")
+    private val stateFileLock = Any()
+    private val stateSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val stateSaveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var pendingSaveRunnable: Runnable? = null
 
-    internal fun saveState() {
-        try {
-            // Write to a temp file and rename over the state file, so a
-            // process death mid-write can never leave a truncated state
-            // file behind (which the loader would have to discard whole).
-            // The rename is atomic on the same filesystem; the previous
-            // state survives until the new one is complete.
-            val json = state.toJson().toString()
-            val tmp = File(filesDir, "arch-state.json.tmp")
-            tmp.writeText(json)
-            if (!tmp.renameTo(stateFile)) {
-                stateFile.writeText(json)
-                tmp.delete()
+    private fun writeStateJsonToDisk(json: String) {
+        synchronized(stateFileLock) {
+            try {
+                // Write to a temp file and rename over the state file, so a
+                // process death mid-write can never leave a truncated state
+                // file behind (which the loader would have to discard whole).
+                val tmp = File(filesDir, "arch-state.json.tmp")
+                tmp.writeText(json)
+                if (!tmp.renameTo(stateFile)) {
+                    stateFile.writeText(json)
+                    tmp.delete()
+                }
+            } catch (_: Exception) {
+                // Persistence is best-effort; a failed write must not crash browsing.
             }
-        } catch (_: Exception) {
-            // Persistence is best-effort; a failed write must not crash browsing.
         }
+    }
+
+    internal fun saveState(immediate: Boolean = false) {
+        if (!::state.isInitialized) return
+        pendingSaveRunnable?.let { stateSaveHandler.removeCallbacks(it) }
+        pendingSaveRunnable = null
+        if (immediate) {
+            val json = try {
+                state.toJson().toString()
+            } catch (_: Exception) {
+                return
+            }
+            writeStateJsonToDisk(json)
+            return
+        }
+        val r = Runnable {
+            pendingSaveRunnable = null
+            if (!::state.isInitialized) return@Runnable
+            val json = try {
+                state.toJson().toString()
+            } catch (_: Exception) {
+                return@Runnable
+            }
+            if (!stateSaveExecutor.isShutdown) {
+                stateSaveExecutor.execute { writeStateJsonToDisk(json) }
+            }
+        }
+        pendingSaveRunnable = r
+        stateSaveHandler.postDelayed(r, 120L)
     }
 
     private var stateLoadedFromDisk = false
@@ -251,6 +283,7 @@ class MainActivity : Activity() {
 
     internal var sidebarWidth = 0
     internal var sidebarOpen = false
+    internal var sidebarDirty = false
     internal var uiReady = false
     private var startupCheckedInCreate = false
     private var pendingViewIntent = false
@@ -696,6 +729,10 @@ class MainActivity : Activity() {
             }
             backInvokedCallback = null
         }
+        if (::state.isInitialized && pendingSaveRunnable != null) {
+            saveState(immediate = true)
+        }
+        stateSaveExecutor.shutdown()
         MediaPlaybackService.commandListener = null
         MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
@@ -707,6 +744,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!uiReady || !::state.isInitialized) return
+        if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         if (startupCheckedInCreate) {
             startupCheckedInCreate = false
             return
@@ -724,9 +762,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (::webViewManager.isInitialized) webViewManager.onActivityPause()
         if (::state.isInitialized) {
             state.lastPausedAt = System.currentTimeMillis()
-            saveState()
+            saveState(immediate = true)
         }
     }
 
