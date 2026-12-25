@@ -159,6 +159,7 @@ internal fun SettingsController.refreshDetailedSettings() {
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
                 for (wv in activity.webViewPool.values) wv.clearCache(true)
+                if (activity.isFaviconCacheInitialized()) activity.faviconCache.clearAll()
                 activity.state.history.clear()
                 activity.saveState()
                 Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()

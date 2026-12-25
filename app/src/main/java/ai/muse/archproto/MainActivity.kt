@@ -520,7 +520,12 @@ class MainActivity : Activity() {
         }
         return try {
             val intent = if (lower.startsWith("intent://")) {
-                android.content.Intent.parseUri(url, android.content.Intent.URI_INTENT_SCHEME)
+                android.content.Intent.parseUri(url, android.content.Intent.URI_INTENT_SCHEME).apply {
+                    // Prevent Intent Redirection to non-browsable / internal components.
+                    component = null
+                    selector = null
+                    if (`package` == packageName) `package` = null
+                }
             } else {
                 android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
             }
@@ -529,8 +534,8 @@ class MainActivity : Activity() {
                 startActivity(intent)
             } catch (_: Exception) {
                 val fallback = intent.getStringExtra("browser_fallback_url")
-                if (!fallback.isNullOrBlank()) {
-                    webView.loadUrl(fallback)
+                if (isSafeFallbackUrl(fallback) && ::webView.isInitialized) {
+                    webView.loadUrl(fallback!!)
                 }
             }
             true
@@ -714,6 +719,7 @@ class MainActivity : Activity() {
             saveState(immediate = true)
         }
         stateSaveExecutor.shutdown()
+        if (::faviconCache.isInitialized) faviconCache.shutdown()
         MediaPlaybackService.commandListener = null
         MediaPlaybackService.stop(this)
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
@@ -726,6 +732,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
+        runAutoCloseTabs()
         if (startupCheckedInCreate) {
             startupCheckedInCreate = false
             return
@@ -767,6 +774,7 @@ class MainActivity : Activity() {
         sidebarWidth = computeSidebarWidth()
         sidebar.layoutParams = FrameLayout.LayoutParams(sidebarWidth, -1)
         if (!sidebarOpen) sidebar.translationX = -sidebarWidth.toFloat()
+        updateCommandBarCardWidth()
     }
 
     // Shared UI/gesture fields accessed by MainActivity extension files
@@ -845,6 +853,12 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_SEED_FOR_TEST = "ai.muse.archproto.EXTRA_SEED_FOR_TEST"
         const val RUNTIME_PERMISSION_REQ_CODE = 1003
+
+        internal fun isSafeFallbackUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val lower = url.trim().lowercase()
+            return lower.startsWith("https://") || lower.startsWith("http://")
+        }
 
         const val TAB_ROW_HEIGHT_DP = 50
         const val SWIPE_ACTION_BUTTON_WIDTH_DP = 58

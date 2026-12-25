@@ -180,7 +180,7 @@ jobs:
   # - Push to main / manual dispatch updates the rolling `latest` prerelease.
   # - Push of a `v*` tag creates or updates a release for that tag.
   release:
-    needs: [build, smoke]
+    needs: [build, smoke, gestures]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
