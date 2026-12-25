@@ -360,7 +360,9 @@ class MainActivity : Activity() {
             setBackgroundColor(sbBg2)
         }
 
-        webContainer = FrameLayout(this)
+        webContainer = FrameLayout(this).apply {
+            setBackgroundColor(sbBg2)
+        }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {

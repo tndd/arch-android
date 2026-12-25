@@ -34,16 +34,59 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var mode = PageSwipeMode.UNDECIDED
     var fired = false
     var pullArmed = false
-    val pullTriggerPx = dpF(76)
-    val pullMaxPx = dpF(112)
+    var overscrollStartDy = 0f
+    var momentumBusy = false
+    val pullTriggerPx = dpF(88)
+    val resistanceDim = dpF(340)
+
+    fun reboundWebView(durationMs: Long = 440L) {
+        if (targetWebView.translationY == 0f) return
+        targetWebView.animate().cancel()
+        targetWebView.animate()
+            .translationY(0f)
+            .setDuration(durationMs)
+            .setInterpolator(SpringMotion.bounceBack)
+            .start()
+    }
+
+    if (targetWebView is ArchWebView) {
+        targetWebView.isManualOverscrollActive = {
+            mode == PageSwipeMode.PULL_TO_REFRESH || mode == PageSwipeMode.OVERSCROLL_BOTTOM
+        }
+        targetWebView.onEdgeOverscroll = { deltaY, atBottom ->
+            if (!momentumBusy && !sidebarOpen && !commandBarVisible && abs(targetWebView.translationY) < 1f) {
+                momentumBusy = true
+                val maxBump = dpF(26)
+                val bump = (abs(deltaY) * 0.45f).coerceIn(dpF(6), maxBump) * (if (atBottom) -1f else 1f)
+                targetWebView.animate().cancel()
+                targetWebView.animate()
+                    .translationY(bump)
+                    .setDuration(110)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction {
+                        targetWebView.animate()
+                            .translationY(0f)
+                            .setDuration(420)
+                            .setInterpolator(SpringMotion.bounceBack)
+                            .withEndAction { momentumBusy = false }
+                            .start()
+                    }
+                    .start()
+            }
+        }
+    }
+
     targetWebView.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                targetWebView.animate().cancel()
+                momentumBusy = false
                 downRawX = ev.rawX; downRawY = ev.rawY
                 lastTouchRawX = ev.rawX; lastTouchRawY = ev.rawY
                 mode = if (pageAnimBusy) PageSwipeMode.IGNORED else PageSwipeMode.UNDECIDED
                 fired = false
                 pullArmed = false
+                overscrollStartDy = 0f
             }
             // A second finger means pinch zoom (or another
             // multi-touch page gesture), not a swipe: abort any
@@ -51,7 +94,12 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             // a fresh ACTION_DOWN arrives.
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (mode == PageSwipeMode.NEW_PAGE_DRAG) abortNewPageDrag()
-                if (mode == PageSwipeMode.PULL_TO_REFRESH) hidePullRefreshIndicator(triggerReload = false)
+                if (mode == PageSwipeMode.PULL_TO_REFRESH) {
+                    hidePullRefreshIndicator(triggerReload = false)
+                    reboundWebView()
+                } else if (mode == PageSwipeMode.OVERSCROLL_BOTTOM) {
+                    reboundWebView()
+                }
                 pullArmed = false
                 mode = PageSwipeMode.IGNORED
             }
@@ -74,11 +122,18 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                                 }
                             }
                         } else if (dy > dpF(GestureThresholds.SWIPE_SLOP_DP) &&
-                            dy > abs(dx) * 1.6f &&
+                            dy > abs(dx) * 1.45f &&
                             targetWebView.scrollY == 0 &&
                             !targetWebView.canScrollVertically(-1)
                         ) {
                             mode = PageSwipeMode.PULL_TO_REFRESH
+                            overscrollStartDy = dy
+                        } else if (dy < -dpF(GestureThresholds.SWIPE_SLOP_DP) &&
+                            abs(dy) > abs(dx) * 1.45f &&
+                            !targetWebView.canScrollVertically(1)
+                        ) {
+                            mode = PageSwipeMode.OVERSCROLL_BOTTOM
+                            overscrollStartDy = dy
                         } else if (abs(dy) > dpF(GestureThresholds.SWIPE_SLOP_DP)) {
                             mode = PageSwipeMode.IGNORED // vertical: the page's own scroll
                         }
@@ -90,22 +145,38 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                         }
                         PageSwipeMode.NEW_PAGE_DRAG -> applyNewPageDrag(dx)
                         PageSwipeMode.PULL_TO_REFRESH -> {
-                            if (targetWebView.scrollY > 0 || dy <= 0f) {
+                            val pullRaw = dy - overscrollStartDy
+                            if (targetWebView.scrollY > 0 || pullRaw <= 0f) {
                                 pullArmed = false
+                                targetWebView.translationY = 0f
                                 hidePullRefreshIndicator(triggerReload = false)
                                 if (targetWebView.scrollY > 0) mode = PageSwipeMode.IGNORED
                             } else {
-                                val progress = (dy / pullTriggerPx).coerceIn(0f, 1.35f)
-                                val armedNow = dy >= pullTriggerPx
+                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim, 0.55f)
+                                val progress = (pullRaw / pullTriggerPx).coerceIn(0f, 1.35f)
+                                val armedNow = pullRaw >= pullTriggerPx
                                 if (armedNow && !pullArmed) {
                                     hapticTick(targetWebView)
                                 }
                                 pullArmed = armedNow
+                                targetWebView.animate().cancel()
+                                targetWebView.translationY = visualY
                                 updatePullRefreshIndicator(
-                                    pullPx = (dy * 0.62f).coerceIn(0f, pullMaxPx),
+                                    pullPx = visualY,
                                     progress = progress,
                                     armed = armedNow
                                 )
+                            }
+                        }
+                        PageSwipeMode.OVERSCROLL_BOTTOM -> {
+                            val pullRaw = dy - overscrollStartDy
+                            if (pullRaw >= 0f || targetWebView.canScrollVertically(1)) {
+                                targetWebView.translationY = 0f
+                                if (pullRaw >= 0f) mode = PageSwipeMode.IGNORED
+                            } else {
+                                val visualY = SpringMotion.rubberBand(pullRaw, resistanceDim, 0.55f)
+                                targetWebView.animate().cancel()
+                                targetWebView.translationY = visualY
                             }
                         }
                         PageSwipeMode.UNDECIDED, PageSwipeMode.IGNORED -> Unit
@@ -123,10 +194,32 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                     val shouldReload = ev.actionMasked == MotionEvent.ACTION_UP && pullArmed
                     hidePullRefreshIndicator(triggerReload = shouldReload)
                     if (shouldReload) {
+                        // Brief hold at a resting bounce offset before springing closed.
+                        targetWebView.animate().cancel()
+                        targetWebView.animate()
+                            .translationY(dpF(54))
+                            .setDuration(150)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator())
+                            .withEndAction {
+                                targetWebView.animate()
+                                    .translationY(0f)
+                                    .setStartDelay(220)
+                                    .setDuration(460)
+                                    .setInterpolator(SpringMotion.bounceBack)
+                                    .start()
+                            }
+                            .start()
                         targetWebView.reload()
+                    } else {
+                        reboundWebView(durationMs = 460L)
                     }
+                } else if (mode == PageSwipeMode.OVERSCROLL_BOTTOM) {
+                    reboundWebView(durationMs = 460L)
+                } else if (targetWebView.translationY != 0f && mode != PageSwipeMode.NEW_PAGE_DRAG) {
+                    reboundWebView()
                 }
                 pullArmed = false
+                overscrollStartDy = 0f
                 mode = PageSwipeMode.UNDECIDED
             }
         }
@@ -143,17 +236,18 @@ internal fun MainActivity.updatePullRefreshIndicator(pullPx: Float, progress: Fl
         pullRefreshBadge.visibility = View.VISIBLE
         pullRefreshBadge.bringToFront()
     }
-    pullRefreshBadge.translationY = pullPx - dpF(28)
+    // Center the badge gracefully inside the rubber-band gap above the pulled WebView.
+    pullRefreshBadge.translationY = (pullPx * 0.5f - dpF(20)).coerceAtLeast(-dpF(34))
     pullRefreshBadge.alpha = progress.coerceIn(0.15f, 1f)
-    val scale = (0.72f + 0.28f * progress.coerceIn(0f, 1f)) + if (armed) 0.06f else 0f
+    val scale = (0.68f + 0.32f * progress.coerceIn(0f, 1f)) + if (armed) 0.10f else 0f
     pullRefreshBadge.scaleX = scale
     pullRefreshBadge.scaleY = scale
     pullRefreshBadge.background = if (armed) {
-        rounded(p.accentColor, 20, Color.argb(0x66, 0xFF, 0xFF, 0xFF), 1)
+        rounded(p.accentColor, 20, Color.argb(0x70, 0xFF, 0xFF, 0xFF), 1)
     } else {
         rounded(p.tileSelectedBg, 20, ThemePaletteFactory.withAlpha(p.accentColor, 0x70), 1)
     }
-    pullRefreshIcon.rotation = progress * 240f
+    pullRefreshIcon.rotation = progress * 260f
 }
 
 internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
@@ -162,21 +256,23 @@ internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
     pullRefreshIcon.animate().cancel()
     if (pullRefreshBadge.visibility != View.VISIBLE) return
     if (triggerReload) {
-        pullRefreshIcon.animate().rotationBy(360f).setDuration(380).start()
+        pullRefreshIcon.animate().rotationBy(380f).setDuration(420).start()
         pullRefreshBadge.animate()
-            .translationY(dpF(20))
+            .translationY(dpF(8))
             .alpha(1f)
-            .scaleX(0.95f)
-            .scaleY(0.95f)
-            .setDuration(140)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(150)
+            .setInterpolator(SpringMotion.bounceBack)
             .withEndAction {
                 pullRefreshBadge.animate()
-                    .translationY(-dpF(36))
+                    .translationY(-dpF(40))
                     .alpha(0f)
-                    .scaleX(0.6f)
-                    .scaleY(0.6f)
+                    .scaleX(0.55f)
+                    .scaleY(0.55f)
                     .setStartDelay(220)
-                    .setDuration(180)
+                    .setDuration(220)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
                     .withEndAction {
                         pullRefreshBadge.visibility = View.GONE
                         pullRefreshBadge.translationY = 0f
@@ -188,11 +284,12 @@ internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
             .start()
     } else {
         pullRefreshBadge.animate()
-            .translationY(-dpF(36))
+            .translationY(-dpF(40))
             .alpha(0f)
-            .scaleX(0.6f)
-            .scaleY(0.6f)
-            .setDuration(160)
+            .scaleX(0.55f)
+            .scaleY(0.55f)
+            .setDuration(240)
+            .setInterpolator(SpringMotion.bounceBack)
             .withEndAction {
                 pullRefreshBadge.visibility = View.GONE
                 pullRefreshBadge.translationY = 0f
