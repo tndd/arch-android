@@ -42,4 +42,36 @@ class CommandSearchTest {
         assertEquals(CommandItemKind.SEARCH, results.first().kind)
         assertTrue(results.any { it.kind == CommandItemKind.TAB && it.url.contains("zigzag") })
     }
+
+    @Test
+    fun quickSearchPrefixes_resolveHintsAndTargetUrls() {
+        val state = BrowserState.seedForTest()
+
+        // Typing `@` or `@y` surfaces quick-search prefix hints
+        val allHints = CommandSearch.query(state, "@")
+        assertTrue(allHints.isNotEmpty())
+        assertTrue(allHints.all { it.kind == CommandItemKind.QUICK_SEARCH })
+        val ytHints = CommandSearch.query(state, "@y")
+        assertEquals(1, ytHints.size)
+        assertEquals("@yt", ytHints.first().url)
+
+        // Typing `@yt lofi beats` produces a direct YouTube search result
+        val ytResults = CommandSearch.query(state, "@yt lofi beats")
+        assertEquals(1, ytResults.size)
+        assertEquals(CommandItemKind.SEARCH, ytResults.first().kind)
+        assertEquals("lofi beats", ytResults.first().title)
+        assertEquals("YouTube", ytResults.first().badgeLabel)
+        assertEquals("https://www.youtube.com/results?search_query=lofi+beats", ytResults.first().url)
+
+        // Direct navigation helper handles @gh, URLs, and fallback search
+        assertEquals(
+            "https://github.com/search?q=arch-android",
+            CommandSearch.resolveNavigationUrl("@GH arch-android", "google")
+        )
+        assertEquals(
+            "https://ja.wikipedia.org/w/index.php?search=Kotlin",
+            CommandSearch.resolveNavigationUrl("@wiki Kotlin", "google")
+        )
+        assertEquals("https://example.com", CommandSearch.resolveNavigationUrl("example.com", "google"))
+    }
 }

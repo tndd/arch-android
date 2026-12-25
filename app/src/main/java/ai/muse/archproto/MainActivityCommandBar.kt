@@ -307,11 +307,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                 } else {
                     val raw = text.toString().trim()
                     if (raw.isNotEmpty()) {
-                        val target = if (CommandSearch.looksLikeUrl(raw)) {
-                            CommandSearch.normalizeUrl(raw)
-                        } else {
-                            searchUrlFor(raw)
-                        }
+                        val target = CommandSearch.resolveNavigationUrl(raw, state.searchEngine)
                         hideKeyboard()
                         openInActiveTab(target)
                     }
@@ -564,15 +560,21 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     }
 
     val iconView: View = when (item.kind) {
-        CommandItemKind.SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
+        CommandItemKind.SEARCH, CommandItemKind.QUICK_SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
             background = rounded(
-                if (item.kind == CommandItemKind.SEARCH) blendColors(tile, accent, 0.25f)
-                else Color.argb(45, 0xA3, 0xA8, 0xC2),
+                if (item.kind == CommandItemKind.SEARCH || item.kind == CommandItemKind.QUICK_SEARCH) {
+                    blendColors(tile, accent, 0.25f)
+                } else {
+                    Color.argb(45, 0xA3, 0xA8, 0xC2)
+                },
                 8
             )
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
             addView(
-                SearchIconView(this@commandBarRow, if (item.kind == CommandItemKind.SEARCH) textMain else muted),
+                SearchIconView(
+                    this@commandBarRow,
+                    if (item.kind == CommandItemKind.SUGGESTION) muted else textMain
+                ),
                 FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
             )
         }
@@ -640,7 +642,11 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
             badgeColor = archiveRed
         }
         CommandItemKind.SEARCH -> {
-            badgeText = CommandSearch.searchEngineLabel(state.searchEngine)
+            badgeText = item.badgeLabel ?: CommandSearch.searchEngineLabel(state.searchEngine)
+            badgeColor = accent
+        }
+        CommandItemKind.QUICK_SEARCH -> {
+            badgeText = item.badgeLabel ?: "検索"
             badgeColor = accent
         }
         CommandItemKind.SUGGESTION -> {
@@ -674,6 +680,13 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
 }
 
 internal fun MainActivity.executeCommandResult(item: CommandResult) {
+    if (item.kind == CommandItemKind.QUICK_SEARCH) {
+        val filled = "${item.url} "
+        commandBarInput.setText(filled)
+        commandBarInput.setSelection(filled.length)
+        showKeyboard(commandBarInput)
+        return
+    }
     hideKeyboard()
     when (item.kind) {
         CommandItemKind.TAB, CommandItemKind.PINNED -> {
@@ -702,6 +715,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
                 openInActiveTab(item.url)
             }
         }
+        CommandItemKind.QUICK_SEARCH -> Unit
         CommandItemKind.URL,
         CommandItemKind.SEARCH,
         CommandItemKind.SUGGESTION,

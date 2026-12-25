@@ -13,6 +13,7 @@ fun isNewTabUrl(url: String?): Boolean = url == NEW_TAB_URL
 enum class CommandItemKind {
     URL,
     SEARCH,
+    QUICK_SEARCH,
     SUGGESTION,
     TAB,
     PINNED,
@@ -20,6 +21,12 @@ enum class CommandItemKind {
     HISTORY,
     ARCHIVE
 }
+
+data class QuickSearchEngine(
+    val prefix: String,
+    val label: String,
+    val urlTemplate: String
+)
 
 data class CommandResult(
     val kind: CommandItemKind,
@@ -31,7 +38,8 @@ data class CommandResult(
     val spaceName: String? = null,
     val spaceColor: Int? = null,
     val isCurrentSpace: Boolean = true,
-    val score: Int = 0
+    val score: Int = 0,
+    val badgeLabel: String? = null
 )
 
 /**
@@ -62,6 +70,63 @@ object CommandSearch {
                 s.startsWith("https://", ignoreCase = true) -> s
             localhostRegex.matches(s) || ipLikeRegex.matches(s) -> "http://$s"
             else -> "https://$s"
+        }
+    }
+
+    val quickSearchEngines: List<QuickSearchEngine> = listOf(
+        QuickSearchEngine("@yt", "YouTube", "https://www.youtube.com/results?search_query=%s"),
+        QuickSearchEngine("@gh", "GitHub", "https://github.com/search?q=%s"),
+        QuickSearchEngine("@wiki", "Wikipedia", "https://ja.wikipedia.org/w/index.php?search=%s"),
+        QuickSearchEngine("@x", "X", "https://x.com/search?q=%s"),
+        QuickSearchEngine("@r", "Reddit", "https://www.reddit.com/search/?q=%s"),
+        QuickSearchEngine("@amz", "Amazon", "https://www.amazon.co.jp/s?k=%s"),
+        QuickSearchEngine("@map", "Google Maps", "https://www.google.com/maps/search/%s"),
+        QuickSearchEngine("@g", "Google", "https://www.google.com/search?q=%s"),
+        QuickSearchEngine("@ddg", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
+        QuickSearchEngine("@kagi", "Kagi", "https://kagi.com/search?q=%s"),
+        QuickSearchEngine("@pplx", "Perplexity", "https://www.perplexity.ai/search?q=%s")
+    )
+
+    /**
+     * Parses a `@prefix query` quick search (e.g. `@yt lofi beats`).
+     * Returns `(engine, query)` when a known prefix is followed by a non-empty query.
+     */
+    fun parseQuickSearch(raw: String): Pair<QuickSearchEngine, String>? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("@")) return null
+        val spaceIdx = trimmed.indexOfFirst { it == ' ' || it == '　' }
+        if (spaceIdx <= 1) return null
+        val prefix = trimmed.substring(0, spaceIdx).lowercase()
+        val query = trimmed.substring(spaceIdx + 1).trim()
+        if (query.isEmpty()) return null
+        val engine = quickSearchEngines.firstOrNull { it.prefix == prefix } ?: return null
+        return engine to query
+    }
+
+    /** Returns quick-search hints when the user is typing `@` or a partial prefix like `@y`. */
+    fun matchingQuickSearchHints(raw: String): List<QuickSearchEngine> {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("@") || trimmed.contains(' ') || trimmed.contains('　')) {
+            return emptyList()
+        }
+        val low = trimmed.lowercase()
+        return quickSearchEngines.filter { it.prefix.startsWith(low) }
+    }
+
+    fun buildQuickSearchUrl(engine: QuickSearchEngine, query: String): String {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        return engine.urlTemplate.replace("%s", encoded)
+    }
+
+    fun resolveNavigationUrl(raw: String, engineId: String): String {
+        val trimmed = raw.trim()
+        parseQuickSearch(trimmed)?.let { (engine, q) ->
+            return buildQuickSearchUrl(engine, q)
+        }
+        return if (looksLikeUrl(trimmed)) {
+            normalizeUrl(trimmed)
+        } else {
+            buildSearchUrl(trimmed, engineId)
         }
     }
 
@@ -98,6 +163,7 @@ object CommandSearch {
         CommandItemKind.ARCHIVE -> 1
         CommandItemKind.URL -> 0
         CommandItemKind.SEARCH -> 0
+        CommandItemKind.QUICK_SEARCH -> 0
         CommandItemKind.SUGGESTION -> 0
     }
 
@@ -140,7 +206,7 @@ object CommandSearch {
      */
     fun fetchSuggestions(query: String, engineId: String, maxCount: Int = 5): List<String> {
         val q = query.trim()
-        if (q.isEmpty() || looksLikeUrl(q)) return emptyList()
+        if (q.isEmpty() || q.startsWith("@") || looksLikeUrl(q)) return emptyList()
         val encoded = URLEncoder.encode(q, "UTF-8")
         val endpoint = when (engineId) {
             "duckduckgo" -> "https://duckduckgo.com/ac/?q=$encoded&type=list"
@@ -184,6 +250,36 @@ object CommandSearch {
     ): List<CommandResult> {
         val q = rawQuery.trim()
         val currentSpaceId = state.currentSpaceId
+
+        // Quick-search prefix hints when typing `@` or `@y` without a query yet.
+        val quickHints = matchingQuickSearchHints(q)
+        if (quickHints.isNotEmpty()) {
+            return quickHints.take(limit).map { eng ->
+                CommandResult(
+                    kind = CommandItemKind.QUICK_SEARCH,
+                    title = "${eng.prefix}  ${eng.label}",
+                    subtitle = "${eng.label} を直接検索（タップで入力）",
+                    url = eng.prefix,
+                    badgeLabel = eng.prefix
+                )
+            }
+        }
+
+        // Active `@prefix query` quick search (e.g. `@yt kotlin`).
+        val quickMatch = parseQuickSearch(q)
+        if (quickMatch != null) {
+            val (eng, subQuery) = quickMatch
+            return listOf(
+                CommandResult(
+                    kind = CommandItemKind.SEARCH,
+                    title = subQuery,
+                    subtitle = "${eng.label}で検索",
+                    url = buildQuickSearchUrl(eng, subQuery),
+                    score = 1000,
+                    badgeLabel = eng.label
+                )
+            )
+        }
 
         if (q.isEmpty()) {
             val seen = mutableSetOf<String>()

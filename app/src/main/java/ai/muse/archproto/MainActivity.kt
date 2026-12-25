@@ -472,12 +472,24 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == fileChooserReqCode) {
-            val cb = fileChooserCallback
-            fileChooserCallback = null
-            if (cb != null) {
-                val results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-                cb.onReceiveValue(results)
+        when (requestCode) {
+            fileChooserReqCode -> {
+                val cb = fileChooserCallback
+                fileChooserCallback = null
+                if (cb != null) {
+                    val results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                    cb.onReceiveValue(results)
+                }
+            }
+            EXPORT_STATE_REQ_CODE -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { exportStateToUri(it) }
+                }
+            }
+            IMPORT_STATE_REQ_CODE -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { importStateFromUri(it) }
+                }
             }
         }
     }
@@ -861,6 +873,8 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_SEED_FOR_TEST = "ai.muse.archproto.EXTRA_SEED_FOR_TEST"
         const val RUNTIME_PERMISSION_REQ_CODE = 1003
+        const val EXPORT_STATE_REQ_CODE = 1004
+        const val IMPORT_STATE_REQ_CODE = 1005
 
         internal fun isSafeFallbackUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false

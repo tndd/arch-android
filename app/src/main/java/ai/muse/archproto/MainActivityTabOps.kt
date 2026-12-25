@@ -450,10 +450,6 @@ internal fun MainActivity.searchUrlFor(query: String): String =
 internal fun MainActivity.navigateFromAddress() {
     val raw = addressEdit.text.toString().trim()
     if (raw.isEmpty()) return
-    val url = if (CommandSearch.looksLikeUrl(raw)) {
-        CommandSearch.normalizeUrl(raw)
-    } else {
-        searchUrlFor(raw)
-    }
+    val url = CommandSearch.resolveNavigationUrl(raw, state.searchEngine)
     openInActiveTab(url)
 }

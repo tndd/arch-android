@@ -413,3 +413,79 @@ private fun MainActivity.setImmersiveSystemBars(hidden: Boolean) {
         }
     }
 }
+
+// ---- JSON State Backup Export / Import (Android SAF) -----------------------
+
+internal fun MainActivity.launchExportStateBackup() {
+    val dateStamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+    val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        type = "application/json"
+        putExtra(android.content.Intent.EXTRA_TITLE, "arch-backup-$dateStamp.json")
+    }
+    try {
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, MainActivity.EXPORT_STATE_REQ_CODE)
+    } catch (_: Exception) {
+        Toast.makeText(this, "ファイル保存画面を開けませんでした", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun MainActivity.launchImportStateBackup() {
+    val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        putExtra(android.content.Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+    }
+    try {
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, MainActivity.IMPORT_STATE_REQ_CODE)
+    } catch (_: Exception) {
+        Toast.makeText(this, "ファイル選択画面を開けませんでした", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun MainActivity.exportStateToUri(uri: Uri) {
+    try {
+        val json = state.toJson().toString(2)
+        contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(json.toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("OutputStream unavailable")
+        Toast.makeText(this, "バックアップを保存しました", Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        Toast.makeText(this, "バックアップの保存に失敗しました", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun MainActivity.importStateFromUri(uri: Uri) {
+    try {
+        val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        val imported = raw?.let { BrowserState.fromJson(org.json.JSONObject(it)) }
+        if (imported == null) {
+            Toast.makeText(this, "バックアップファイルが不正です", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopBackgroundMedia()
+        webViewManager.destroyAll()
+        state = imported
+        saveState(immediate = true)
+        applyDarkMode()
+        val activeFav = state.activeFavorite()
+        if (activeFav != null) {
+            showFavoriteWebView(activeFav, quietInitialLoad = true)
+        } else {
+            val tab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
+                space.tabs += it
+                space.activeTabId = it.id
+            }
+            showTabWebView(tab, quietInitialLoad = true)
+        }
+        applyTextZoom()
+        applyDesktopMode()
+        refreshSidebarDynamic()
+        syncSettingsSwitches()
+        Toast.makeText(this, "バックアップを復元しました", Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        Toast.makeText(this, "バックアップの読み込みに失敗しました", Toast.LENGTH_SHORT).show()
+    }
+}
