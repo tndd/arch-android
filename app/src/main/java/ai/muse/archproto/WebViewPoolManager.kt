@@ -40,6 +40,14 @@ internal class WebViewPoolManager(
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
+    private var activeMediaLastPlayMs: Long = 0L
+    private var activeVideoWidth: Int = 0
+    private var activeVideoHeight: Int = 0
+    private var lastMediaTitle: String = ""
+    private var lastMediaArtist: String = ""
+    private var lastMediaArtwork: String = ""
+    private var lastMediaPosMs: Long = 0L
+    private var lastMediaDurMs: Long = 0L
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -67,8 +75,11 @@ internal class WebViewPoolManager(
             playing: Boolean,
             title: String,
             artist: String,
+            artworkUrl: String,
             posSec: Long,
-            durSec: Long
+            durSec: Long,
+            videoWidth: Int,
+            videoHeight: Int
         ) {
             activity.runOnUiThread {
                 if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) {
@@ -78,26 +89,45 @@ internal class WebViewPoolManager(
                 if (hasMedia && playing) {
                     activeMediaTabId = tabId
                     activeMediaPlaying = true
+                    activeMediaLastPlayMs = System.currentTimeMillis()
+                    activeVideoWidth = videoWidth
+                    activeVideoHeight = videoHeight
+                    lastMediaTitle = title
+                    lastMediaArtist = artist
+                    lastMediaArtwork = artworkUrl
+                    lastMediaPosMs = posSec * 1000L
+                    lastMediaDurMs = durSec * 1000L
                     activity.ensureNotificationPermissionForMedia()
                     MediaPlaybackService.update(
                         activity,
                         title = title,
                         artist = artist,
+                        artworkUrl = artworkUrl,
                         playing = true,
-                        positionMs = posSec * 1000L,
-                        durationMs = durSec * 1000L
+                        positionMs = lastMediaPosMs,
+                        durationMs = lastMediaDurMs
                     )
+                    activity.updatePipParams()
                 } else if (activeMediaTabId == tabId) {
                     if (hasMedia) {
                         activeMediaPlaying = false
+                        activeVideoWidth = videoWidth
+                        activeVideoHeight = videoHeight
+                        lastMediaTitle = title
+                        lastMediaArtist = artist
+                        lastMediaArtwork = artworkUrl
+                        lastMediaPosMs = posSec * 1000L
+                        lastMediaDurMs = durSec * 1000L
                         MediaPlaybackService.update(
                             activity,
                             title = title,
                             artist = artist,
+                            artworkUrl = artworkUrl,
                             playing = false,
-                            positionMs = posSec * 1000L,
-                            durationMs = durSec * 1000L
+                            positionMs = lastMediaPosMs,
+                            durationMs = lastMediaDurMs
                         )
+                        activity.updatePipParams()
                     } else {
                         stopBackgroundMedia()
                     }
@@ -109,12 +139,48 @@ internal class WebViewPoolManager(
     fun stopBackgroundMedia() {
         activeMediaTabId = -1L
         activeMediaPlaying = false
+        activeMediaLastPlayMs = 0L
+        activeVideoWidth = 0
+        activeVideoHeight = 0
         MediaPlaybackService.stop(activity)
+        activity.updatePipParams()
+    }
+
+    fun repostMediaNotificationIfActive() {
+        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return
+        if (activeMediaTabId != -1L && (activeMediaPlaying || lastMediaTitle.isNotBlank())) {
+            MediaPlaybackService.update(
+                activity,
+                title = lastMediaTitle,
+                artist = lastMediaArtist,
+                artworkUrl = lastMediaArtwork,
+                playing = activeMediaPlaying,
+                positionMs = lastMediaPosMs,
+                durationMs = lastMediaDurMs
+            )
+        }
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archForceReportMedia && window.__archForceReportMedia();",
+            null
+        )
+    }
+
+    fun applyBackgroundPlaybackSetting(enabled: Boolean) {
+        for (wv in pool.values) {
+            wv.settings.mediaPlaybackRequiresUserGesture = !enabled
+        }
+        if (!enabled) {
+            stopBackgroundMedia()
+        } else {
+            activity.updatePipParams()
+        }
     }
 
     fun dispatchMediaCommand(cmd: String) {
         val safeCmd = when {
-            cmd in setOf("play", "pause", "toggle", "stop") -> cmd
+            cmd in setOf("play", "pause", "toggle", "stop", "prev", "next") -> cmd
             cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
             else -> return
         }
@@ -127,24 +193,60 @@ internal class WebViewPoolManager(
         if (safeCmd == "stop") stopBackgroundMedia()
     }
 
+    private fun isWithinMediaGraceWindow(): Boolean =
+        activeMediaLastPlayMs > 0L && (System.currentTimeMillis() - activeMediaLastPlayMs) < 15_000L
+
     fun isBackgroundMediaPlaying(): Boolean =
         activity.isStateInitialized() &&
             activity.state.backgroundPlayback &&
             activeMediaTabId != -1L &&
-            activeMediaPlaying
+            (activeMediaPlaying || isWithinMediaGraceWindow())
+
+    fun canEnterPip(): Boolean {
+        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return false
+        if (activity.commandBarVisible) return false
+        if (activity.fullscreenView != null) return true
+        val activeId = activity.state.activeDisplayTabId() ?: return false
+        return activeMediaTabId == activeId &&
+            activeMediaPlaying &&
+            activeVideoWidth > 0 &&
+            activeVideoHeight > 0
+    }
+
+    fun isActiveMediaPlayingNow(): Boolean = activeMediaPlaying
+
+    fun activeVideoAspectRatioPair(): Pair<Int, Int> =
+        MediaPipAspectRatio.clampRationalPair(activeVideoWidth, activeVideoHeight)
+
+    fun setPipVideoPresentation(enabled: Boolean) {
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archSetPipMode && window.__archSetPipMode(${if (enabled) "true" else "false"});",
+            null
+        )
+    }
 
     fun shouldKeepPlaying(wv: WebView): Boolean {
         val id = pool.entries.firstOrNull { it.value === wv }?.key
         return activity.isStateInitialized() &&
             activity.state.backgroundPlayback &&
             id == activeMediaTabId &&
-            activeMediaPlaying
+            (activeMediaPlaying || isWithinMediaGraceWindow())
     }
 
     fun onActivityPause() {
-        val keepBgMedia = isBackgroundMediaPlaying()
+        val inPip = activity.isInPictureInPictureMode
+        val keepBgMedia = isBackgroundMediaPlaying() || inPip
+        if (keepBgMedia && activeMediaTabId != -1L) {
+            pool[activeMediaTabId]?.evaluateJavascript(
+                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(true);",
+                null
+            )
+        }
         for ((id, wv) in pool) {
-            if (!keepBgMedia || id != activeMediaTabId) {
+            val isVisiblePipTarget = inPip && activity.isWebViewInitialized() && wv === activity.webView
+            if ((!keepBgMedia || id != activeMediaTabId) && !isVisiblePipTarget) {
                 wv.onPause()
             }
         }
@@ -156,6 +258,12 @@ internal class WebViewPoolManager(
     fun onActivityResume() {
         if (!activity.isWebViewInitialized()) return
         activity.webView.resumeTimers()
+        if (activeMediaTabId != -1L) {
+            pool[activeMediaTabId]?.evaluateJavascript(
+                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(false);",
+                null
+            )
+        }
         if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
@@ -168,7 +276,7 @@ internal class WebViewPoolManager(
             activity.isStateInitialized() &&
                 activity.state.backgroundPlayback &&
                 activeMediaTabId == tabId &&
-                activeMediaPlaying
+                (activeMediaPlaying || isWithinMediaGraceWindow())
         }.apply {
             overScrollMode = View.OVER_SCROLL_NEVER
             visibility = View.GONE
@@ -182,7 +290,7 @@ internal class WebViewPoolManager(
             settings.useWideViewPort = true
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            settings.mediaPlaybackRequiresUserGesture = !activity.state.backgroundPlayback
             val initialUrl = activity.findTabById(tabId)?.url
                 ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
             settings.textZoom = activity.state.effectiveTextZoomForUrl(initialUrl)

@@ -2,16 +2,20 @@ package ai.muse.archproto
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -215,6 +219,74 @@ class MainActivity : Activity() {
 
     internal fun stopBackgroundMedia() {
         if (::webViewManager.isInitialized) webViewManager.stopBackgroundMedia()
+    }
+
+    internal fun applyBackgroundPlaybackSetting(enabled: Boolean) {
+        if (::webViewManager.isInitialized) webViewManager.applyBackgroundPlaybackSetting(enabled)
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val (w, h) = if (::webViewManager.isInitialized) {
+            webViewManager.activeVideoAspectRatioPair()
+        } else 16 to 9
+        val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
+        val actions = listOf(
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                "戻る",
+                "前の動画または10秒戻る",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PREV, 11)
+            ),
+            RemoteAction(
+                Icon.createWithResource(
+                    this,
+                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+                ),
+                if (playing) "一時停止" else "再生",
+                if (playing) "一時停止" else "再生",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_TOGGLE, 12)
+            ),
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                "進む",
+                "次の動画または10秒進む",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_NEXT, 13)
+            )
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(w, h))
+            .setActions(actions)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
+            builder.setAutoEnterEnabled(canAutoPip)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    internal fun updatePipParams() {
+        if (!uiReady || isDestroyed || isFinishing) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (_: Exception) {
+        }
+    }
+
+    internal fun enterPipModeIfVideoPlaying(): Boolean {
+        if (!uiReady || !::webViewManager.isInitialized || isInPictureInPictureMode) return false
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        if (!webViewManager.canEnterPip()) return false
+        return try {
+            if (fullscreenView == null) {
+                webViewManager.setPipVideoPresentation(true)
+            }
+            enterPictureInPictureMode(buildPipParams())
+            true
+        } catch (_: Exception) {
+            webViewManager.setPipVideoPresentation(false)
+            false
+        }
     }
 
     private fun dispatchMediaCommand(cmd: String) {
@@ -432,6 +504,12 @@ class MainActivity : Activity() {
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
             cb?.invoke(allGranted)
+        } else if (requestCode == 1002) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted && ::webViewManager.isInitialized) {
+                webViewManager.repostMediaNotificationIfActive()
+            }
         }
     }
 
@@ -504,6 +582,44 @@ class MainActivity : Activity() {
         if (::state.isInitialized) {
             state.lastPausedAt = System.currentTimeMillis()
             saveState(immediate = true)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (uiReady && isStateInitialized() && state.backgroundPlayback) {
+            enterPipModeIfVideoPlaying()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!uiReady) return
+        if (isInPictureInPictureMode) {
+            if (sidebarOpen && !isTwoPaneActive) closeSidebar()
+            dismissActiveSheet()
+            hideSettingsPage()
+            hideHistoryPage()
+            hideFindInPage()
+            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.GONE
+            if (isWebContainerInitialized()) webContainer.setPadding(0, 0, 0, 0)
+            if (fullscreenView == null && ::webViewManager.isInitialized) {
+                webViewManager.setPipVideoPresentation(true)
+            }
+        } else {
+            if (isStateInitialized()) {
+                state.lastPausedAt = System.currentTimeMillis()
+            }
+            if (::webViewManager.isInitialized) {
+                webViewManager.setPipVideoPresentation(false)
+            }
+            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
+            if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            applyTwoPaneLayout()
+            updatePipParams()
         }
     }
 

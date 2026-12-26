@@ -98,10 +98,10 @@ internal fun SettingsController.refreshDetailedSettings() {
             activity.saveState()
             if (activity.isWebViewInitialized()) activity.webView.reload()
         },
-        toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤーを維持", activity.state.backgroundPlayback) { on ->
+        toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤー・小窓(PiP)を維持", activity.state.backgroundPlayback) { on ->
             activity.state.backgroundPlayback = on
             activity.saveState()
-            if (!on) activity.stopBackgroundMedia()
+            activity.applyBackgroundPlaybackSetting(on)
             if (activity.isWebViewInitialized()) activity.webView.reload()
         }
     ))
