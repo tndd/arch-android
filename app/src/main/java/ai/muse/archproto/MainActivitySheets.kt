@@ -394,8 +394,11 @@ internal fun MainActivity.showDarkDialog(
                 setPadding(dp(18), dp(10), dp(18), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
                 setOnClickListener {
-                    dismissActiveSheet()
+                    val currentOverlay = activeSheetOverlay
                     onPositive?.invoke()
+                    if (activeSheetOverlay === currentOverlay) {
+                        dismissActiveSheet()
+                    }
                 }
             })
         }

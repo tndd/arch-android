@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     internal var swipeGuardUrl: String? = null
     internal var suppressNextHistory = false
     internal var navSnapshotView: ImageView? = null
+    internal var pullRefreshGeneration = 0
     internal var spaceChevronView: ChevronIconView? = null
     internal var stockExpanded = true
     internal var stockToggleAnimator: android.animation.ValueAnimator? = null
@@ -177,6 +178,7 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
+    private var mediaCommandListener: ((String) -> Unit)? = null
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
@@ -244,7 +246,9 @@ class MainActivity : Activity() {
     private fun startApp() {
         state = stateStore.load(seedForTest = intent?.getBooleanExtra(EXTRA_SEED_FOR_TEST, false) == true)
         faviconCache = FaviconCache(this)
-        MediaPlaybackService.commandListener = { cmd -> runOnUiThread { dispatchMediaCommand(cmd) } }
+        val listener: (String) -> Unit = { cmd -> runOnUiThread { dispatchMediaCommand(cmd) } }
+        mediaCommandListener = listener
+        MediaPlaybackService.commandListener = listener
 
         root = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
 
@@ -416,8 +420,11 @@ class MainActivity : Activity() {
         }
         stateStore.flushAndShutdown(if (::state.isInitialized) state else null)
         if (::faviconCache.isInitialized) faviconCache.shutdown()
-        MediaPlaybackService.commandListener = null
-        MediaPlaybackService.stop(this)
+        if (MediaPlaybackService.commandListener === mediaCommandListener) {
+            MediaPlaybackService.commandListener = null
+            MediaPlaybackService.stop(this)
+        }
+        mediaCommandListener = null
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
         hideReaderMode()

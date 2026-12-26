@@ -275,7 +275,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
         bindFavicon(t.url)
-        favIcon.filled = activity.state.favorites.any { it.url == t.url }
+        favIcon.filled = activity.state.isFavoriteUrl(t.url)
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
             folderBar.visibility = View.VISIBLE

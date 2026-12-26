@@ -241,7 +241,7 @@ private fun MainActivity.tabRow(
         })
     }
 
-    val isFav = state.favorites.any { it.url == tab.url }
+    val isFav = state.isFavoriteUrl(tab.url)
     val wrap = buildSwipeRowWrap(
         layoutParams = LinearLayout.LayoutParams(-1, tabRowH),
         isPinned = tab.pinned,
@@ -338,7 +338,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             displayTitle = tab.displayTitle,
             url = tab.url,
             isActive = activeId == tab.id,
-            isFav = state.favorites.any { it.url == tab.url },
+            isFav = state.isFavoriteUrl(tab.url),
             hasCachedFavicon = hasCached
         )
     }

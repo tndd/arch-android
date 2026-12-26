@@ -184,6 +184,8 @@ internal fun SettingsController.refreshDetailedSettings() {
                 if (activity.isFaviconCacheInitialized()) activity.faviconCache.clearAll()
                 activity.state.history.clear()
                 activity.saveState()
+                activity.refreshHistoryPage()
+                if (activity.commandBarVisible) activity.refreshCommandBarResults()
                 Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()
             }
         }

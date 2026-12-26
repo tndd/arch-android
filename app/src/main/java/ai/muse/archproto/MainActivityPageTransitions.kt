@@ -9,8 +9,6 @@ import android.widget.ImageView
 
 // ---- Pull-to-refresh indicator, new-page swipe transition & nav slide ------
 
-private var pullRefreshGeneration = 0
-
 internal fun MainActivity.resetPullRefreshIndicatorImmediate() {
     if (!isPullRefreshInitialized()) return
     pullRefreshGeneration++
