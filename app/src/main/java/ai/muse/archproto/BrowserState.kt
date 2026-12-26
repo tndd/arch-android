@@ -20,8 +20,7 @@ class TabData(
     var lastActiveTime: Long = 0L,
     var customTitle: String? = null,
     var pinnedUrl: String? = if (pinned && !isNewTabUrl(url)) url else null,
-    var pinnedTitle: String? = if (pinned && title.isNotBlank()) title else null,
-    var incognito: Boolean = false
+    var pinnedTitle: String? = if (pinned && title.isNotBlank()) title else null
 ) {
     val displayTitle: String
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
@@ -46,7 +45,7 @@ class TabData(
      * originally registered [pinnedUrl], matching desktop Arc's `/` + `−` state.
      */
     fun hasDriftedFromPinnedUrl(): Boolean {
-        if (!pinned || incognito) return false
+        if (!pinned) return false
         val home = pinnedUrl?.takeIf { it.isNotBlank() && !isNewTabUrl(it) } ?: return false
         if (url.isBlank() || isNewTabUrl(url)) return false
         return normalizeComparableUrl(url) != normalizeComparableUrl(home)
@@ -379,15 +378,9 @@ class BrowserState(
             so.put("id", s.id)
             so.put("name", s.name)
             so.put("color", s.color)
-            val persistedTabs = s.tabs.filter { !it.incognito }
-            val persistedActiveId = if (persistedTabs.any { it.id == s.activeTabId }) {
-                s.activeTabId
-            } else {
-                persistedTabs.firstOrNull()?.id ?: -1L
-            }
-            so.put("activeTabId", persistedActiveId)
+            so.put("activeTabId", s.activeTabId)
             val tabsArr = JSONArray()
-            for (t in persistedTabs) {
+            for (t in s.tabs) {
                 val to = JSONObject()
                 to.put("id", t.id)
                 to.put("url", t.url)

@@ -163,16 +163,8 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
             }
         }
     }
-    val tab = resolveFaceTab(face)
     val active = isFaceActiveTab(face)
     face.background = when {
-        tab?.incognito == true && visible -> rounded(Color.rgb(0x2A, 0x20, 0x42), 10, Color.argb(0xD0, 0xB8, 0x94, 0xF5), 1)
-        tab?.incognito == true -> rounded(
-            Color.argb(if (active) 0x88 else 0x42, 0x6E, 0x4B, 0x9E),
-            10,
-            Color.argb(if (active) 0xD0 else 0x70, 0xB8, 0x94, 0xF5),
-            1
-        )
         active -> rounded(tileSel, 10)
         visible -> rounded(rowOpaqueSwipeColor(), 10)
         else -> null

@@ -57,10 +57,6 @@ internal fun MainActivity.promptNewFolder(
 
 // ---- Tab pin / favorite toggles (long-press menu and swipe buttons) --------
 internal fun MainActivity.togglePin(tab: TabData) {
-    if (tab.incognito) {
-        Toast.makeText(this, "シークレットタブはストックできません", Toast.LENGTH_SHORT).show()
-        return
-    }
     if (tab.pinned) {
         tab.pinned = false
         tab.folderId = null
@@ -81,10 +77,6 @@ internal fun MainActivity.togglePin(tab: TabData) {
 }
 
 internal fun MainActivity.toggleFavorite(tab: TabData) {
-    if (tab.incognito) {
-        Toast.makeText(this, "シークレットタブはお気に入りに追加できません", Toast.LENGTH_SHORT).show()
-        return
-    }
     val matching = state.favorites.filter { it.url == tab.url }
     if (matching.isNotEmpty()) {
         for (fav in matching) {
@@ -286,46 +278,12 @@ internal fun MainActivity.addTabWithUrl(url: String, title: String) {
     animatePageFade()
 }
 
-/** Opens an ephemeral incognito tab that is never persisted or recorded in history. */
-internal fun MainActivity.addIncognitoTab(url: String? = null, title: String? = null) {
-    val targetUrl = url?.takeIf { it.isNotBlank() } ?: NEW_TAB_URL
-    val targetTitle = title?.takeIf { it.isNotBlank() } ?: if (isNewTabUrl(targetUrl)) "シークレットタブ" else targetUrl
-    val tab = TabData(
-        id = state.newId(),
-        url = targetUrl,
-        title = targetTitle,
-        incognito = true
-    )
-    state.activeFavoriteTabId = -1L
-    space.tabs += tab
-    space.activeTabId = tab.id
-    showTabWebView(tab, quietInitialLoad = true)
-    refreshSidebarDynamic()
-    closeSidebar()
-    if (isNewTabUrl(targetUrl)) {
-        showCommandBar(autoFocus = true)
-    } else {
-        animatePageFade()
-    }
-    val isolated = WebViewPoolManager.isMultiProfileSupported()
-    Toast.makeText(
-        this,
-        if (isolated) "シークレットタブ（履歴・状態は保存されません）" else "シークレットタブ（履歴は保存されません / Cookie共有）",
-        Toast.LENGTH_SHORT
-    ).show()
-}
-
 /** Close for real (the ✕ button and the menu): no record is kept,
  *  with a short floating Undo snackbar in case of an accidental tap. */
 internal fun MainActivity.closeTab(tab: TabData) {
     val sp = space
     val idx = sp.tabs.indexOf(tab)
     if (idx < 0) return
-    if (tab.incognito) {
-        removeTab(tab)
-        Toast.makeText(this, "シークレットタブを破棄しました", Toast.LENGTH_SHORT).show()
-        return
-    }
     val wasActive = sp.activeTab()?.id == tab.id
     val fallbackNewTab = removeTab(tab)
     showUndoSnackbar("「${tab.displayTitle}」を閉じました") {
@@ -339,11 +297,6 @@ internal fun MainActivity.archiveTab(tab: TabData) {
     val sp = space
     val idx = sp.tabs.indexOf(tab)
     if (idx < 0) return
-    if (tab.incognito) {
-        removeTab(tab)
-        Toast.makeText(this, "シークレットタブを破棄しました（アーカイブなし）", Toast.LENGTH_SHORT).show()
-        return
-    }
     val wasActive = sp.activeTab()?.id == tab.id
     val ts = System.currentTimeMillis()
     state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts)
@@ -482,7 +435,7 @@ internal fun MainActivity.openInActiveTab(url: String) {
             tab.pinnedUrl = url
         }
         if (isNewTabUrl(url)) {
-            tab.title = if (tab.incognito) "シークレットタブ" else NEW_TAB_TITLE
+            tab.title = NEW_TAB_TITLE
             showTabWebView(tab, quietInitialLoad = true)
         } else {
             hideCommandBar()
@@ -505,7 +458,7 @@ internal fun MainActivity.openInActiveTab(url: String) {
             }
         }
     }
-    if (tab?.incognito != true) saveState()
+    saveState()
     refreshSidebarDynamic()
     closeSidebar()
 }
