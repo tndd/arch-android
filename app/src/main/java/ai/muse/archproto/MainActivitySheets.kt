@@ -667,7 +667,6 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
         if (idx >= 0 && state.spaces.size > 1) {
             target.tabs.forEach { destroyTabWebView(it.id) }
             state.spaces.removeAt(idx)
-            state.pruneOrphanedAirTrafficRules()
             val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
             state.currentSpaceId = next.id
             next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }

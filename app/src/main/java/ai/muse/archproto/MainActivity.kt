@@ -474,14 +474,6 @@ class MainActivity : Activity() {
         if (incoming?.action != android.content.Intent.ACTION_VIEW) return
         val url = incoming.dataString ?: return
         if (url.startsWith("http://") || url.startsWith("https://")) {
-            val routedSpaceId = state.resolveAirTrafficSpaceId(url)
-            if (routedSpaceId != null && routedSpaceId != state.currentSpaceId) {
-                val targetSpace = state.spaces.firstOrNull { it.id == routedSpaceId }
-                if (targetSpace != null) {
-                    state.activeFavoriteTabId = -1L
-                    state.currentSpaceId = targetSpace.id
-                }
-            }
             addTabWithUrl(url, Uri.parse(url).host ?: url)
         }
     }
