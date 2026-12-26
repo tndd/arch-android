@@ -23,7 +23,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 
@@ -38,6 +40,7 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
+    private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
     private var activeMediaLastPlayMs: Long = 0L
@@ -168,13 +171,32 @@ internal class WebViewPoolManager(
     }
 
     fun applyBackgroundPlaybackSetting(enabled: Boolean) {
-        for (wv in pool.values) {
+        for ((id, wv) in pool) {
             wv.settings.mediaPlaybackRequiresUserGesture = !enabled
+            syncDocumentStartMediaScript(id, wv, enabled)
         }
         if (!enabled) {
             stopBackgroundMedia()
         } else {
             activity.updatePipParams()
+        }
+    }
+
+    private fun syncDocumentStartMediaScript(tabId: Long, wv: WebView, enabled: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (enabled) {
+            if (!mediaDocStartScripts.containsKey(tabId)) {
+                try {
+                    mediaDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        MediaBridge.script,
+                        setOf("*")
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            mediaDocStartScripts.remove(tabId)?.remove()
         }
     }
 
@@ -306,6 +328,7 @@ internal class WebViewPoolManager(
                     WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
                 )
             }
+            syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
             setDownloadListener { url, ua, cd, mime, _ ->
                 if (url.startsWith("blob:", ignoreCase = true)) {
                     activity.startBlobDownload(this, url, cd, mime)
@@ -677,6 +700,7 @@ internal class WebViewPoolManager(
     fun destroy(tabId: Long) {
         if (activeMediaTabId == tabId) stopBackgroundMedia()
         if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
+        mediaDocStartScripts.remove(tabId)?.remove()
         val wv = pool.remove(tabId) ?: return
         suppressHistoryTabs.remove(tabId)
         container.removeView(wv)
@@ -685,6 +709,10 @@ internal class WebViewPoolManager(
     }
 
     fun destroyAll() {
+        for (handler in mediaDocStartScripts.values) {
+            try { handler.remove() } catch (_: Exception) {}
+        }
+        mediaDocStartScripts.clear()
         for (wv in pool.values) {
             container.removeView(wv)
             wv.destroy()

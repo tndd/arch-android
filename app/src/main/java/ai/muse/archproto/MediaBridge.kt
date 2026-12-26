@@ -45,6 +45,7 @@ internal object MediaBridge {
             try { Object.defineProperty(target, 'webkitHidden', { configurable: true, get: function() { return false; } }); } catch (e) {}
             try { Object.defineProperty(target, 'visibilityState', { configurable: true, get: function() { return 'visible'; } }); } catch (e) {}
             try { Object.defineProperty(target, 'webkitVisibilityState', { configurable: true, get: function() { return 'visible'; } }); } catch (e) {}
+            try { target.hasFocus = function() { return true; }; } catch (e) {}
           }
           if (typeof Document !== 'undefined' && Document.prototype) {
             installVisibilityShim(Document.prototype);
@@ -68,10 +69,12 @@ internal object MediaBridge {
           var scanTimer = null;
           var userRequestedPauseUntil = 0;
           var bgResumeGuardUntil = 0;
-          var bgAutoResumeUsed = false;
+          var bgAutoResumeCount = 0;
+          var lastPlayingAt = 0;
           var pipActive = false;
           var pipTargetEl = null;
-          var pipPlayerEl = null;
+          var pipAncestors = [];
+          var pipHiddenSiblings = [];
 
           function stopPolling() {
             if (pollTimer !== null) {
@@ -189,19 +192,22 @@ internal object MediaBridge {
               el.addEventListener(evName, function() {
                 if (evName === 'play' || evName === 'playing') {
                   activeEl = el;
-                  bgAutoResumeUsed = false;
+                  lastPlayingAt = Date.now();
+                  bgAutoResumeCount = 0;
                   ensurePolling();
                 } else if (evName === 'pause') {
                   var now = Date.now();
-                  // If YouTube / WebView auto-paused immediately upon app backgrounding
-                  // (and not by user control), nudge play once so audio keeps playing.
-                  if (!bgAutoResumeUsed && now < bgResumeGuardUntil && now > userRequestedPauseUntil && !el.ended) {
-                    bgAutoResumeUsed = true;
+                  // If YouTube / WebView auto-paused during app backgrounding or PiP resize
+                  // (and not by user control), nudge play so audio/video keeps playing.
+                  var inGuard = (now < bgResumeGuardUntil || pipActive);
+                  if (bgAutoResumeCount < 3 && inGuard && now > userRequestedPauseUntil && !el.ended) {
+                    bgAutoResumeCount++;
+                    var delay = bgAutoResumeCount === 1 ? 140 : (bgAutoResumeCount === 2 ? 380 : 750);
                     setTimeout(function() {
                       if (el.paused && !el.ended && Date.now() > userRequestedPauseUntil) {
                         safePlay(el);
                       }
-                    }, 120);
+                    }, delay);
                     return;
                   }
                   stopPolling();
@@ -249,8 +255,14 @@ internal object MediaBridge {
 
           window.__archSetAppBackgrounded = function(bg) {
             if (bg) {
-              bgAutoResumeUsed = false;
-              bgResumeGuardUntil = Date.now() + 2600;
+              bgAutoResumeCount = 0;
+              bgResumeGuardUntil = Date.now() + 3000;
+              var el = pickMediaElement();
+              if (el && el.paused && !el.ended && (Date.now() - lastPlayingAt) < 1500 && Date.now() > userRequestedPauseUntil) {
+                setTimeout(function() {
+                  if (el.paused && !el.ended && Date.now() > userRequestedPauseUntil) safePlay(el);
+                }, 150);
+              }
             } else {
               bgResumeGuardUntil = 0;
             }
@@ -261,29 +273,62 @@ internal object MediaBridge {
               if (enabled) {
                 var el = pickMediaElement();
                 if (!el || el.tagName !== 'VIDEO') return;
+                if (pipActive) return;
+                var wasPlaying = (!el.paused && !el.ended) || (Date.now() - lastPlayingAt) < 1500;
                 pipActive = true;
                 pipTargetEl = el;
+                pipAncestors = [];
+                pipHiddenSiblings = [];
                 var style = document.getElementById('arch-pip-style');
                 if (!style) {
                   style = document.createElement('style');
                   style.id = 'arch-pip-style';
                   style.textContent =
-                    'html.arch-pip-active, html.arch-pip-active body { overflow:hidden!important; background:#000!important; margin:0!important; padding:0!important; }' +
-                    '.arch-pip-player { position:fixed!important; inset:0!important; width:100vw!important; height:100vh!important; max-width:none!important; max-height:none!important; z-index:2147483646!important; background:#000!important; transform:none!important; }' +
-                    'video.arch-pip-video { position:fixed!important; inset:0!important; width:100vw!important; height:100vh!important; max-width:none!important; max-height:none!important; object-fit:contain!important; background:#000!important; z-index:2147483647!important; transform:none!important; }';
+                    'html.arch-pip-active, html.arch-pip-active body { overflow:hidden!important; background:#000!important; margin:0!important; padding:0!important; width:100vw!important; height:100vh!important; }' +
+                    'html.arch-pip-active .arch-pip-ancestor { position:static!important; transform:none!important; filter:none!important; perspective:none!important; contain:none!important; overflow:visible!important; margin:0!important; padding:0!important; max-width:none!important; max-height:none!important; }' +
+                    'html.arch-pip-active .arch-pip-hidden { display:none!important; visibility:hidden!important; }' +
+                    'html.arch-pip-active video.arch-pip-video { position:fixed!important; top:0!important; left:0!important; right:0!important; bottom:0!important; width:100vw!important; height:100vh!important; min-width:100vw!important; min-height:100vh!important; max-width:100vw!important; max-height:100vh!important; object-fit:contain!important; object-position:center center!important; background:#000!important; margin:0!important; padding:0!important; transform:none!important; z-index:2147483647!important; }';
                   (document.head || document.documentElement).appendChild(style);
                 }
                 document.documentElement.classList.add('arch-pip-active');
-                pipPlayerEl = el.closest('#movie_player, .html5-video-player, ytm-player');
-                if (pipPlayerEl) pipPlayerEl.classList.add('arch-pip-player');
+                var node = el;
+                while (node && node.parentElement && node !== document.body) {
+                  var parent = node.parentElement;
+                  var siblings = parent.children;
+                  for (var i = 0; i < siblings.length; i++) {
+                    var sib = siblings[i];
+                    if (sib !== node && sib.tagName !== 'STYLE' && sib.tagName !== 'SCRIPT') {
+                      sib.classList.add('arch-pip-hidden');
+                      pipHiddenSiblings.push(sib);
+                    }
+                  }
+                  if (parent !== document.body && parent !== document.documentElement) {
+                    parent.classList.add('arch-pip-ancestor');
+                    pipAncestors.push(parent);
+                  }
+                  node = parent;
+                }
                 el.classList.add('arch-pip-video');
+                if (wasPlaying) {
+                  [180, 520].forEach(function(ms) {
+                    setTimeout(function() {
+                      if (pipActive && el.paused && !el.ended && Date.now() > userRequestedPauseUntil) {
+                        safePlay(el);
+                      }
+                    }, ms);
+                  });
+                }
               } else {
                 pipActive = false;
                 document.documentElement.classList.remove('arch-pip-active');
-                if (pipPlayerEl) {
-                  pipPlayerEl.classList.remove('arch-pip-player');
-                  pipPlayerEl = null;
+                for (var a = 0; a < pipAncestors.length; a++) {
+                  pipAncestors[a].classList.remove('arch-pip-ancestor');
                 }
+                pipAncestors = [];
+                for (var h = 0; h < pipHiddenSiblings.length; h++) {
+                  pipHiddenSiblings[h].classList.remove('arch-pip-hidden');
+                }
+                pipHiddenSiblings = [];
                 if (pipTargetEl) {
                   pipTargetEl.classList.remove('arch-pip-video');
                   pipTargetEl = null;
