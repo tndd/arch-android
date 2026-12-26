@@ -95,7 +95,11 @@ internal fun MainActivity.setupEdgeToEdge() {
         lastTopInset = topInset
         lastBottomInset = bottomInset
         lastImeInset = imeInset
-        webContainer.setPadding(0, topInset, 0, bottomInset)
+        if (isInPictureInPictureMode) {
+            webContainer.setPadding(0, 0, 0, 0)
+        } else {
+            webContainer.setPadding(0, topInset, 0, bottomInset)
+        }
         (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.topMargin != 0) {
                 lp.topMargin = 0
@@ -165,7 +169,7 @@ internal fun MainActivity.toggleTwoPaneSidebar() {
 }
 
 internal fun MainActivity.applyTwoPaneLayout() {
-    if (!isSidebarInitialized()) return
+    if (!isSidebarInitialized() || isInPictureInPictureMode) return
     val eligible = canUseTwoPane()
     if (!eligible && sidebarPinnedTwoPane) {
         sidebarPinnedTwoPane = false

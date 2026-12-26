@@ -5,6 +5,7 @@ import android.os.Looper
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns JSON persistence for [BrowserState] on private app storage:
@@ -102,5 +103,10 @@ internal class StateStore(
             save(state, immediate = true)
         }
         executor.shutdown()
+        try {
+            executor.awaitTermination(1500L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 }

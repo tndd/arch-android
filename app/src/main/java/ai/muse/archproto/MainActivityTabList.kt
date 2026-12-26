@@ -241,7 +241,7 @@ private fun MainActivity.tabRow(
         })
     }
 
-    val isFav = state.favorites.any { it.url == tab.url }
+    val isFav = state.isFavoriteUrl(tab.url)
     val wrap = buildSwipeRowWrap(
         layoutParams = LinearLayout.LayoutParams(-1, tabRowH),
         isPinned = tab.pinned,
@@ -329,7 +329,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
     val activeId = if (state.activeFavoriteTabId == -1L) sp.activeTab()?.id else null
     fun makeTabItem(tab: TabData, indent: Int, folderColor: Int? = null, isLastInFolder: Boolean = false): TabListItem.TabItem {
         val host = Uri.parse(tab.url).host ?: ""
-        val hasCached = isFaviconCacheInitialized() && faviconCache.getCached(host) != null
+        val favVer = if (isFaviconCacheInitialized()) faviconCache.getVersion(host) else 0
         return TabListItem.TabItem(
             tab = tab,
             indent = indent,
@@ -338,8 +338,8 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             displayTitle = tab.displayTitle,
             url = tab.url,
             isActive = activeId == tab.id,
-            isFav = state.favorites.any { it.url == tab.url },
-            hasCachedFavicon = hasCached
+            isFav = state.isFavoriteUrl(tab.url),
+            faviconVersion = favVer
         )
     }
     for (folder in sp.folders.filter { !it.pinned }) {

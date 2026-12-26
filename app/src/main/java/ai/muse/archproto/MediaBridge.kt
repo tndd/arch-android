@@ -1,10 +1,29 @@
 package ai.muse.archproto
 
+import kotlin.math.roundToInt
+
 /**
- * Page Visibility API shim + HTML5 <video>/<audio> observer injected when
- * background media playback is enabled. Keeps sites like YouTube from pausing
- * when the Activity goes into the background and bridges playback state and
- * controls with [MediaPlaybackService] via `window.ArchMediaBridge`.
+ * Pure-Kotlin aspect ratio clamping for Android Picture-in-Picture params
+ * (Android requires aspect ratios strictly within [1/2.39 .. 2.39/1]).
+ */
+internal object MediaPipAspectRatio {
+    private const val MIN_RATIO = 0.45f
+    private const val MAX_RATIO = 2.35f
+
+    fun clampRationalPair(width: Int, height: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 16 to 9
+        val ratio = (width.toFloat() / height.toFloat()).coerceIn(MIN_RATIO, MAX_RATIO)
+        val num = (ratio * 100f).roundToInt().coerceAtLeast(1)
+        return num to 100
+    }
+}
+
+/**
+ * Page Visibility API shim + HTML5 <video>/<audio> observer + PiP video
+ * isolation bridge injected when background media playback is enabled (#39).
+ * Keeps sites like YouTube from pausing when the Activity moves to the
+ * background and bridges playback state, artwork, video dimensions, and
+ * transport controls with [MediaPlaybackService] via `window.ArchMediaBridge`.
  */
 internal object MediaBridge {
 
@@ -12,29 +31,50 @@ internal object MediaBridge {
 
     val script: String = """
         (function() {
-          if (window.__archMediaBridgeInstalled) return;
+          if (window.__archMediaBridgeInstalled) {
+            if (typeof window.__archForceReportMedia === 'function') window.__archForceReportMedia();
+            return;
+          }
           window.__archMediaBridgeInstalled = true;
 
-          // 1. Page Visibility API shim so YouTube/music sites never auto-pause on background
-          try {
-            Object.defineProperty(document, 'hidden', { configurable: true, get: function() { return false; } });
-            Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function() { return false; } });
-            Object.defineProperty(document, 'visibilityState', { configurable: true, get: function() { return 'visible'; } });
-            Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function() { return 'visible'; } });
-          } catch (e) {}
+          // 1. Page Visibility API shim (both Document.prototype & document) so
+          //    YouTube / music sites never auto-pause when backgrounded.
+          function installVisibilityShim(target) {
+            if (!target) return;
+            try { Object.defineProperty(target, 'hidden', { configurable: true, get: function() { return false; } }); } catch (e) {}
+            try { Object.defineProperty(target, 'webkitHidden', { configurable: true, get: function() { return false; } }); } catch (e) {}
+            try { Object.defineProperty(target, 'visibilityState', { configurable: true, get: function() { return 'visible'; } }); } catch (e) {}
+            try { Object.defineProperty(target, 'webkitVisibilityState', { configurable: true, get: function() { return 'visible'; } }); } catch (e) {}
+            try { target.hasFocus = function() { return true; }; } catch (e) {}
+          }
+          if (typeof Document !== 'undefined' && Document.prototype) {
+            installVisibilityShim(Document.prototype);
+          }
+          installVisibilityShim(document);
 
           var stopVis = function(ev) {
             try { ev.stopImmediatePropagation(); } catch (e) {}
           };
           document.addEventListener('visibilitychange', stopVis, true);
           document.addEventListener('webkitvisibilitychange', stopVis, true);
+          document.addEventListener('freeze', stopVis, true);
+          window.addEventListener('visibilitychange', stopVis, true);
           window.addEventListener('pagehide', stopVis, true);
+          window.addEventListener('blur', stopVis, true);
 
-          // 2. Track active <video>/<audio> elements and report state to native service
+          // 2. Track active <video>/<audio> elements, artwork, dimensions & controls
           var activeEl = null;
           var lastSig = '';
           var pollTimer = null;
           var scanTimer = null;
+          var userRequestedPauseUntil = 0;
+          var bgResumeGuardUntil = 0;
+          var bgAutoResumeCount = 0;
+          var lastPlayingAt = 0;
+          var pipActive = false;
+          var pipTargetEl = null;
+          var pipAncestors = [];
+          var pipHiddenSiblings = [];
 
           function stopPolling() {
             if (pollTimer !== null) {
@@ -58,18 +98,46 @@ internal object MediaBridge {
           }
 
           function pickMediaElement() {
-            if (activeEl && document.contains(activeEl) && !activeEl.paused && !activeEl.ended && activeEl.readyState >= 2) {
+            if (activeEl && document.contains(activeEl) && !activeEl.paused && !activeEl.ended && activeEl.readyState >= 1) {
               return activeEl;
             }
             var els = document.querySelectorAll('video, audio');
             for (var i = 0; i < els.length; i++) {
-              if (!els[i].paused && !els[i].ended && els[i].readyState >= 2) return els[i];
+              if (!els[i].paused && !els[i].ended && els[i].readyState >= 1) return els[i];
             }
-            if (activeEl && document.contains(activeEl)) return activeEl;
+            if (activeEl && document.contains(activeEl) && (activeEl.currentSrc || activeEl.readyState >= 1)) {
+              return activeEl;
+            }
             for (var j = 0; j < els.length; j++) {
               if (els[j].readyState >= 1 || els[j].currentSrc) return els[j];
             }
             return null;
+          }
+
+          function extractArtworkUrl() {
+            try {
+              if (navigator.mediaSession && navigator.mediaSession.metadata &&
+                  navigator.mediaSession.metadata.artwork && navigator.mediaSession.metadata.artwork.length > 0) {
+                var arts = navigator.mediaSession.metadata.artwork;
+                var best = arts[arts.length - 1];
+                var bestArea = 0;
+                for (var i = 0; i < arts.length; i++) {
+                  var a = arts[i];
+                  if (!a || !a.src) continue;
+                  var sz = (a.sizes || '').split('x');
+                  var area = (parseInt(sz[0], 10) || 0) * (parseInt(sz[1], 10) || 0);
+                  if (area >= bestArea) { bestArea = area; best = a; }
+                }
+                if (best && best.src) return best.src;
+              }
+            } catch (e) {}
+            try {
+              if (/youtube\.com$/i.test(location.hostname)) {
+                var m = /[?&]v=([a-zA-Z0-9_-]{6,})/.exec(location.search || '');
+                if (m && m[1]) return 'https://i.ytimg.com/vi/' + m[1] + '/hqdefault.jpg';
+              }
+            } catch (e) {}
+            return '';
           }
 
           function reportState(force) {
@@ -77,9 +145,9 @@ internal object MediaBridge {
             var el = pickMediaElement();
             if (!el) {
               stopPolling();
-              if (lastSig !== 'none') {
+              if (force || lastSig !== 'none') {
                 lastSig = 'none';
-                window.ArchMediaBridge.onMediaState(false, false, '', '', 0, 0);
+                window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0);
               }
               return;
             }
@@ -97,24 +165,53 @@ internal object MediaBridge {
             } catch (e) {}
             if (!title) title = (document.title || '').replace(/\s*-\s*YouTube\s*$/i, '').trim() || location.hostname;
             if (!artist) artist = location.hostname.replace(/^www\./, '');
+            var artwork = extractArtworkUrl();
             var pos = isFinite(el.currentTime) ? Math.floor(el.currentTime) : 0;
             var dur = isFinite(el.duration) ? Math.floor(el.duration) : 0;
-            var sig = [hasMedia, playing, title, artist, dur].join('|');
+            var vw = (el.tagName === 'VIDEO' && el.videoWidth) ? Math.floor(el.videoWidth) : 0;
+            var vh = (el.tagName === 'VIDEO' && el.videoHeight) ? Math.floor(el.videoHeight) : 0;
+            var sig = [hasMedia, playing, title, artist, artwork, dur, vw, vh].join('|');
             if (force || sig !== lastSig) {
               lastSig = sig;
-              window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, pos, dur);
+              window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh);
             }
+          }
+
+          function safePlay(el) {
+            if (!el) return;
+            try {
+              var p = el.play();
+              if (p && typeof p.catch === 'function') p.catch(function() {});
+            } catch (e) {}
           }
 
           function bindEl(el) {
             if (!el || el.__archMediaBound) return;
             el.__archMediaBound = true;
-            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function(evName) {
+            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'resize'].forEach(function(evName) {
               el.addEventListener(evName, function() {
                 if (evName === 'play' || evName === 'playing') {
                   activeEl = el;
+                  lastPlayingAt = Date.now();
+                  bgAutoResumeCount = 0;
                   ensurePolling();
-                } else if (evName === 'pause' || evName === 'ended' || evName === 'emptied') {
+                } else if (evName === 'pause') {
+                  var now = Date.now();
+                  // If YouTube / WebView auto-paused during app backgrounding or PiP resize
+                  // (and not by user control), nudge play so audio/video keeps playing.
+                  var inGuard = (now < bgResumeGuardUntil || pipActive);
+                  if (bgAutoResumeCount < 3 && inGuard && now > userRequestedPauseUntil && !el.ended) {
+                    bgAutoResumeCount++;
+                    var delay = bgAutoResumeCount === 1 ? 140 : (bgAutoResumeCount === 2 ? 380 : 750);
+                    setTimeout(function() {
+                      if (el.paused && !el.ended && Date.now() > userRequestedPauseUntil) {
+                        safePlay(el);
+                      }
+                    }, delay);
+                    return;
+                  }
+                  stopPolling();
+                } else if (evName === 'ended' || evName === 'emptied') {
                   stopPolling();
                 }
                 reportState(true);
@@ -137,31 +234,163 @@ internal object MediaBridge {
             scanTimer = setTimeout(function() {
               scanTimer = null;
               scanAll();
-            }, 400);
+            }, 350);
           }
+
+          function clickFirstVisible(selectors) {
+            for (var i = 0; i < selectors.length; i++) {
+              var btn = document.querySelector(selectors[i]);
+              if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                btn.click();
+                return true;
+              }
+            }
+            return false;
+          }
+
+          window.__archForceReportMedia = function() {
+            scanAll();
+            reportState(true);
+          };
+
+          window.__archSetAppBackgrounded = function(bg) {
+            if (bg) {
+              bgAutoResumeCount = 0;
+              bgResumeGuardUntil = Date.now() + 3000;
+              var el = pickMediaElement();
+              if (el && el.paused && !el.ended && (Date.now() - lastPlayingAt) < 1500 && Date.now() > userRequestedPauseUntil) {
+                setTimeout(function() {
+                  if (el.paused && !el.ended && Date.now() > userRequestedPauseUntil) safePlay(el);
+                }, 150);
+              }
+            } else {
+              bgResumeGuardUntil = 0;
+            }
+          };
+
+          window.__archSetPipMode = function(enabled) {
+            try {
+              if (enabled) {
+                var el = pickMediaElement();
+                if (!el || el.tagName !== 'VIDEO') return;
+                if (pipActive) return;
+                var wasPlaying = (!el.paused && !el.ended) || (Date.now() - lastPlayingAt) < 1500;
+                pipActive = true;
+                pipTargetEl = el;
+                pipAncestors = [];
+                pipHiddenSiblings = [];
+                var style = document.getElementById('arch-pip-style');
+                if (!style) {
+                  style = document.createElement('style');
+                  style.id = 'arch-pip-style';
+                  style.textContent =
+                    'html.arch-pip-active, html.arch-pip-active body { overflow:hidden!important; background:#000!important; margin:0!important; padding:0!important; width:100vw!important; height:100vh!important; }' +
+                    'html.arch-pip-active .arch-pip-ancestor { position:static!important; transform:none!important; filter:none!important; perspective:none!important; contain:none!important; overflow:visible!important; margin:0!important; padding:0!important; max-width:none!important; max-height:none!important; }' +
+                    'html.arch-pip-active .arch-pip-hidden { display:none!important; visibility:hidden!important; }' +
+                    'html.arch-pip-active video.arch-pip-video { position:fixed!important; top:0!important; left:0!important; right:0!important; bottom:0!important; width:100vw!important; height:100vh!important; min-width:100vw!important; min-height:100vh!important; max-width:100vw!important; max-height:100vh!important; object-fit:contain!important; object-position:center center!important; background:#000!important; margin:0!important; padding:0!important; transform:none!important; z-index:2147483647!important; }';
+                  (document.head || document.documentElement).appendChild(style);
+                }
+                document.documentElement.classList.add('arch-pip-active');
+                var node = el;
+                while (node && node.parentElement && node !== document.body) {
+                  var parent = node.parentElement;
+                  var siblings = parent.children;
+                  for (var i = 0; i < siblings.length; i++) {
+                    var sib = siblings[i];
+                    if (sib !== node && sib.tagName !== 'STYLE' && sib.tagName !== 'SCRIPT') {
+                      sib.classList.add('arch-pip-hidden');
+                      pipHiddenSiblings.push(sib);
+                    }
+                  }
+                  if (parent !== document.body && parent !== document.documentElement) {
+                    parent.classList.add('arch-pip-ancestor');
+                    pipAncestors.push(parent);
+                  }
+                  node = parent;
+                }
+                el.classList.add('arch-pip-video');
+                if (wasPlaying) {
+                  [180, 520].forEach(function(ms) {
+                    setTimeout(function() {
+                      if (pipActive && el.paused && !el.ended && Date.now() > userRequestedPauseUntil) {
+                        safePlay(el);
+                      }
+                    }, ms);
+                  });
+                }
+              } else {
+                pipActive = false;
+                document.documentElement.classList.remove('arch-pip-active');
+                for (var a = 0; a < pipAncestors.length; a++) {
+                  pipAncestors[a].classList.remove('arch-pip-ancestor');
+                }
+                pipAncestors = [];
+                for (var h = 0; h < pipHiddenSiblings.length; h++) {
+                  pipHiddenSiblings[h].classList.remove('arch-pip-hidden');
+                }
+                pipHiddenSiblings = [];
+                if (pipTargetEl) {
+                  pipTargetEl.classList.remove('arch-pip-video');
+                  pipTargetEl = null;
+                }
+                var existing = document.getElementById('arch-pip-style');
+                if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+              }
+            } catch (e) {}
+          };
 
           window.__archMediaControl = function(cmd) {
             try {
               var el = pickMediaElement();
               if (!el) return;
               if (cmd === 'play') {
-                var p = el.play();
-                if (p && typeof p.catch === 'function') p.catch(function(){});
+                userRequestedPauseUntil = 0;
+                safePlay(el);
               } else if (cmd === 'pause') {
+                userRequestedPauseUntil = Date.now() + 3000;
                 el.pause();
               } else if (cmd === 'toggle') {
                 if (el.paused) {
-                  var p2 = el.play();
-                  if (p2 && typeof p2.catch === 'function') p2.catch(function(){});
+                  userRequestedPauseUntil = 0;
+                  safePlay(el);
                 } else {
+                  userRequestedPauseUntil = Date.now() + 3000;
                   el.pause();
                 }
               } else if (cmd === 'stop') {
+                userRequestedPauseUntil = Date.now() + 5000;
                 el.pause();
                 stopPolling();
                 lastSig = 'none';
-                if (window.ArchMediaBridge) window.ArchMediaBridge.onMediaState(false, false, '', '', 0, 0);
+                if (window.ArchMediaBridge) window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0);
                 return;
+              } else if (cmd === 'next') {
+                var clickedNext = clickFirstVisible([
+                  '.ytp-next-button',
+                  'button[aria-label*="Next"]',
+                  'button[aria-label*="次の動画"]',
+                  'button[aria-label*="次へ"]'
+                ]);
+                if (!clickedNext) {
+                  var nextPos = (el.currentTime || 0) + 10;
+                  if (isFinite(el.duration) && nextPos > el.duration) nextPos = el.duration;
+                  el.currentTime = nextPos;
+                }
+              } else if (cmd === 'prev') {
+                if ((el.currentTime || 0) > 5) {
+                  el.currentTime = 0;
+                } else {
+                  var clickedPrev = clickFirstVisible([
+                    '.ytp-prev-button',
+                    'button[aria-label*="Previous"]',
+                    'button[aria-label*="前の動画"]',
+                    'button[aria-label*="前へ"]'
+                  ]);
+                  if (!clickedPrev) {
+                    var prevPos = Math.max(0, (el.currentTime || 0) - 10);
+                    el.currentTime = prevPos;
+                  }
+                }
               } else if (cmd.indexOf('seek:') === 0) {
                 var delta = parseFloat(cmd.substring(5)) || 0;
                 var next = (el.currentTime || 0) + delta;
@@ -175,6 +404,13 @@ internal object MediaBridge {
               reportState(true);
             } catch (e) {}
           };
+
+          window.addEventListener('yt-navigate-finish', function() {
+            setTimeout(function() { scanAll(); reportState(true); }, 350);
+          });
+          window.addEventListener('yt-page-data-updated', function() {
+            setTimeout(function() { scanAll(); reportState(true); }, 350);
+          });
 
           scanAll();
           if (document.documentElement) {

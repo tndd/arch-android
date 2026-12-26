@@ -3,6 +3,7 @@
 *.idsig
 build/
 .gradle/
+.kotlin/
 app/build/
 
 # Local environment

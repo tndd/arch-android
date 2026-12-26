@@ -37,7 +37,7 @@ internal sealed class TabListItem {
         val url: String = tab.url,
         val isActive: Boolean = false,
         val isFav: Boolean = false,
-        val hasCachedFavicon: Boolean = false
+        val faviconVersion: Int = 0
     ) : TabListItem()
 }
 
@@ -77,7 +77,7 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                             old.url == nw.url &&
                             old.isActive == nw.isActive &&
                             old.isFav == nw.isFav &&
-                            old.hasCachedFavicon == nw.hasCachedFavicon
+                            old.faviconVersion == nw.faviconVersion
                     else -> false
                 }
             }
@@ -211,9 +211,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     RecyclerView.ViewHolder(wrap) {
     val swipeArea: FrameLayout = wrap.getChildAt(0) as FrameLayout
     val face: LinearLayout = swipeArea.getChildAt(2) as LinearLayout
-    val faviconWrap: FrameLayout = face.getChildAt(0) as FrameLayout
-    val faviconFallback: TextView = faviconWrap.getChildAt(0) as TextView
-    val faviconImg: ImageView = faviconWrap.getChildAt(1) as ImageView
+    val faviconBadge: FaviconBadgeView = face.getChildAt(0) as FaviconBadgeView
     val titleText: TextView = face.getChildAt(1) as TextView
     val favIcon: Grid2x2IconView =
         ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
@@ -221,36 +219,9 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     val folderBar: View = wrap.getChildAt(1)
     var tab: TabData? = null
     var item: TabListItem.TabItem? = null
-    private var boundHost: String = ""
 
     private fun bindFavicon(url: String) {
-        val rawHost = Uri.parse(url).host ?: ""
-        val normHost = rawHost.removePrefix("www.")
-        boundHost = rawHost
-        val hue = ((normHost.ifEmpty { "?" }).hashCode() and 0xFFFFFF) % 360
-        val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
-        faviconFallback.text = normHost.firstOrNull()?.uppercase() ?: "?"
-        faviconFallback.background = activity.rounded(bg, 11)
-
-        val cached = if (activity.isFaviconCacheInitialized()) activity.faviconCache.getCached(rawHost) else null
-        if (cached != null) {
-            faviconImg.setImageBitmap(cached)
-            faviconImg.visibility = View.VISIBLE
-            faviconFallback.visibility = View.GONE
-        } else {
-            faviconImg.setImageBitmap(null)
-            faviconImg.visibility = View.GONE
-            faviconFallback.visibility = View.VISIBLE
-            if (activity.isFaviconCacheInitialized() && rawHost.isNotBlank()) {
-                activity.faviconCache.fetch(rawHost) { bmp ->
-                    if (boundHost == rawHost) {
-                        faviconImg.setImageBitmap(bmp)
-                        faviconImg.visibility = View.VISIBLE
-                        faviconFallback.visibility = View.GONE
-                    }
-                }
-            }
-        }
+        faviconBadge.bind(url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
     }
 
     fun bind(it: TabListItem.TabItem) {
@@ -275,7 +246,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
         bindFavicon(t.url)
-        favIcon.filled = activity.state.favorites.any { it.url == t.url }
+        favIcon.filled = activity.state.isFavoriteUrl(t.url)
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
             folderBar.visibility = View.VISIBLE
@@ -310,31 +281,11 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
             else holder()?.tab?.let { selectTab(it) }
         }
     }
-    // Reusable favicon slot (letter badge + bitmap ImageView) — avoids recreating views on bind.
-    val favWrap = FrameLayout(this).apply {
-        background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
+    // Reusable favicon badge — avoids recreating views on bind and keeps filtered scaling crisp.
+    val favBadge = FaviconBadgeView(this, sizeDp = 22).apply {
         layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
     }
-    favWrap.addView(TextView(this).apply {
-        textSize = 12f
-        setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = Gravity.CENTER
-    }, FrameLayout.LayoutParams(-1, -1))
-    val favInset = dp(1)
-    favWrap.addView(ImageView(this).apply {
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, outline: Outline) {
-                outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
-            }
-        }
-        clipToOutline = true
-        visibility = View.GONE
-    }, FrameLayout.LayoutParams(-1, -1).apply {
-        setMargins(favInset, favInset, favInset, favInset)
-    })
-    face.addView(favWrap)
+    face.addView(favBadge)
     face.addView(TextView(this).apply {
         textSize = 15.5f
         maxLines = 1

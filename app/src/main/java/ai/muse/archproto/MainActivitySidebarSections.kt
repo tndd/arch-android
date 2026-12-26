@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
@@ -105,15 +106,19 @@ internal fun MainActivity.favoriteGlyph(fav: FavoriteData): View {
     box.addView(fallback, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
     box.addView(img, FrameLayout.LayoutParams(dp(26), dp(26)).apply { gravity = Gravity.CENTER })
     val cached = if (isFaviconCacheInitialized()) faviconCache.getCached(host) else null
-    if (cached != null) {
-        img.setImageBitmap(cached)
+    fun setCrispBitmap(bmp: android.graphics.Bitmap) {
+        img.setImageDrawable(BitmapDrawable(resources, bmp).apply {
+            isFilterBitmap = true
+            setAntiAlias(true)
+        })
         img.visibility = View.VISIBLE
         fallback.visibility = View.GONE
+    }
+    if (cached != null) {
+        setCrispBitmap(cached)
     } else if (isFaviconCacheInitialized() && host.isNotBlank()) {
         faviconCache.fetch(host) { bmp ->
-            img.setImageBitmap(bmp)
-            img.visibility = View.VISIBLE
-            fallback.visibility = View.GONE
+            setCrispBitmap(bmp)
         }
     }
     return box
@@ -303,38 +308,9 @@ private fun MainActivity.letterBadge(url: String, sizeDp: Int = 22): TextView {
 }
 
 internal fun MainActivity.faviconDot(url: String, sizeDp: Int = 22): View {
-    val host = Uri.parse(url).host ?: ""
-    val wrap = FrameLayout(this).apply {
-        background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
+    val badge = FaviconBadgeView(this, sizeDp = sizeDp).apply {
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
-    val fallback = letterBadge(url, sizeDp)
-    val img = ImageView(this).apply {
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, outline: Outline) {
-                outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
-            }
-        }
-        clipToOutline = true
-        visibility = View.GONE
-    }
-    wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
-    val inset = dp(1)
-    wrap.addView(img, FrameLayout.LayoutParams(-1, -1).apply {
-        setMargins(inset, inset, inset, inset)
-    })
-    val cached = if (isFaviconCacheInitialized()) faviconCache.getCached(host) else null
-    if (cached != null) {
-        img.setImageBitmap(cached)
-        img.visibility = View.VISIBLE
-        fallback.visibility = View.GONE
-    } else if (isFaviconCacheInitialized() && host.isNotBlank()) {
-        faviconCache.fetch(host) { bmp ->
-            img.setImageBitmap(bmp)
-            img.visibility = View.VISIBLE
-            fallback.visibility = View.GONE
-        }
-    }
-    return wrap
+    badge.bind(url, if (isFaviconCacheInitialized()) faviconCache else null)
+    return badge
 }

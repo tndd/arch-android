@@ -2,16 +2,20 @@ package ai.muse.archproto
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -107,6 +111,7 @@ class MainActivity : Activity() {
     internal lateinit var settingsController: SettingsController
     internal lateinit var findInPageController: FindInPageController
     internal lateinit var historyController: HistoryController
+    internal lateinit var navGestureController: NavigationGestureController
     internal val overlayPanels = mutableListOf<OverlayPanel>()
 
     internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
@@ -163,6 +168,7 @@ class MainActivity : Activity() {
     internal var swipeGuardUrl: String? = null
     internal var suppressNextHistory = false
     internal var navSnapshotView: ImageView? = null
+    internal var pullRefreshGeneration = 0
     internal var spaceChevronView: ChevronIconView? = null
     internal var stockExpanded = true
     internal var stockToggleAnimator: android.animation.ValueAnimator? = null
@@ -177,12 +183,14 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
+    private var mediaCommandListener: ((String) -> Unit)? = null
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
     internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
     internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
+    internal fun isNavGestureControllerInitialized(): Boolean = ::navGestureController.isInitialized
     internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
@@ -213,6 +221,74 @@ class MainActivity : Activity() {
         if (::webViewManager.isInitialized) webViewManager.stopBackgroundMedia()
     }
 
+    internal fun applyBackgroundPlaybackSetting(enabled: Boolean) {
+        if (::webViewManager.isInitialized) webViewManager.applyBackgroundPlaybackSetting(enabled)
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val (w, h) = if (::webViewManager.isInitialized) {
+            webViewManager.activeVideoAspectRatioPair()
+        } else 16 to 9
+        val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
+        val actions = listOf(
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                "戻る",
+                "前の動画または10秒戻る",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PREV, 11)
+            ),
+            RemoteAction(
+                Icon.createWithResource(
+                    this,
+                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+                ),
+                if (playing) "一時停止" else "再生",
+                if (playing) "一時停止" else "再生",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_TOGGLE, 12)
+            ),
+            RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                "進む",
+                "次の動画または10秒進む",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_NEXT, 13)
+            )
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(w, h))
+            .setActions(actions)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
+            builder.setAutoEnterEnabled(canAutoPip)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    internal fun updatePipParams() {
+        if (!uiReady || isDestroyed || isFinishing) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (_: Exception) {
+        }
+    }
+
+    internal fun enterPipModeIfVideoPlaying(): Boolean {
+        if (!uiReady || !::webViewManager.isInitialized || isInPictureInPictureMode) return false
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        if (!webViewManager.canEnterPip()) return false
+        return try {
+            if (fullscreenView == null) {
+                webViewManager.setPipVideoPresentation(true)
+            }
+            enterPictureInPictureMode(buildPipParams())
+            true
+        } catch (_: Exception) {
+            webViewManager.setPipVideoPresentation(false)
+            false
+        }
+    }
+
     private fun dispatchMediaCommand(cmd: String) {
         if (::webViewManager.isInitialized) webViewManager.dispatchMediaCommand(cmd)
     }
@@ -221,7 +297,49 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val cb = object : android.window.OnBackAnimationCallback {
+                override fun onBackStarted(backEvent: android.window.BackEvent) {
+                    if (!uiReady || !isStateInitialized() || !isNavGestureControllerInitialized()) return
+                    val isRightEdge = backEvent.swipeEdge == android.window.BackEvent.EDGE_RIGHT
+                    val dir = NavGestureDecision.resolveDirection(
+                        isRightEdge = isRightEdge,
+                        rightEdgeForwardEnabled = state.rightEdgeForwardGesture,
+                        canGoBack = isWebViewInitialized() && !commandBarVisible && webView.canGoBack(),
+                        canGoForward = isWebViewInitialized() && !commandBarVisible && webView.canGoForward(),
+                        hasBlockingOverlay = hasBlockingOverlayForNavGesture()
+                    )
+                    if (dir != null) {
+                        navGestureController.beginPeek(dir)
+                    }
+                }
+
+                override fun onBackProgressed(backEvent: android.window.BackEvent) {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.updatePeek(backEvent.progress)
+                    }
+                }
+
+                override fun onBackCancelled() {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.cancelPeek()
+                    }
+                }
+
+                override fun onBackInvoked() {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.commitPeek()
+                        return
+                    }
+                    if (!handleBackAction()) finish()
+                }
+            }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
+        } else if (Build.VERSION.SDK_INT >= 33) {
             val cb = android.window.OnBackInvokedCallback {
                 if (!handleBackAction()) finish()
             }
@@ -244,12 +362,15 @@ class MainActivity : Activity() {
     private fun startApp() {
         state = stateStore.load(seedForTest = intent?.getBooleanExtra(EXTRA_SEED_FOR_TEST, false) == true)
         faviconCache = FaviconCache(this)
-        MediaPlaybackService.commandListener = { cmd -> runOnUiThread { dispatchMediaCommand(cmd) } }
+        val listener: (String) -> Unit = { cmd -> runOnUiThread { dispatchMediaCommand(cmd) } }
+        mediaCommandListener = listener
+        MediaPlaybackService.commandListener = listener
 
         root = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
 
         webContainer = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        navGestureController = NavigationGestureController(this, webContainer)
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
             setBackgroundColor(accent)
@@ -383,6 +504,12 @@ class MainActivity : Activity() {
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
             cb?.invoke(allGranted)
+        } else if (requestCode == 1002) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted && ::webViewManager.isInitialized) {
+                webViewManager.repostMediaNotificationIfActive()
+            }
         }
     }
 
@@ -416,11 +543,15 @@ class MainActivity : Activity() {
         }
         stateStore.flushAndShutdown(if (::state.isInitialized) state else null)
         if (::faviconCache.isInitialized) faviconCache.shutdown()
-        MediaPlaybackService.commandListener = null
-        MediaPlaybackService.stop(this)
+        if (MediaPlaybackService.commandListener === mediaCommandListener) {
+            MediaPlaybackService.commandListener = null
+            MediaPlaybackService.stop(this)
+        }
+        mediaCommandListener = null
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
         hideReaderMode()
+        if (::navGestureController.isInitialized) navGestureController.clearAll()
         if (::webViewManager.isInitialized) webViewManager.destroyAll()
         super.onDestroy()
     }
@@ -454,11 +585,60 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (uiReady && isStateInitialized() && state.backgroundPlayback) {
+            enterPipModeIfVideoPlaying()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!uiReady) return
+        if (isInPictureInPictureMode) {
+            if (sidebarOpen && !isTwoPaneActive) closeSidebar()
+            dismissActiveSheet()
+            hideSettingsPage()
+            hideHistoryPage()
+            hideFindInPage()
+            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.GONE
+            if (isWebContainerInitialized()) webContainer.setPadding(0, 0, 0, 0)
+            if (fullscreenView == null && ::webViewManager.isInitialized) {
+                webViewManager.setPipVideoPresentation(true)
+            }
+        } else {
+            if (isStateInitialized()) {
+                state.lastPausedAt = System.currentTimeMillis()
+            }
+            if (::webViewManager.isInitialized) {
+                webViewManager.setPipVideoPresentation(false)
+            }
+            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
+            if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            applyTwoPaneLayout()
+            updatePipParams()
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::sidebar.isInitialized) return
         applyTwoPaneLayout()
     }
+
+    private fun hasBlockingOverlayForNavGesture(): Boolean =
+        crashReportShown ||
+            fullscreenView != null ||
+            activeSheetOverlay != null ||
+            isSettingsPageShown() ||
+            isHistoryPageShown() ||
+            isFindInPageShown() ||
+            isReaderModeShown() ||
+            (sidebarOpen && !isTwoPaneActive) ||
+            commandBarVisible
 
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false

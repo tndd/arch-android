@@ -116,14 +116,10 @@ private fun MainActivity.executeTabToFolderAt(
     val sp = space
     val wasPinned = tab.pinned
     val wasFolderId = tab.folderId
-    tab.pinned = folder.pinned
-    tab.folderId = folder.id
     if (folder.pinned) {
-        if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) tab.pinnedUrl = tab.url
-        if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) tab.pinnedTitle = tab.title
+        tab.pinTo(folder.id)
     } else {
-        tab.pinnedUrl = null
-        tab.pinnedTitle = null
+        tab.unpin(folder.id)
     }
 
     val remaining = folderSnapshot.filter { it.id != tab.id }.toMutableList()
@@ -163,10 +159,7 @@ private fun MainActivity.executeTabToUnfiledShelf(
     val sp = space
     val wasPinned = tab.pinned
     val wasFolderId = tab.folderId
-    tab.pinned = true
-    tab.folderId = null
-    if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) tab.pinnedUrl = tab.url
-    if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) tab.pinnedTitle = tab.title
+    tab.pinTo(null)
 
     val remainingUnfiled = shelfSnapshot.filter { it.id != tab.id }.toMutableList()
     val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
@@ -200,10 +193,7 @@ private fun MainActivity.executeTabToUnfiledFlow(
     val sp = space
     val wasPinned = tab.pinned
     val wasFolderId = tab.folderId
-    tab.pinned = false
-    tab.folderId = null
-    tab.pinnedUrl = null
-    tab.pinnedTitle = null
+    tab.unpin(null)
 
     val remainingUnfiled = flowSnapshot.filter { it.id != tab.id }.toMutableList()
     val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
@@ -240,14 +230,7 @@ private fun MainActivity.executeFolderSlotDrop(
     folder.pinned = newPinned
     sp.tabs.forEach {
         if (it.folderId == folder.id) {
-            it.pinned = newPinned
-            if (newPinned) {
-                if (it.pinnedUrl.isNullOrBlank() && !isNewTabUrl(it.url)) it.pinnedUrl = it.url
-                if (it.pinnedTitle.isNullOrBlank() && it.title.isNotBlank()) it.pinnedTitle = it.title
-            } else {
-                it.pinnedUrl = null
-                it.pinnedTitle = null
-            }
+            if (newPinned) it.pinTo(folder.id) else it.unpin(folder.id)
         }
     }
 
@@ -285,7 +268,7 @@ private fun MainActivity.executeFolderFallbackDrop(folder: FolderData, zone: Dro
         DropZoneKind.SHELF -> {
             if (!folder.pinned) {
                 folder.pinned = true
-                sp.tabs.forEach { if (it.folderId == folder.id) it.pinned = true }
+                sp.tabs.forEach { if (it.folderId == folder.id) it.pinTo(folder.id) }
                 sp.folders.remove(folder)
                 sp.folders += folder
                 saveState()
@@ -295,7 +278,7 @@ private fun MainActivity.executeFolderFallbackDrop(folder: FolderData, zone: Dro
         DropZoneKind.LIST -> {
             if (folder.pinned) {
                 folder.pinned = false
-                sp.tabs.forEach { if (it.folderId == folder.id) it.pinned = false }
+                sp.tabs.forEach { if (it.folderId == folder.id) it.unpin(folder.id) }
                 sp.folders.remove(folder)
                 val firstFlowIdx = sp.folders.indexOfFirst { !it.pinned }
                 if (firstFlowIdx < 0) sp.folders += folder else sp.folders.add(firstFlowIdx, folder)
@@ -359,11 +342,8 @@ private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int?
     val existing = sp.tabs.firstOrNull { it.url == fav.url }
     val wasActiveFav = state.activeFavoriteTabId == fav.tabId
     when {
-        existing != null && existing.pinned -> Unit
         existing != null -> {
-            existing.pinned = true
-            existing.folderId = null
-            if (existing.pinnedUrl.isNullOrBlank() && !isNewTabUrl(existing.url)) existing.pinnedUrl = existing.url
+            existing.pinTo(null)
             destroyTabWebView(fav.tabId)
             if (wasActiveFav) {
                 state.activeFavoriteTabId = -1L

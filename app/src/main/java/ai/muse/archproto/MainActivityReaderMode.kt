@@ -285,8 +285,11 @@ internal fun MainActivity.toggleReaderMode() {
         Toast.makeText(this, "このページではリーダー表示を使えません", Toast.LENGTH_SHORT).show()
         return
     }
+    val sourceTabId = state.activeDisplayTabId()
     webView.evaluateJavascript(ReaderModeExtractor.script) { rawResult ->
         runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            if (state.activeDisplayTabId() != sourceTabId || commandBarVisible) return@runOnUiThread
             if (rawResult.isNullOrBlank() || rawResult == "null") {
                 Toast.makeText(this, "この記事から本文を抽出できませんでした", Toast.LENGTH_SHORT).show()
                 return@runOnUiThread

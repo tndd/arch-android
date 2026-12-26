@@ -857,10 +857,22 @@ class GestureJourneyTest {
     }
 
     private fun createFolderFromHeader(name: String) {
-        val menuBtn = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
-        menuBtn.click()
-        val addFolderItem = awaitObject("create folder menu item") { device.findObject(By.text("フォルダを作成")) }
-        addFolderItem.click()
+        var addFolderItem: UiObject2? = null
+        repeat(3) {
+            val menuBtn = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
+            menuBtn.click()
+            val deadline = SystemClock.uptimeMillis() + 3_000L
+            while (SystemClock.uptimeMillis() < deadline) {
+                addFolderItem = device.findObject(By.text("フォルダを作成"))
+                if (addFolderItem != null) break
+                SystemClock.sleep(100)
+            }
+            if (addFolderItem != null) return@repeat
+        }
+        val menuChoice = addFolderItem ?: awaitObject("create folder menu item") {
+            device.findObject(By.text("フォルダを作成"))
+        }
+        menuChoice.click()
         val input = awaitObject("folder name input") {
             device.findObject(By.desc("フォルダ名"))
         }

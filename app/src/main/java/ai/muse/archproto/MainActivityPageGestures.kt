@@ -4,7 +4,64 @@ import android.animation.ValueAnimator
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.webkit.WebView
+import java.util.Locale
 import kotlin.math.abs
+
+/**
+ * Lightweight DOM scrollability probe for touch-down coordinates.
+ * Prevents WebView's root-only `canScrollVertically()` check from hijacking
+ * touches inside nested scrollable containers (e.g. YouTube mobile watch page
+ * bottom panels / comments / description drawers and SPAs with inner scrollers).
+ */
+internal object PageScrollProbe {
+    const val FLAG_CAN_SCROLL_UP = 1
+    const val FLAG_CAN_SCROLL_DOWN = 2
+    const val FLAG_HAS_INNER_SCROLLER = 4
+    const val PROBE_WAIT_BUDGET_MS = 48L
+
+    fun buildProbeJs(normX: Float, normY: Float): String {
+        val nx = String.format(Locale.US, "%.4f", normX.coerceIn(0f, 1f))
+        val ny = String.format(Locale.US, "%.4f", normY.coerceIn(0f, 1f))
+        return """
+            (function(){
+              try{
+                var x=Math.round($nx*(window.innerWidth||1));
+                var y=Math.round($ny*(window.innerHeight||1));
+                var el=document.elementFromPoint(x,y);
+                var up=0,down=0,inner=0;
+                var root=document.scrollingElement||document.documentElement;
+                while(el&&el!==document.documentElement){
+                  var st=window.getComputedStyle(el);
+                  var oy=st?st.overflowY:'';
+                  var isScrollableStyle=(oy==='auto'||oy==='scroll'||oy==='overlay');
+                  var isScrollableBody=(el===document.body&&el!==root&&oy!=='hidden'&&oy!=='clip');
+                  if((isScrollableStyle||isScrollableBody)&&el.scrollHeight>el.clientHeight+2){
+                    if(el!==root) inner=4;
+                    if(el.scrollTop>1) up=1;
+                    if(el.scrollTop+el.clientHeight<el.scrollHeight-2) down=2;
+                  }
+                  if(el.parentElement){
+                    el=el.parentElement;
+                  }else{
+                    var rn=el.getRootNode?el.getRootNode():null;
+                    el=(rn&&rn.host)?rn.host:null;
+                  }
+                }
+                if(root&&root.scrollHeight>root.clientHeight+2){
+                  if(root.scrollTop>1) up=1;
+                  if(root.scrollTop+root.clientHeight<root.scrollHeight-2) down=2;
+                }
+                return up|down|inner;
+              }catch(e){return 0;}
+            })();
+        """.trimIndent()
+    }
+
+    fun parseMask(rawResult: String?): Int {
+        if (rawResult.isNullOrBlank() || rawResult == "null") return 0
+        return rawResult.trim().trim('"').toIntOrNull() ?: 0
+    }
+}
 
 // ---- Page swipe gestures ----------------------------------------------
 // Two swipes on the page, judged from raw screen coordinates (the
@@ -33,6 +90,7 @@ import kotlin.math.abs
 internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var downRawX = 0f
     var downRawY = 0f
+    var downScrollY = 0
     var lastRawY = 0f
     var activePointerId = MotionEvent.INVALID_POINTER_ID
     var mode = PageSwipeMode.UNDECIDED
@@ -46,6 +104,10 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var refreshHolding = false
     var refreshHoldRunnable: Runnable? = null
     var velocityTracker: VelocityTracker? = null
+    var domProbeSeq = 0
+    var domProbePending = false
+    var domProbeDownTimeMs = 0L
+    var domScrollMask = 0
     val pullTriggerPx = dpF(104)
     val refreshHoldOffsetPx = dpF(56)
 
@@ -69,6 +131,56 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
 
     fun isAtBottom(): Boolean =
         !targetWebView.canScrollVertically(1)
+
+    fun isDomProbeStillSettling(eventTimeMs: Long): Boolean =
+        domProbePending && (eventTimeMs - domProbeDownTimeMs) < PageScrollProbe.PROBE_WAIT_BUDGET_MS
+
+    fun canEnterTopOverscroll(eventTimeMs: Long): Boolean {
+        if (!isAtTop()) return false
+        if (isDomProbeStillSettling(eventTimeMs)) return false
+        if ((domScrollMask and PageScrollProbe.FLAG_HAS_INNER_SCROLLER) != 0) return false
+        val rootScrolledDuringGesture = targetWebView.scrollY != downScrollY
+        if (!rootScrolledDuringGesture && (domScrollMask and PageScrollProbe.FLAG_CAN_SCROLL_UP) != 0) {
+            return false
+        }
+        return true
+    }
+
+    fun canEnterBottomOverscroll(eventTimeMs: Long): Boolean {
+        if (!isAtBottom()) return false
+        if (isDomProbeStillSettling(eventTimeMs)) return false
+        if ((domScrollMask and PageScrollProbe.FLAG_HAS_INNER_SCROLLER) != 0) return false
+        val rootScrolledDuringGesture = targetWebView.scrollY != downScrollY
+        if (!rootScrolledDuringGesture && (domScrollMask and PageScrollProbe.FLAG_CAN_SCROLL_DOWN) != 0) {
+            return false
+        }
+        return true
+    }
+
+    fun probeDomScrollabilityAt(ev: MotionEvent) {
+        val seq = ++domProbeSeq
+        domScrollMask = 0
+        domProbeDownTimeMs = ev.downTime
+        val url = targetWebView.url
+        if (url.isNullOrBlank() || url.startsWith("about:") || isNewTabUrl(url)) {
+            domProbePending = false
+            return
+        }
+        val w = targetWebView.width.toFloat()
+        val h = targetWebView.height.toFloat()
+        if (w <= 0f || h <= 0f) {
+            domProbePending = false
+            return
+        }
+        domProbePending = true
+        val js = PageScrollProbe.buildProbeJs(ev.x / w, ev.y / h)
+        targetWebView.evaluateJavascript(js) { raw ->
+            if (seq == domProbeSeq) {
+                domScrollMask = PageScrollProbe.parseMask(raw)
+                domProbePending = false
+            }
+        }
+    }
 
     fun springBackTo(
         targetY: Float,
@@ -215,6 +327,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 cancelRefreshHold()
                 downRawX = ev.rawX
                 downRawY = ev.rawY
+                downScrollY = targetWebView.scrollY
                 lastRawY = ev.rawY
                 // Only allow pull-to-refresh reload when the gesture begins at (or within a
                 // tiny sub-8dp tolerance of) the top of the page. Continuous drags/flings from
@@ -226,6 +339,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 fired = false
                 pullArmed = false
                 pullRaw = 0f
+                probeDomScrollabilityAt(ev)
                 false
             }
             // A second finger means pinch zoom (or another
@@ -296,11 +410,11 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                         }
                     } else if (abs(dy) > slop && abs(dy) >= abs(dx)) {
                         // Vertical-dominant gesture (up to 45 deg — no angle dead zone).
-                        if (dy > 0f && isAtTop()) {
+                        if (dy > 0f && canEnterTopOverscroll(ev.eventTime)) {
                             enterPullToRefresh(ev, initialVisualY = 0f)
-                        } else if (dy < 0f && isAtBottom()) {
+                        } else if (dy < 0f && canEnterBottomOverscroll(ev.eventTime)) {
                             enterOverscrollBottom(ev, initialVisualY = 0f)
-                        } else {
+                        } else if (!isDomProbeStillSettling(ev.eventTime)) {
                             mode = PageSwipeMode.PAGE_SCROLLING
                             if (abs(curY) > 0.5f) {
                                 hidePullRefreshIndicator(triggerReload = false)
@@ -321,9 +435,9 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                         hidePullRefreshIndicator(triggerReload = false)
                         springBackTo(0f)
                     }
-                    if (stepDy > 0.5f && isAtTop()) {
+                    if (stepDy > 0.5f && canEnterTopOverscroll(ev.eventTime)) {
                         enterPullToRefresh(ev, initialVisualY = 0f)
-                    } else if (stepDy < -0.5f && isAtBottom()) {
+                    } else if (stepDy < -0.5f && canEnterBottomOverscroll(ev.eventTime)) {
                         enterOverscrollBottom(ev, initialVisualY = 0f)
                     }
                 }
@@ -451,6 +565,8 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
 
                 pullArmed = false
                 pullRaw = 0f
+                domProbePending = false
+                domScrollMask = 0
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 mode = PageSwipeMode.UNDECIDED
                 consumedOverscroll

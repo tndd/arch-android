@@ -98,10 +98,10 @@ internal fun SettingsController.refreshDetailedSettings() {
             activity.saveState()
             if (activity.isWebViewInitialized()) activity.webView.reload()
         },
-        toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤーを維持", activity.state.backgroundPlayback) { on ->
+        toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤー・小窓(PiP)を維持", activity.state.backgroundPlayback) { on ->
             activity.state.backgroundPlayback = on
             activity.saveState()
-            if (!on) activity.stopBackgroundMedia()
+            activity.applyBackgroundPlaybackSetting(on)
             if (activity.isWebViewInitialized()) activity.webView.reload()
         }
     ))
@@ -128,7 +128,15 @@ internal fun SettingsController.refreshDetailedSettings() {
         activity.saveState()
         refreshDetailedSettings()
     }
-    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow))
+    val edgeNavRow = toggleRow(
+        "右端スワイプで進む",
+        "右端からスワイプすると次のページを覗き見ながら進む（オフ時は戻る動作）",
+        activity.state.rightEdgeForwardGesture
+    ) { on ->
+        activity.state.rightEdgeForwardGesture = on
+        activity.saveState()
+    }
+    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow, edgeNavRow))
 
     // 4. General
     detailBody.addView(sectionLabel("一般"))
@@ -184,6 +192,8 @@ internal fun SettingsController.refreshDetailedSettings() {
                 if (activity.isFaviconCacheInitialized()) activity.faviconCache.clearAll()
                 activity.state.history.clear()
                 activity.saveState()
+                activity.refreshHistoryPage()
+                if (activity.commandBarVisible) activity.refreshCommandBarResults()
                 Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()
             }
         }

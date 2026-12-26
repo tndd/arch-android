@@ -80,7 +80,11 @@ internal fun MainActivity.switchSpace(target: SpaceData) {
     if (target.id == state.currentSpaceId && state.activeFavoriteTabId == -1L) return
     state.activeFavoriteTabId = -1L
     state.currentSpaceId = target.id
-    target.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+    val tab = target.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
+        target.tabs += it
+        target.activeTabId = it.id
+    }
+    showTabWebView(tab, quietInitialLoad = true)
     saveState()
     refreshSidebarDynamic()
 }

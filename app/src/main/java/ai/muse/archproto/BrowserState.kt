@@ -40,6 +40,32 @@ class TabData(
         if (hasDriftedFromPinnedUrl()) "$originTitle / ${title.ifBlank { url }}" else displayTitle
 
     /**
+     * Marks this tab as stocked (pinned), optionally inside [targetFolderId],
+     * capturing its current URL/title as the registered home if not already set.
+     */
+    fun pinTo(targetFolderId: Long? = null) {
+        pinned = true
+        folderId = targetFolderId
+        if (pinnedUrl.isNullOrBlank() && !isNewTabUrl(url)) {
+            pinnedUrl = url
+        }
+        if (pinnedTitle.isNullOrBlank() && title.isNotBlank()) {
+            pinnedTitle = title
+        }
+    }
+
+    /**
+     * Moves this tab to unpinned Flow, optionally inside [targetFolderId],
+     * clearing registered stock home metadata.
+     */
+    fun unpin(targetFolderId: Long? = null) {
+        pinned = false
+        folderId = targetFolderId
+        pinnedUrl = null
+        pinnedTitle = null
+    }
+
+    /**
      * True when this stocked (pinned) tab has navigated away from its
      * originally registered [pinnedUrl], matching desktop Arc's `/` + `−` state.
      */
@@ -142,6 +168,7 @@ class BrowserState(
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
     var backgroundPlayback: Boolean = true,
+    var rightEdgeForwardGesture: Boolean = true,
     var autoCloseHours: Int = 24,
     var startupNewTabMinutes: Int = 15,
     var lastPausedAt: Long = 0L,

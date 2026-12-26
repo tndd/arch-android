@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -310,5 +311,35 @@ class BrowserStateTest {
         val flow = TabData(id = 11L, url = "https://example.com/", title = "Ex", pinned = false)
         assertFalse(flow.hasDriftedFromPinnedUrl())
         assertEquals("Ex", flow.sidebarLabel())
+    }
+
+    @Test
+    fun tabDataPinToAndUnpin_maintainStockMetadata() {
+        val tab = TabData(id = 20L, url = "https://example.com/start", title = "Start")
+        tab.pinTo(targetFolderId = 5L)
+        assertTrue(tab.pinned)
+        assertEquals(5L, tab.folderId)
+        assertEquals("https://example.com/start", tab.pinnedUrl)
+        assertEquals("Start", tab.pinnedTitle)
+
+        tab.url = "https://example.com/other"
+        assertTrue(tab.hasDriftedFromPinnedUrl())
+
+        tab.unpin(targetFolderId = null)
+        assertFalse(tab.pinned)
+        assertNull(tab.folderId)
+        assertNull(tab.pinnedUrl)
+        assertNull(tab.pinnedTitle)
+        assertFalse(tab.hasDriftedFromPinnedUrl())
+    }
+
+    @Test
+    fun rightEdgeForwardGesture_defaultsTrueAndRoundTrips() {
+        val state = BrowserState.defaults()
+        assertTrue(state.rightEdgeForwardGesture)
+
+        state.rightEdgeForwardGesture = false
+        val restored = BrowserState.fromJson(state.toJson())!!
+        assertFalse(restored.rightEdgeForwardGesture)
     }
 }

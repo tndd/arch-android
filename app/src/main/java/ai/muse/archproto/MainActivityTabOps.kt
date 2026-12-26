@@ -58,26 +58,16 @@ internal fun MainActivity.promptNewFolder(
 // ---- Tab pin / favorite toggles (long-press menu and swipe buttons) --------
 internal fun MainActivity.togglePin(tab: TabData) {
     if (tab.pinned) {
-        tab.pinned = false
-        tab.folderId = null
-        tab.pinnedUrl = null
-        tab.pinnedTitle = null
+        tab.unpin()
     } else {
-        tab.pinned = true
-        tab.folderId = null
-        if (tab.pinnedUrl.isNullOrBlank() && !isNewTabUrl(tab.url)) {
-            tab.pinnedUrl = tab.url
-        }
-        if (tab.pinnedTitle.isNullOrBlank() && tab.title.isNotBlank()) {
-            tab.pinnedTitle = tab.title
-        }
+        tab.pinTo()
     }
     saveState()
     refreshSidebarDynamic()
 }
 
 internal fun MainActivity.toggleFavorite(tab: TabData) {
-    val matching = state.favorites.filter { it.url == tab.url }
+    val matching = state.favorites.filter { urlMatchesFavorite(tab.url, it.url) || it.url == tab.url }
     if (matching.isNotEmpty()) {
         for (fav in matching) {
             destroyTabWebView(fav.tabId)
@@ -86,7 +76,7 @@ internal fun MainActivity.toggleFavorite(tab: TabData) {
                 space.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
             }
         }
-        state.favorites.removeAll { it.url == tab.url }
+        state.favorites.removeAll(matching.toSet())
     } else {
         val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
         state.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url, tabId = state.newId())
@@ -400,24 +390,12 @@ internal fun MainActivity.openInActiveTab(url: String) {
     val activeFav = state.activeFavorite()
     if (activeFav != null && !isNewTabUrl(url)) {
         activeFav.currentUrl = url
-        hideCommandBar()
-        val alreadyPooled = webViewPool.containsKey(activeFav.tabId)
-        val target = acquireWebViewForTab(activeFav.tabId)
-        if (isWebViewInitialized() && webView !== target) {
-            webView.visibility = View.GONE
-            if (!webViewManager.shouldKeepPlaying(webView)) {
-                webView.onPause()
-            }
-        }
-        webView = target
-        target.visibility = View.VISIBLE
-        target.onResume()
-        target.translationX = 0f
-        target.alpha = 1f
-        applyTextZoomForWebView(target, url)
-        if (!alreadyPooled || target.url != url) {
-            target.loadUrl(url)
-        }
+        webViewManager.activateWebView(
+            tabId = activeFav.tabId,
+            url = url,
+            quietInitialLoad = false,
+            forceLoadIfUrlDiffers = true
+        )
         saveState()
         refreshSidebarDynamic()
         closeSidebar()
@@ -438,24 +416,12 @@ internal fun MainActivity.openInActiveTab(url: String) {
             tab.title = NEW_TAB_TITLE
             showTabWebView(tab, quietInitialLoad = true)
         } else {
-            hideCommandBar()
-            val alreadyPooled = webViewPool.containsKey(tab.id)
-            val target = acquireWebViewForTab(tab.id)
-            if (isWebViewInitialized() && webView !== target) {
-                webView.visibility = View.GONE
-                if (!webViewManager.shouldKeepPlaying(webView)) {
-                    webView.onPause()
-                }
-            }
-            webView = target
-            target.visibility = View.VISIBLE
-            target.onResume()
-            target.translationX = 0f
-            target.alpha = 1f
-            applyTextZoomForWebView(target, url)
-            if (!alreadyPooled || target.url != url) {
-                target.loadUrl(url)
-            }
+            webViewManager.activateWebView(
+                tabId = tab.id,
+                url = url,
+                quietInitialLoad = false,
+                forceLoadIfUrlDiffers = true
+            )
         }
     }
     saveState()

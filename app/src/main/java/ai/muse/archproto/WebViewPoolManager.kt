@@ -23,7 +23,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 
@@ -38,8 +40,17 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
+    private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
+    private var activeMediaLastPlayMs: Long = 0L
+    private var activeVideoWidth: Int = 0
+    private var activeVideoHeight: Int = 0
+    private var lastMediaTitle: String = ""
+    private var lastMediaArtist: String = ""
+    private var lastMediaArtwork: String = ""
+    private var lastMediaPosMs: Long = 0L
+    private var lastMediaDurMs: Long = 0L
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -67,8 +78,11 @@ internal class WebViewPoolManager(
             playing: Boolean,
             title: String,
             artist: String,
+            artworkUrl: String,
             posSec: Long,
-            durSec: Long
+            durSec: Long,
+            videoWidth: Int,
+            videoHeight: Int
         ) {
             activity.runOnUiThread {
                 if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) {
@@ -78,26 +92,45 @@ internal class WebViewPoolManager(
                 if (hasMedia && playing) {
                     activeMediaTabId = tabId
                     activeMediaPlaying = true
+                    activeMediaLastPlayMs = System.currentTimeMillis()
+                    activeVideoWidth = videoWidth
+                    activeVideoHeight = videoHeight
+                    lastMediaTitle = title
+                    lastMediaArtist = artist
+                    lastMediaArtwork = artworkUrl
+                    lastMediaPosMs = posSec * 1000L
+                    lastMediaDurMs = durSec * 1000L
                     activity.ensureNotificationPermissionForMedia()
                     MediaPlaybackService.update(
                         activity,
                         title = title,
                         artist = artist,
+                        artworkUrl = artworkUrl,
                         playing = true,
-                        positionMs = posSec * 1000L,
-                        durationMs = durSec * 1000L
+                        positionMs = lastMediaPosMs,
+                        durationMs = lastMediaDurMs
                     )
+                    activity.updatePipParams()
                 } else if (activeMediaTabId == tabId) {
                     if (hasMedia) {
                         activeMediaPlaying = false
+                        activeVideoWidth = videoWidth
+                        activeVideoHeight = videoHeight
+                        lastMediaTitle = title
+                        lastMediaArtist = artist
+                        lastMediaArtwork = artworkUrl
+                        lastMediaPosMs = posSec * 1000L
+                        lastMediaDurMs = durSec * 1000L
                         MediaPlaybackService.update(
                             activity,
                             title = title,
                             artist = artist,
+                            artworkUrl = artworkUrl,
                             playing = false,
-                            positionMs = posSec * 1000L,
-                            durationMs = durSec * 1000L
+                            positionMs = lastMediaPosMs,
+                            durationMs = lastMediaDurMs
                         )
+                        activity.updatePipParams()
                     } else {
                         stopBackgroundMedia()
                     }
@@ -109,12 +142,67 @@ internal class WebViewPoolManager(
     fun stopBackgroundMedia() {
         activeMediaTabId = -1L
         activeMediaPlaying = false
+        activeMediaLastPlayMs = 0L
+        activeVideoWidth = 0
+        activeVideoHeight = 0
         MediaPlaybackService.stop(activity)
+        activity.updatePipParams()
+    }
+
+    fun repostMediaNotificationIfActive() {
+        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return
+        if (activeMediaTabId != -1L && (activeMediaPlaying || lastMediaTitle.isNotBlank())) {
+            MediaPlaybackService.update(
+                activity,
+                title = lastMediaTitle,
+                artist = lastMediaArtist,
+                artworkUrl = lastMediaArtwork,
+                playing = activeMediaPlaying,
+                positionMs = lastMediaPosMs,
+                durationMs = lastMediaDurMs
+            )
+        }
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archForceReportMedia && window.__archForceReportMedia();",
+            null
+        )
+    }
+
+    fun applyBackgroundPlaybackSetting(enabled: Boolean) {
+        for ((id, wv) in pool) {
+            wv.settings.mediaPlaybackRequiresUserGesture = !enabled
+            syncDocumentStartMediaScript(id, wv, enabled)
+        }
+        if (!enabled) {
+            stopBackgroundMedia()
+        } else {
+            activity.updatePipParams()
+        }
+    }
+
+    private fun syncDocumentStartMediaScript(tabId: Long, wv: WebView, enabled: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (enabled) {
+            if (!mediaDocStartScripts.containsKey(tabId)) {
+                try {
+                    mediaDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        MediaBridge.script,
+                        setOf("*")
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            mediaDocStartScripts.remove(tabId)?.remove()
+        }
     }
 
     fun dispatchMediaCommand(cmd: String) {
         val safeCmd = when {
-            cmd in setOf("play", "pause", "toggle", "stop") -> cmd
+            cmd in setOf("play", "pause", "toggle", "stop", "prev", "next") -> cmd
             cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
             else -> return
         }
@@ -127,24 +215,60 @@ internal class WebViewPoolManager(
         if (safeCmd == "stop") stopBackgroundMedia()
     }
 
+    private fun isWithinMediaGraceWindow(): Boolean =
+        activeMediaLastPlayMs > 0L && (System.currentTimeMillis() - activeMediaLastPlayMs) < 15_000L
+
     fun isBackgroundMediaPlaying(): Boolean =
         activity.isStateInitialized() &&
             activity.state.backgroundPlayback &&
             activeMediaTabId != -1L &&
-            activeMediaPlaying
+            (activeMediaPlaying || isWithinMediaGraceWindow())
+
+    fun canEnterPip(): Boolean {
+        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return false
+        if (activity.commandBarVisible) return false
+        if (activity.fullscreenView != null) return true
+        val activeId = activity.state.activeDisplayTabId() ?: return false
+        return activeMediaTabId == activeId &&
+            activeMediaPlaying &&
+            activeVideoWidth > 0 &&
+            activeVideoHeight > 0
+    }
+
+    fun isActiveMediaPlayingNow(): Boolean = activeMediaPlaying
+
+    fun activeVideoAspectRatioPair(): Pair<Int, Int> =
+        MediaPipAspectRatio.clampRationalPair(activeVideoWidth, activeVideoHeight)
+
+    fun setPipVideoPresentation(enabled: Boolean) {
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archSetPipMode && window.__archSetPipMode(${if (enabled) "true" else "false"});",
+            null
+        )
+    }
 
     fun shouldKeepPlaying(wv: WebView): Boolean {
         val id = pool.entries.firstOrNull { it.value === wv }?.key
         return activity.isStateInitialized() &&
             activity.state.backgroundPlayback &&
             id == activeMediaTabId &&
-            activeMediaPlaying
+            (activeMediaPlaying || isWithinMediaGraceWindow())
     }
 
     fun onActivityPause() {
-        val keepBgMedia = isBackgroundMediaPlaying()
+        val inPip = activity.isInPictureInPictureMode
+        val keepBgMedia = isBackgroundMediaPlaying() || inPip
+        if (keepBgMedia && activeMediaTabId != -1L) {
+            pool[activeMediaTabId]?.evaluateJavascript(
+                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(true);",
+                null
+            )
+        }
         for ((id, wv) in pool) {
-            if (!keepBgMedia || id != activeMediaTabId) {
+            val isVisiblePipTarget = inPip && activity.isWebViewInitialized() && wv === activity.webView
+            if ((!keepBgMedia || id != activeMediaTabId) && !isVisiblePipTarget) {
                 wv.onPause()
             }
         }
@@ -156,6 +280,12 @@ internal class WebViewPoolManager(
     fun onActivityResume() {
         if (!activity.isWebViewInitialized()) return
         activity.webView.resumeTimers()
+        if (activeMediaTabId != -1L) {
+            pool[activeMediaTabId]?.evaluateJavascript(
+                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(false);",
+                null
+            )
+        }
         if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
@@ -168,7 +298,7 @@ internal class WebViewPoolManager(
             activity.isStateInitialized() &&
                 activity.state.backgroundPlayback &&
                 activeMediaTabId == tabId &&
-                activeMediaPlaying
+                (activeMediaPlaying || isWithinMediaGraceWindow())
         }.apply {
             overScrollMode = View.OVER_SCROLL_NEVER
             visibility = View.GONE
@@ -182,7 +312,7 @@ internal class WebViewPoolManager(
             settings.useWideViewPort = true
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            settings.mediaPlaybackRequiresUserGesture = !activity.state.backgroundPlayback
             val initialUrl = activity.findTabById(tabId)?.url
                 ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
             settings.textZoom = activity.state.effectiveTextZoomForUrl(initialUrl)
@@ -198,6 +328,7 @@ internal class WebViewPoolManager(
                     WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
                 )
             }
+            syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
             setDownloadListener { url, ua, cd, mime, _ ->
                 if (url.startsWith("blob:", ignoreCase = true)) {
                     activity.startBlobDownload(this, url, cd, mime)
@@ -253,7 +384,15 @@ internal class WebViewPoolManager(
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest
-        ): Boolean = activity.handleExternalScheme(request.url.toString())
+        ): Boolean {
+            val targetUrl = request.url.toString()
+            if (request.isForMainFrame && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                if (activity.isNavGestureControllerInitialized()) {
+                    activity.navGestureController.captureCurrentPage(tabId, view)
+                }
+            }
+            return activity.handleExternalScheme(targetUrl)
+        }
 
         override fun shouldInterceptRequest(
             view: WebView,
@@ -272,6 +411,9 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (activity.isNavGestureControllerInitialized()) {
+                activity.navGestureController.captureCurrentPage(tabId, view)
+            }
             activity.applyTextZoomForWebView(view, url)
             activity.applyDesktopModeForWebView(view, url)
             injectScripts(view, url)
@@ -390,6 +532,14 @@ internal class WebViewPoolManager(
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
             }
+            view.postDelayed({
+                if (!activity.isDestroyed &&
+                    activity.isNavGestureControllerInitialized() &&
+                    pool[tabId] === view
+                ) {
+                    activity.navGestureController.captureCurrentPage(tabId, view)
+                }
+            }, 260L)
         }
     }
 
@@ -469,15 +619,24 @@ internal class WebViewPoolManager(
             activity.state.activeFavoriteTabId = -1L
             activity.space.tabs += newTab
             activity.space.activeTabId = newTab.id
+            if (activity.isReaderModeShown()) activity.hideReaderMode()
+            if (activity.isFindInPageShown()) activity.hideFindInPage()
+            activity.hideCommandBar()
             val childWv = acquire(newTab.id)
             val prev = if (activity.isWebViewInitialized()) activity.webView else null
             if (prev != null && prev !== childWv) {
+                (prev as? ArchWebView)?.cancelOverscroll?.invoke()
                 prev.visibility = View.GONE
                 if (!shouldKeepPlaying(prev)) prev.onPause()
             }
+            activity.resetPullRefreshIndicatorImmediate()
             activity.webView = childWv
             childWv.visibility = View.VISIBLE
             childWv.onResume()
+            (childWv as? ArchWebView)?.cancelOverscroll?.invoke()
+            childWv.translationX = 0f
+            childWv.translationY = 0f
+            childWv.alpha = 1f
             transport.webView = childWv
             resultMsg.sendToTarget()
             activity.saveState()
@@ -540,6 +699,8 @@ internal class WebViewPoolManager(
 
     fun destroy(tabId: Long) {
         if (activeMediaTabId == tabId) stopBackgroundMedia()
+        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
+        mediaDocStartScripts.remove(tabId)?.remove()
         val wv = pool.remove(tabId) ?: return
         suppressHistoryTabs.remove(tabId)
         container.removeView(wv)
@@ -548,6 +709,10 @@ internal class WebViewPoolManager(
     }
 
     fun destroyAll() {
+        for (handler in mediaDocStartScripts.values) {
+            try { handler.remove() } catch (_: Exception) {}
+        }
+        mediaDocStartScripts.clear()
         for (wv in pool.values) {
             container.removeView(wv)
             wv.destroy()
@@ -556,14 +721,24 @@ internal class WebViewPoolManager(
         suppressHistoryTabs.clear()
     }
 
-    /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */
-    fun showFavorite(fav: FavoriteData, quietInitialLoad: Boolean = false) {
+    /**
+     * Unified WebView activation path shared by tab switching, favorite switching,
+     * and direct URL navigation. Cleans transient overlays/overscroll, applies
+     * per-domain zoom & desktop UA, and loads [url] when needed.
+     */
+    fun activateWebView(
+        tabId: Long,
+        url: String,
+        quietInitialLoad: Boolean = false,
+        forceLoadIfUrlDiffers: Boolean = false
+    ) {
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
+        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar()
-        val alreadyPooled = pool.containsKey(fav.tabId)
+        val alreadyPooled = pool.containsKey(tabId)
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
-        val target = acquire(fav.tabId)
+        val target = acquire(tabId)
         if (prev != null && prev !== target) {
             (prev as? ArchWebView)?.cancelOverscroll?.invoke()
             prev.visibility = View.GONE
@@ -579,22 +754,36 @@ internal class WebViewPoolManager(
         target.translationX = 0f
         target.translationY = 0f
         target.alpha = 1f
-        val loadUrl = fav.effectiveUrl
-        val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: loadUrl
+        val activeUrl = if (forceLoadIfUrlDiffers) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
         activity.applyTextZoomForWebView(target, activeUrl)
         activity.applyDesktopModeForWebView(target, activeUrl)
-        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
-            if (quietInitialLoad) suppressHistoryTabs += fav.tabId
-            target.loadUrl(loadUrl)
+        val shouldLoad = if (forceLoadIfUrlDiffers) {
+            !alreadyPooled || target.url != url
+        } else {
+            !alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)
         }
+        if (shouldLoad) {
+            if (quietInitialLoad) suppressHistoryTabs += tabId
+            target.loadUrl(url)
+        }
+    }
+
+    /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */
+    fun showFavorite(fav: FavoriteData, quietInitialLoad: Boolean = false) {
+        activateWebView(
+            tabId = fav.tabId,
+            url = fav.effectiveUrl,
+            quietInitialLoad = quietInitialLoad,
+            forceLoadIfUrlDiffers = false
+        )
     }
 
     /** Switch visible WebView to [tab], preserving page state & history when pooled. */
     fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
-        if (activity.isReaderModeShown()) activity.hideReaderMode()
-        if (activity.isFindInPageShown()) activity.hideFindInPage()
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
+            if (activity.isReaderModeShown()) activity.hideReaderMode()
+            if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()
             if (activity.isWebViewInitialized()) {
                 (activity.webView as? ArchWebView)?.cancelOverscroll?.invoke()
@@ -606,31 +795,11 @@ internal class WebViewPoolManager(
             activity.showCommandBar(autoFocus = false)
             return
         }
-        activity.hideCommandBar()
-        val alreadyPooled = pool.containsKey(tab.id)
-        val prev = if (activity.isWebViewInitialized()) activity.webView else null
-        val target = acquire(tab.id)
-        if (prev != null && prev !== target) {
-            (prev as? ArchWebView)?.cancelOverscroll?.invoke()
-            prev.visibility = View.GONE
-            if (!shouldKeepPlaying(prev)) {
-                prev.onPause()
-            }
-        }
-        activity.resetPullRefreshIndicatorImmediate()
-        activity.webView = target
-        target.visibility = View.VISIBLE
-        target.onResume()
-        (target as? ArchWebView)?.cancelOverscroll?.invoke()
-        target.translationX = 0f
-        target.translationY = 0f
-        target.alpha = 1f
-        val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: tab.url
-        activity.applyTextZoomForWebView(target, activeUrl)
-        activity.applyDesktopModeForWebView(target, activeUrl)
-        if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
-            if (quietInitialLoad) suppressHistoryTabs += tab.id
-            target.loadUrl(tab.url)
-        }
+        activateWebView(
+            tabId = tab.id,
+            url = tab.url,
+            quietInitialLoad = quietInitialLoad,
+            forceLoadIfUrlDiffers = false
+        )
     }
 }

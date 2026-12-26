@@ -1,0 +1,131 @@
+package ai.muse.archproto
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class HistoryTimelineModelTest {
+
+    @Test
+    fun timelineEntries_useDashedLineWhenSameDayGapIsOneHourOrMore() {
+        val baseCal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 26, 17, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val t1700 = baseCal.timeInMillis
+        val t1640 = t1700 - 20L * 60_000L  // 20m gap same day -> SOLID
+        val t1530 = t1640 - 70L * 60_000L  // 70m gap same day -> DASHED
+        val t1500 = t1530 - 30L * 60_000L  // 30m gap same day -> SOLID
+
+        val records = listOf(
+            HistoryTimelineBuilder.RawRecord("Page 1", "https://github.com/a", t1700, false),
+            HistoryTimelineBuilder.RawRecord("Page 2", "https://github.com/b", t1640, false),
+            HistoryTimelineBuilder.RawRecord("Page 3", "https://example.com/c", t1530, false),
+            HistoryTimelineBuilder.RawRecord("Page 4", "https://example.com/d", t1500, false)
+        )
+
+        val items = HistoryTimelineBuilder.build(
+            records = records,
+            isArchive = false,
+            rawQuery = "",
+            nowMillis = t1700 + 5 * 60_000L
+        )
+        val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
+        assertEquals(4, entries.size)
+
+        // 17:00 <-> 16:40 (20m, same day): SOLID
+        assertEquals(TimelineLineStyle.NONE, entries[0].topLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[0].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[1].topLine)
+        // 16:40 <-> 15:30 (70m, same day): DASHED (not disconnected!)
+        assertEquals(TimelineLineStyle.DASHED, entries[1].bottomLine)
+        assertEquals(TimelineLineStyle.DASHED, entries[2].topLine)
+        // 15:30 <-> 15:00 (30m, same day): SOLID
+        assertEquals(TimelineLineStyle.SOLID, entries[2].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[3].topLine)
+        assertEquals(TimelineLineStyle.NONE, entries[3].bottomLine)
+    }
+
+    @Test
+    fun timelineEntries_disconnectAcrossDaysWhenGapIsLong_butConnectSolidlyAcrossMidnightWithinOneHour() {
+        val midnightToday = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 26, 0, 15, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val lateYesterday = midnightToday - 25L * 60_000L       // Dec 25 23:50 -> 25m across midnight -> SOLID!
+        val eveningTwoDaysAgo = lateYesterday - 28L * 3_600_000L // Dec 24 19:50 -> >1h across day -> NONE!
+
+        val records = listOf(
+            HistoryTimelineBuilder.RawRecord("After Midnight", "https://github.com/late", midnightToday, false),
+            HistoryTimelineBuilder.RawRecord("Before Midnight", "https://github.com/prev", lateYesterday, false),
+            HistoryTimelineBuilder.RawRecord("Older Day", "https://example.com/old", eveningTwoDaysAgo, false)
+        )
+
+        val items = HistoryTimelineBuilder.build(
+            records = records,
+            isArchive = false,
+            rawQuery = "",
+            nowMillis = midnightToday + 10L * 60_000L
+        )
+        val headers = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.DateHeader>()
+        val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
+
+        assertEquals(3, headers.size)
+        // First header (Today): nothing above it -> NONE
+        assertEquals(TimelineLineStyle.NONE, headers[0].passThroughLine)
+        // Second header (Yesterday): 25m cross-midnight session -> SOLID pass-through!
+        assertEquals(TimelineLineStyle.SOLID, headers[1].passThroughLine)
+        // Third header (Dec 24): >1h day boundary -> NONE (disconnected!)
+        assertEquals(TimelineLineStyle.NONE, headers[2].passThroughLine)
+
+        assertEquals(TimelineLineStyle.SOLID, entries[0].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[1].topLine)
+        assertEquals(TimelineLineStyle.NONE, entries[1].bottomLine)
+        assertEquals(TimelineLineStyle.NONE, entries[2].topLine)
+    }
+
+    @Test
+    fun computeConnectionStyle_respectsExactOneHourBoundary() {
+        val t0 = 1_700_000_000_000L
+        assertEquals(
+            TimelineLineStyle.SOLID,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - (60L * 60_000L - 1L), "d1")
+        )
+        assertEquals(
+            TimelineLineStyle.DASHED,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 60L * 60_000L, "d1")
+        )
+        assertEquals(
+            TimelineLineStyle.SOLID,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 10L * 60_000L, "d2")
+        )
+        assertEquals(
+            TimelineLineStyle.NONE,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 60L * 60_000L, "d2")
+        )
+        assertEquals(
+            TimelineLineStyle.NONE,
+            HistoryTimelineBuilder.computeConnectionStyle(0L, "d1", t0, "d1")
+        )
+    }
+
+    @Test
+    fun build_hidesQuickShelfWhenQueryActiveAndBuildsFrequentSitesWhenEmpty() {
+        val now = 1_700_000_000_000L
+        val records = listOf(
+            HistoryTimelineBuilder.RawRecord("GH 1", "https://github.com/1", now, false),
+            HistoryTimelineBuilder.RawRecord("GH 2", "https://github.com/2", now - 60_000L, false),
+            HistoryTimelineBuilder.RawRecord("YT", "https://www.youtube.com/watch?v=1", now - 120_000L, false)
+        )
+
+        val full = HistoryTimelineBuilder.build(records, isArchive = false, rawQuery = "", nowMillis = now)
+        val shelf = full.filterIsInstance<HistoryTimelineBuilder.LibraryItem.QuickShelf>().single()
+        assertEquals("github.com", shelf.cards.first().host)
+        assertEquals(2, shelf.cards.first().visitCount)
+
+        val filtered = HistoryTimelineBuilder.build(records, isArchive = false, rawQuery = "youtube", nowMillis = now)
+        assertTrue(filtered.filterIsInstance<HistoryTimelineBuilder.LibraryItem.QuickShelf>().isEmpty())
+        assertEquals(1, filtered.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>().size)
+    }
+}
