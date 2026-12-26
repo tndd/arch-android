@@ -154,7 +154,6 @@ internal fun MainActivity.showLinkContextMenu(url: String, isImage: Boolean, ima
         }
     }
     actions += "URL をコピー" to { copyTextToClipboard("URL", url) }
-    actions += "共有" to { shareUrl(url) }
     showDarkMenuDialog(display, actions.map { it.first }) { which ->
         actions[which].second()
     }
