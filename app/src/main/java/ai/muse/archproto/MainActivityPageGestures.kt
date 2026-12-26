@@ -220,8 +220,6 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 downRawX = ev.rawX
                 downRawY = ev.rawY
                 lastRawY = ev.rawY
-                lastTouchRawX = ev.rawX
-                lastTouchRawY = ev.rawY
                 // Only allow pull-to-refresh reload when the gesture begins at (or within a
                 // tiny sub-8dp tolerance of) the top of the page. Continuous drags/flings from
                 // deeper in the page still rubber-band softly at the top without accidentally

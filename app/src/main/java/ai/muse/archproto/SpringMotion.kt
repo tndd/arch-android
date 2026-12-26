@@ -274,7 +274,4 @@ internal object SpringMotion {
         omega0 = OVERSCROLL_OMEGA,
         durationSec = 0.68f
     )
-
-    /** Smooth, crisp spring for modal presentations with a subtle iOS-like settle. */
-    val modalPop: TimeInterpolator = SpringInterpolator(dampingRatio = 0.72f, stiffness = 380f)
 }

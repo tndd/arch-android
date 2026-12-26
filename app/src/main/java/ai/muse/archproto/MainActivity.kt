@@ -641,18 +641,12 @@ class MainActivity : Activity() {
 
     internal fun showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
         hapticTick(webView)
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            val dlImage = imageUrl ?: if (isImage) url else null
-            showPeekSheet(
-                initialUrl = url,
-                originRawX = lastTouchRawX,
-                originRawY = lastTouchRawY,
-                imageUrl = dlImage
-            )
-            return
-        }
         val display = Uri.parse(url).host?.ifBlank { null } ?: url
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
+            actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
+        }
         val dlImage = imageUrl ?: if (isImage) url else null
         if (!dlImage.isNullOrBlank()) {
             actions += "画像を保存" to {
@@ -713,9 +707,7 @@ class MainActivity : Activity() {
             }
             sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
             overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
-            if (activeSheetOverlay?.tag == PEEK_SHEET_TAG) {
-                activeSheetOverlay?.setPadding(dp(16), topInset + dp(16), dp(16), maxOf(bottomInset, imeInset) + dp(16))
-            } else if (activeSheetIsCentered) {
+            if (activeSheetIsCentered) {
                 activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
             } else {
                 activeSheetOverlay?.setPadding(0, 0, 0, 0)
