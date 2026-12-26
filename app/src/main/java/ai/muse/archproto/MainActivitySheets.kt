@@ -54,6 +54,10 @@ internal fun MainActivity.dismissActiveSheet() {
     activeSheetOverlay = null
     activeSheetCard = null
     activeSheetIsCentered = false
+    // Release touch interception immediately so taps during the 150-180ms fade-out are never swallowed.
+    overlay.isClickable = false
+    overlay.setOnClickListener(null)
+    card?.setOnTouchListener(null)
     hideKeyboard()
     overlay.animate().alpha(0f).setDuration(150).start()
     if (card != null) {
