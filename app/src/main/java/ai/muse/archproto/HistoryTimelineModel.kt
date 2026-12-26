@@ -7,14 +7,20 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+internal enum class TimelineLineStyle {
+    NONE,
+    SOLID,
+    DASHED
+}
+
 /**
  * Pure-Kotlin data model and builder for the Timeline + Quick-Revisit Library (#21).
- * Kept Android-free so date bucketing, 1-hour timeline session break detection,
- * and frequent-site aggregation are directly covered by JVM unit tests.
+ * Kept Android-free so date bucketing, 1-hour dashed session breaks, cross-midnight
+ * continuous sessions, and frequent-site aggregation are directly covered by JVM tests.
  */
 internal object HistoryTimelineBuilder {
 
-    /** Consecutive entries spaced by >= 1 hour disconnect the timeline rail. */
+    /** Consecutive same-day entries spaced by >= 1 hour use a dashed rail. */
     const val TIMELINE_GAP_BREAK_MS: Long = 60L * 60L * 1000L
 
     data class RawRecord(
@@ -43,7 +49,8 @@ internal object HistoryTimelineBuilder {
         data class DateHeader(
             val bucketKey: String,
             val label: String,
-            val count: Int
+            val count: Int,
+            val passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
         ) : LibraryItem()
 
         data class TimelineEntry(
@@ -54,8 +61,8 @@ internal object HistoryTimelineBuilder {
             val time: Long,
             val timeLabel: String,
             val isArchive: Boolean,
-            val connectTop: Boolean,
-            val connectBottom: Boolean,
+            val topLine: TimelineLineStyle,
+            val bottomLine: TimelineLineStyle,
             val query: String,
             val faviconVersion: Int
         ) : LibraryItem()
@@ -74,6 +81,23 @@ internal object HistoryTimelineBuilder {
         }
         return raw?.takeIf { it.isNotBlank() }
             ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/').ifBlank { url }
+    }
+
+    /**
+     * Determines the rail connection style between two adjacent records:
+     * - Gap < 1h -> [TimelineLineStyle.SOLID] (even when crossing midnight across a date header)
+     * - Gap >= 1h on the same day -> [TimelineLineStyle.DASHED]
+     * - Gap >= 1h across different days (or invalid timestamps) -> [TimelineLineStyle.NONE]
+     */
+    fun computeConnectionStyle(
+        t1: Long,
+        bucket1: String,
+        t2: Long,
+        bucket2: String
+    ): TimelineLineStyle {
+        if (t1 <= 0L || t2 <= 0L) return TimelineLineStyle.NONE
+        if (abs(t1 - t2) < TIMELINE_GAP_BREAK_MS) return TimelineLineStyle.SOLID
+        return if (bucket1 == bucket2) TimelineLineStyle.DASHED else TimelineLineStyle.NONE
     }
 
     fun build(
@@ -116,53 +140,76 @@ internal object HistoryTimelineBuilder {
         val shortDateFmt = SimpleDateFormat("M/d", Locale.JAPAN)
         val timeFmt = SimpleDateFormat("HH:mm", Locale.JAPAN)
 
-        // Group filtered records into ordered date buckets preserving newest-first order
-        val buckets = LinkedHashMap<String, Pair<String, MutableList<RawRecord>>>()
-        for (rec in filtered) {
-            val (bucketKey, label) = computeDateBucket(
+        data class BucketedRecord(
+            val record: RawRecord,
+            val bucketKey: String,
+            val bucketLabel: String
+        )
+
+        val bucketed = filtered.map { rec ->
+            val (key, label) = computeDateBucket(
                 rec.time, nowCal, shortDateFmt, dayFmtSameYear, dayFmtOtherYear
             )
-            val group = buckets.getOrPut(bucketKey) { label to mutableListOf() }
-            group.second += rec
+            BucketedRecord(rec, key, label)
         }
 
-        for ((bucketKey, pair) in buckets) {
-            val (label, group) = pair
-            items += LibraryItem.DateHeader(bucketKey = bucketKey, label = label, count = group.size)
-            for (i in group.indices) {
-                val cur = group[i]
-                val prev = group.getOrNull(i - 1)
-                val next = group.getOrNull(i + 1)
-                val connectTop = prev != null && shouldConnect(prev.time, cur.time)
-                val connectBottom = next != null && shouldConnect(cur.time, next.time)
-                val host = extractHost(cur.url)
-                val timeLabel = if (cur.time > 0L) timeFmt.format(Date(cur.time)) else "--:--"
-                items += LibraryItem.TimelineEntry(
-                    itemKey = "${if (isArchive) "a" else "h"}|${cur.time}|${cur.url}|$i",
-                    title = cur.title.ifBlank { host },
-                    url = cur.url,
-                    host = host,
-                    time = cur.time,
-                    timeLabel = timeLabel,
-                    isArchive = isArchive,
-                    connectTop = connectTop,
-                    connectBottom = connectBottom,
-                    query = rawQuery.trim(),
-                    faviconVersion = faviconVersionProvider(host)
+        // Count consecutive runs per date bucket while preserving exact chronological order.
+        val bucketCounts = mutableMapOf<String, Int>()
+        for (b in bucketed) {
+            bucketCounts[b.bucketKey] = (bucketCounts[b.bucketKey] ?: 0) + 1
+        }
+
+        var lastBucketKey: String? = null
+        for (i in bucketed.indices) {
+            val cur = bucketed[i]
+            val prev = bucketed.getOrNull(i - 1)
+            val next = bucketed.getOrNull(i + 1)
+
+            val topLine = if (prev != null) {
+                computeConnectionStyle(prev.record.time, prev.bucketKey, cur.record.time, cur.bucketKey)
+            } else {
+                TimelineLineStyle.NONE
+            }
+            val bottomLine = if (next != null) {
+                computeConnectionStyle(cur.record.time, cur.bucketKey, next.record.time, next.bucketKey)
+            } else {
+                TimelineLineStyle.NONE
+            }
+
+            if (cur.bucketKey != lastBucketKey) {
+                lastBucketKey = cur.bucketKey
+                // If this date header splits a <1h cross-midnight session, run the solid line right past it.
+                val headerPassThrough = if (prev != null && topLine == TimelineLineStyle.SOLID) {
+                    TimelineLineStyle.SOLID
+                } else {
+                    TimelineLineStyle.NONE
+                }
+                items += LibraryItem.DateHeader(
+                    bucketKey = cur.bucketKey,
+                    label = cur.bucketLabel,
+                    count = bucketCounts[cur.bucketKey] ?: 1,
+                    passThroughLine = headerPassThrough
                 )
             }
+
+            val host = extractHost(cur.record.url)
+            val timeLabel = if (cur.record.time > 0L) timeFmt.format(Date(cur.record.time)) else "--:--"
+            items += LibraryItem.TimelineEntry(
+                itemKey = "${if (isArchive) "a" else "h"}|${cur.record.time}|${cur.record.url}|$i",
+                title = cur.record.title.ifBlank { host },
+                url = cur.record.url,
+                host = host,
+                time = cur.record.time,
+                timeLabel = timeLabel,
+                isArchive = isArchive,
+                topLine = topLine,
+                bottomLine = bottomLine,
+                query = rawQuery.trim(),
+                faviconVersion = faviconVersionProvider(host)
+            )
         }
 
         return items
-    }
-
-    /**
-     * Two adjacent timeline nodes within the same day connect if and only if
-     * both have valid timestamps and are strictly less than 1 hour apart.
-     */
-    fun shouldConnect(t1: Long, t2: Long): Boolean {
-        if (t1 <= 0L || t2 <= 0L) return false
-        return abs(t1 - t2) < TIMELINE_GAP_BREAK_MS
     }
 
     private fun buildFrequentSiteCards(

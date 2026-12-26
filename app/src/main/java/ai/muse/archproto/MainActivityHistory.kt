@@ -3,7 +3,9 @@ package ai.muse.archproto
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -37,18 +39,19 @@ internal enum class HistoryTabMode {
 
 /**
  * Draws the vertical timeline rail and session dot for a library row.
- * When consecutive entries are >= 1 hour apart, [connectTop] / [connectBottom]
- * are false so the rail cleanly breaks between browsing sessions.
+ * - [TimelineLineStyle.SOLID]: continuous session (< 1 hour apart, even across midnight)
+ * - [TimelineLineStyle.DASHED]: same-day session break (>= 1 hour apart)
+ * - [TimelineLineStyle.NONE]: disconnected across days (>= 1 hour apart) or timeline edge
  */
 internal class TimelineRailView(context: Context) : View(context) {
-    var connectTop: Boolean = false
+    var topLine: TimelineLineStyle = TimelineLineStyle.NONE
         set(value) {
             if (field != value) {
                 field = value
                 invalidate()
             }
         }
-    var connectBottom: Boolean = false
+    var bottomLine: TimelineLineStyle = TimelineLineStyle.NONE
         set(value) {
             if (field != value) {
                 field = value
@@ -71,13 +74,38 @@ internal class TimelineRailView(context: Context) : View(context) {
         }
 
     private val density = resources.displayMetrics.density
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2f * density
         strokeCap = Paint.Cap.ROUND
     }
+    private val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(3.2f * density, 3.8f * density), 0f)
+    }
+    private val linePath = Path()
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private fun drawSegment(canvas: Canvas, style: TimelineLineStyle, cx: Float, y0: Float, y1: Float) {
+        if (style == TimelineLineStyle.NONE || y1 <= y0) return
+        linePath.reset()
+        linePath.moveTo(cx, y0)
+        linePath.lineTo(cx, y1)
+        when (style) {
+            TimelineLineStyle.SOLID -> {
+                solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
+                canvas.drawPath(linePath, solidPaint)
+            }
+            TimelineLineStyle.DASHED -> {
+                dashedPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x4E)
+                canvas.drawPath(linePath, dashedPaint)
+            }
+            TimelineLineStyle.NONE -> Unit
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -87,17 +115,12 @@ internal class TimelineRailView(context: Context) : View(context) {
         val cy = topContentOffsetPx + (h - topContentOffsetPx) / 2f
         val dotR = 3.8f * density
         val glowR = 7.2f * density
-        val gap = 2.5f * density
+        val gap = 2.8f * density
 
-        linePaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x55)
-        if (connectTop && cy - dotR - gap > 0f) {
-            canvas.drawLine(cx, 0f, cx, cy - dotR - gap, linePaint)
-        }
-        if (connectBottom && cy + dotR + gap < h) {
-            canvas.drawLine(cx, cy + dotR + gap, cx, h, linePaint)
-        }
+        drawSegment(canvas, topLine, cx, 0f, cy - dotR - gap)
+        drawSegment(canvas, bottomLine, cx, cy + dotR + gap, h)
 
-        val isolated = !connectTop && !connectBottom
+        val isolated = topLine == TimelineLineStyle.NONE && bottomLine == TimelineLineStyle.NONE
         glowPaint.color = ThemePaletteFactory.withAlpha(accentColor, if (isolated) 0x26 else 0x38)
         dotPaint.color = if (isolated) {
             ThemePaletteFactory.withAlpha(accentColor, 0xCC)
@@ -106,6 +129,43 @@ internal class TimelineRailView(context: Context) : View(context) {
         }
         canvas.drawCircle(cx, cy, glowR, glowPaint)
         canvas.drawCircle(cx, cy, dotR, dotPaint)
+    }
+}
+
+/**
+ * Left-aligned rail column for a [HistoryTimelineBuilder.LibraryItem.DateHeader].
+ * Draws a continuous vertical rail straight past the shifted date pill whenever
+ * a browsing session crosses midnight (< 1 hour between entries across days).
+ */
+internal class TimelineDateRailView(context: Context) : View(context) {
+    var passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var accentColor: Int = Color.rgb(0x5B, 0x8C, 0xFF)
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private val density = resources.displayMetrics.density
+    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        strokeCap = Paint.Cap.BUTT
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (passThroughLine != TimelineLineStyle.SOLID) return
+        val cx = width / 2f
+        solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
+        canvas.drawLine(cx, 0f, cx, height.toFloat(), solidPaint)
     }
 }
 
@@ -679,7 +739,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 VIEW_DATE -> DateHeaderHolder(LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(activity.dp(2), activity.dp(10), activity.dp(2), activity.dp(6))
                     layoutParams = RecyclerView.LayoutParams(-1, -2)
                 })
                 VIEW_ENTRY -> EntryHolder(createTimelineRowView())
@@ -798,6 +857,15 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     }
 
     private inner class DateHeaderHolder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
+        private val rail = TimelineDateRailView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(activity.dp(22), ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        private val labelRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(activity.dp(4), activity.dp(10), activity.dp(2), activity.dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
         private val pill = TextView(activity).apply {
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
@@ -810,12 +878,19 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
 
         init {
-            box.addView(pill)
-            box.addView(countView)
+            labelRow.addView(pill)
+            labelRow.addView(countView)
+            box.addView(rail)
+            box.addView(labelRow)
         }
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
             val palette = activity.themePalette
+            rail.passThroughLine = item.passThroughLine
+            rail.accentColor = palette.accentColor
+            // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
+            val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
+            labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
             pill.text = item.label
             pill.setTextColor(palette.accentColor)
             pill.background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x26), 12)
@@ -914,13 +989,21 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
             val palette = activity.themePalette
-            // Add subtle extra top breathing room when a >=1h session break separates this entry from above.
-            val topPad = if (item.connectTop) activity.dp(3) else activity.dp(9)
-            val bottomPad = if (item.connectBottom) activity.dp(3) else activity.dp(5)
+            // Give extra breathing room on >=1h dashed gaps so the dashed rail segment reads clearly.
+            val topPad = when (item.topLine) {
+                TimelineLineStyle.SOLID -> activity.dp(3)
+                TimelineLineStyle.DASHED -> activity.dp(9)
+                TimelineLineStyle.NONE -> activity.dp(4)
+            }
+            val bottomPad = when (item.bottomLine) {
+                TimelineLineStyle.SOLID -> activity.dp(3)
+                TimelineLineStyle.DASHED -> activity.dp(5)
+                TimelineLineStyle.NONE -> activity.dp(4)
+            }
             cardWrap.setPadding(activity.dp(4), topPad, 0, bottomPad)
 
-            rail.connectTop = item.connectTop
-            rail.connectBottom = item.connectBottom
+            rail.topLine = item.topLine
+            rail.bottomLine = item.bottomLine
             rail.accentColor = palette.accentColor
             rail.topContentOffsetPx = (topPad - bottomPad).toFloat()
 

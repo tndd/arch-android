@@ -1,7 +1,6 @@
 package ai.muse.archproto
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -9,15 +8,15 @@ import java.util.Calendar
 class HistoryTimelineModelTest {
 
     @Test
-    fun timelineEntries_disconnectWhenGapIsOneHourOrMore() {
+    fun timelineEntries_useDashedLineWhenSameDayGapIsOneHourOrMore() {
         val baseCal = Calendar.getInstance().apply {
             set(2026, Calendar.DECEMBER, 26, 17, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
         val t1700 = baseCal.timeInMillis
-        val t1640 = t1700 - 20L * 60_000L  // 20m gap -> connected
-        val t1530 = t1640 - 70L * 60_000L  // 70m gap -> disconnected!
-        val t1500 = t1530 - 30L * 60_000L  // 30m gap -> connected
+        val t1640 = t1700 - 20L * 60_000L  // 20m gap same day -> SOLID
+        val t1530 = t1640 - 70L * 60_000L  // 70m gap same day -> DASHED
+        val t1500 = t1530 - 30L * 60_000L  // 30m gap same day -> SOLID
 
         val records = listOf(
             HistoryTimelineBuilder.RawRecord("Page 1", "https://github.com/a", t1700, false),
@@ -35,25 +34,80 @@ class HistoryTimelineModelTest {
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
         assertEquals(4, entries.size)
 
-        // Entry 0 (17:00) <-> Entry 1 (16:40): 20m apart -> connected
-        assertFalse(entries[0].connectTop)
-        assertTrue(entries[0].connectBottom)
-        assertTrue(entries[1].connectTop)
-        // Entry 1 (16:40) <-> Entry 2 (15:30): 70m apart -> DISCONNECTED
-        assertFalse(entries[1].connectBottom)
-        assertFalse(entries[2].connectTop)
-        // Entry 2 (15:30) <-> Entry 3 (15:00): 30m apart -> connected
-        assertTrue(entries[2].connectBottom)
-        assertTrue(entries[3].connectTop)
-        assertFalse(entries[3].connectBottom)
+        // 17:00 <-> 16:40 (20m, same day): SOLID
+        assertEquals(TimelineLineStyle.NONE, entries[0].topLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[0].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[1].topLine)
+        // 16:40 <-> 15:30 (70m, same day): DASHED (not disconnected!)
+        assertEquals(TimelineLineStyle.DASHED, entries[1].bottomLine)
+        assertEquals(TimelineLineStyle.DASHED, entries[2].topLine)
+        // 15:30 <-> 15:00 (30m, same day): SOLID
+        assertEquals(TimelineLineStyle.SOLID, entries[2].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[3].topLine)
+        assertEquals(TimelineLineStyle.NONE, entries[3].bottomLine)
     }
 
     @Test
-    fun shouldConnect_exactOneHourBoundaryBreaksConnection() {
+    fun timelineEntries_disconnectAcrossDaysWhenGapIsLong_butConnectSolidlyAcrossMidnightWithinOneHour() {
+        val midnightToday = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 26, 0, 15, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val lateYesterday = midnightToday - 25L * 60_000L       // Dec 25 23:50 -> 25m across midnight -> SOLID!
+        val eveningTwoDaysAgo = lateYesterday - 28L * 3_600_000L // Dec 24 19:50 -> >1h across day -> NONE!
+
+        val records = listOf(
+            HistoryTimelineBuilder.RawRecord("After Midnight", "https://github.com/late", midnightToday, false),
+            HistoryTimelineBuilder.RawRecord("Before Midnight", "https://github.com/prev", lateYesterday, false),
+            HistoryTimelineBuilder.RawRecord("Older Day", "https://example.com/old", eveningTwoDaysAgo, false)
+        )
+
+        val items = HistoryTimelineBuilder.build(
+            records = records,
+            isArchive = false,
+            rawQuery = "",
+            nowMillis = midnightToday + 10L * 60_000L
+        )
+        val headers = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.DateHeader>()
+        val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
+
+        assertEquals(3, headers.size)
+        // First header (Today): nothing above it -> NONE
+        assertEquals(TimelineLineStyle.NONE, headers[0].passThroughLine)
+        // Second header (Yesterday): 25m cross-midnight session -> SOLID pass-through!
+        assertEquals(TimelineLineStyle.SOLID, headers[1].passThroughLine)
+        // Third header (Dec 24): >1h day boundary -> NONE (disconnected!)
+        assertEquals(TimelineLineStyle.NONE, headers[2].passThroughLine)
+
+        assertEquals(TimelineLineStyle.SOLID, entries[0].bottomLine)
+        assertEquals(TimelineLineStyle.SOLID, entries[1].topLine)
+        assertEquals(TimelineLineStyle.NONE, entries[1].bottomLine)
+        assertEquals(TimelineLineStyle.NONE, entries[2].topLine)
+    }
+
+    @Test
+    fun computeConnectionStyle_respectsExactOneHourBoundary() {
         val t0 = 1_700_000_000_000L
-        assertTrue(HistoryTimelineBuilder.shouldConnect(t0, t0 - (60L * 60_000L - 1L)))
-        assertFalse(HistoryTimelineBuilder.shouldConnect(t0, t0 - 60L * 60_000L))
-        assertFalse(HistoryTimelineBuilder.shouldConnect(0L, t0))
+        assertEquals(
+            TimelineLineStyle.SOLID,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - (60L * 60_000L - 1L), "d1")
+        )
+        assertEquals(
+            TimelineLineStyle.DASHED,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 60L * 60_000L, "d1")
+        )
+        assertEquals(
+            TimelineLineStyle.SOLID,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 10L * 60_000L, "d2")
+        )
+        assertEquals(
+            TimelineLineStyle.NONE,
+            HistoryTimelineBuilder.computeConnectionStyle(t0, "d1", t0 - 60L * 60_000L, "d2")
+        )
+        assertEquals(
+            TimelineLineStyle.NONE,
+            HistoryTimelineBuilder.computeConnectionStyle(0L, "d1", t0, "d1")
+        )
     }
 
     @Test
