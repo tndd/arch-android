@@ -355,6 +355,9 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: Bitmap?) {
 
 internal fun MainActivity.goBackAnimated() {
     if (!webView.canGoBack()) return
+    state.activeDisplayTabId()?.let { id ->
+        if (isNavGestureControllerInitialized()) navGestureController.captureCurrentPage(id, webView)
+    }
     val snap = captureWebViewSnapshot()
     webView.goBack()
     animateNavSlide(backward = true, snapshot = snap)
@@ -362,6 +365,9 @@ internal fun MainActivity.goBackAnimated() {
 
 internal fun MainActivity.goForwardAnimated() {
     if (!webView.canGoForward()) return
+    state.activeDisplayTabId()?.let { id ->
+        if (isNavGestureControllerInitialized()) navGestureController.captureCurrentPage(id, webView)
+    }
     val snap = captureWebViewSnapshot()
     webView.goForward()
     animateNavSlide(backward = false, snapshot = snap)

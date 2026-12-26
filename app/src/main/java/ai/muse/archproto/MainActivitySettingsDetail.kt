@@ -128,7 +128,15 @@ internal fun SettingsController.refreshDetailedSettings() {
         activity.saveState()
         refreshDetailedSettings()
     }
-    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow))
+    val edgeNavRow = toggleRow(
+        "右端スワイプで進む",
+        "右端からスワイプすると次のページを覗き見ながら進む（オフ時は戻る動作）",
+        activity.state.rightEdgeForwardGesture
+    ) { on ->
+        activity.state.rightEdgeForwardGesture = on
+        activity.saveState()
+    }
+    detailBody.addView(cardGroup(startupNewTabRow, autoCloseRow, edgeNavRow))
 
     // 4. General
     detailBody.addView(sectionLabel("一般"))

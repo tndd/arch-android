@@ -107,6 +107,7 @@ class MainActivity : Activity() {
     internal lateinit var settingsController: SettingsController
     internal lateinit var findInPageController: FindInPageController
     internal lateinit var historyController: HistoryController
+    internal lateinit var navGestureController: NavigationGestureController
     internal val overlayPanels = mutableListOf<OverlayPanel>()
 
     internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
@@ -185,6 +186,7 @@ class MainActivity : Activity() {
     internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
     internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
+    internal fun isNavGestureControllerInitialized(): Boolean = ::navGestureController.isInitialized
     internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
     internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
     internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
@@ -223,7 +225,49 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val cb = object : android.window.OnBackAnimationCallback {
+                override fun onBackStarted(backEvent: android.window.BackEvent) {
+                    if (!uiReady || !isStateInitialized() || !isNavGestureControllerInitialized()) return
+                    val isRightEdge = backEvent.swipeEdge == android.window.BackEvent.EDGE_RIGHT
+                    val dir = NavGestureDecision.resolveDirection(
+                        isRightEdge = isRightEdge,
+                        rightEdgeForwardEnabled = state.rightEdgeForwardGesture,
+                        canGoBack = isWebViewInitialized() && !commandBarVisible && webView.canGoBack(),
+                        canGoForward = isWebViewInitialized() && !commandBarVisible && webView.canGoForward(),
+                        hasBlockingOverlay = hasBlockingOverlayForNavGesture()
+                    )
+                    if (dir != null) {
+                        navGestureController.beginPeek(dir)
+                    }
+                }
+
+                override fun onBackProgressed(backEvent: android.window.BackEvent) {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.updatePeek(backEvent.progress)
+                    }
+                }
+
+                override fun onBackCancelled() {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.cancelPeek()
+                    }
+                }
+
+                override fun onBackInvoked() {
+                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                        navGestureController.commitPeek()
+                        return
+                    }
+                    if (!handleBackAction()) finish()
+                }
+            }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
+        } else if (Build.VERSION.SDK_INT >= 33) {
             val cb = android.window.OnBackInvokedCallback {
                 if (!handleBackAction()) finish()
             }
@@ -254,6 +298,7 @@ class MainActivity : Activity() {
 
         webContainer = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        navGestureController = NavigationGestureController(this, webContainer)
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
             setBackgroundColor(accent)
@@ -428,6 +473,7 @@ class MainActivity : Activity() {
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
         hideReaderMode()
+        if (::navGestureController.isInitialized) navGestureController.clearAll()
         if (::webViewManager.isInitialized) webViewManager.destroyAll()
         super.onDestroy()
     }
@@ -466,6 +512,17 @@ class MainActivity : Activity() {
         if (!::sidebar.isInitialized) return
         applyTwoPaneLayout()
     }
+
+    private fun hasBlockingOverlayForNavGesture(): Boolean =
+        crashReportShown ||
+            fullscreenView != null ||
+            activeSheetOverlay != null ||
+            isSettingsPageShown() ||
+            isHistoryPageShown() ||
+            isFindInPageShown() ||
+            isReaderModeShown() ||
+            (sidebarOpen && !isTwoPaneActive) ||
+            commandBarVisible
 
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false

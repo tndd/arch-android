@@ -253,7 +253,15 @@ internal class WebViewPoolManager(
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest
-        ): Boolean = activity.handleExternalScheme(request.url.toString())
+        ): Boolean {
+            val targetUrl = request.url.toString()
+            if (request.isForMainFrame && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                if (activity.isNavGestureControllerInitialized()) {
+                    activity.navGestureController.captureCurrentPage(tabId, view)
+                }
+            }
+            return activity.handleExternalScheme(targetUrl)
+        }
 
         override fun shouldInterceptRequest(
             view: WebView,
@@ -272,6 +280,9 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (activity.isNavGestureControllerInitialized()) {
+                activity.navGestureController.captureCurrentPage(tabId, view)
+            }
             activity.applyTextZoomForWebView(view, url)
             activity.applyDesktopModeForWebView(view, url)
             injectScripts(view, url)
@@ -390,6 +401,14 @@ internal class WebViewPoolManager(
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
             }
+            view.postDelayed({
+                if (!activity.isDestroyed &&
+                    activity.isNavGestureControllerInitialized() &&
+                    pool[tabId] === view
+                ) {
+                    activity.navGestureController.captureCurrentPage(tabId, view)
+                }
+            }, 260L)
         }
     }
 
@@ -549,6 +568,7 @@ internal class WebViewPoolManager(
 
     fun destroy(tabId: Long) {
         if (activeMediaTabId == tabId) stopBackgroundMedia()
+        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
         val wv = pool.remove(tabId) ?: return
         suppressHistoryTabs.remove(tabId)
         container.removeView(wv)
@@ -578,6 +598,7 @@ internal class WebViewPoolManager(
     ) {
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
+        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar()
         val alreadyPooled = pool.containsKey(tabId)
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
