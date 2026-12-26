@@ -1,0 +1,294 @@
+package ai.muse.archproto
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+// ---- Command Bar suggestions, result list rendering & action execution -----
+
+internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
+    val seq = ++commandBarSuggestSeq
+    commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
+    val q = raw.trim()
+    if (q.isEmpty() || CommandSearch.looksLikeUrl(q)) {
+        commandBarSuggestions = emptyList()
+        return
+    }
+    val engineId = state.searchEngine
+    val r = Runnable {
+        commandBarSuggestExecutor.execute {
+            val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
+            runOnUiThread {
+                if (seq == commandBarSuggestSeq && commandBarVisible) {
+                    commandBarSuggestions = list
+                    refreshCommandBarResults()
+                }
+            }
+        }
+    }
+    commandBarSuggestRunnable = r
+    commandBarSuggestHandler.postDelayed(r, 150L)
+}
+
+internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = true) {
+    if (!isCommandBarResultsBoxInitialized()) return
+    val query = commandBarInput.text?.toString() ?: ""
+    val activeId = if (excludeActiveTab) space.activeTab()?.id else null
+    val items = CommandSearch.query(
+        state,
+        query,
+        excludeTabId = activeId,
+        suggestions = if (query.isBlank()) emptyList() else commandBarSuggestions,
+        limit = 14
+    )
+    commandBarResults = items
+    commandBarResultsBox.removeAllViews()
+    commandBarScroll.scrollTo(0, 0)
+
+    if (items.isEmpty()) {
+        commandBarResultsBox.addView(TextView(this).apply {
+            text = "候補がありません"
+            textSize = 14f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(22), dp(12), dp(22))
+        })
+        return
+    }
+
+    val highlightFirst = query.isNotBlank()
+    var lastSpaceSectionId: Long? = null
+    var historyHeaderShown = false
+    for ((index, item) in items.withIndex()) {
+        if (query.isBlank()) {
+            when (item.kind) {
+                CommandItemKind.TAB, CommandItemKind.PINNED -> {
+                    if (item.spaceId != lastSpaceSectionId) {
+                        lastSpaceSectionId = item.spaceId
+                        val header = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                        }
+                        header.addView(View(this).apply {
+                            background = rounded(item.spaceColor ?: accent, 4)
+                            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                                rightMargin = dp(7)
+                            }
+                        })
+                        header.addView(TextView(this).apply {
+                            text = item.spaceName ?: "スペース"
+                            textSize = 11.5f
+                            typeface = Typeface.DEFAULT_BOLD
+                            setTextColor(muted)
+                        })
+                        commandBarResultsBox.addView(header)
+                    }
+                }
+                CommandItemKind.HISTORY -> {
+                    if (!historyHeaderShown) {
+                        historyHeaderShown = true
+                        commandBarResultsBox.addView(TextView(this).apply {
+                            text = "履歴"
+                            textSize = 11.5f
+                            typeface = Typeface.DEFAULT_BOLD
+                            setTextColor(muted)
+                            setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
+                        })
+                    }
+                }
+                else -> Unit
+            }
+        }
+        commandBarResultsBox.addView(commandBarRow(item, isHighlighted = highlightFirst && index == 0))
+    }
+}
+
+private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boolean): View {
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = if (isHighlighted) {
+            rounded(blendColors(tileSel, space.color, 0.18f), 13)
+        } else {
+            rounded(Color.TRANSPARENT, 13)
+        }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(2)
+        }
+        setOnClickListener { executeCommandResult(item) }
+    }
+
+    val iconView: View = when (item.kind) {
+        CommandItemKind.SEARCH, CommandItemKind.QUICK_SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
+            background = rounded(
+                if (item.kind == CommandItemKind.SEARCH || item.kind == CommandItemKind.QUICK_SEARCH) {
+                    blendColors(tile, accent, 0.25f)
+                } else {
+                    Color.argb(45, 0xA3, 0xA8, 0xC2)
+                },
+                8
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(
+                SearchIconView(
+                    this@commandBarRow,
+                    if (item.kind == CommandItemKind.SUGGESTION) muted else textMain
+                ),
+                FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
+            )
+        }
+        CommandItemKind.URL -> FrameLayout(this).apply {
+            background = rounded(blendColors(tile, accent, 0.25f), 8)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(GlobeIconView(this@commandBarRow, textMain), FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                gravity = Gravity.CENTER
+            })
+        }
+        else -> FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(faviconDot(item.url, sizeDp = 24), FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+                gravity = Gravity.CENTER
+            })
+        }
+    }
+    row.addView(iconView)
+
+    val textCol = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(12), 0, dp(8), 0)
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+    }
+    textCol.addView(TextView(this).apply {
+        text = item.title
+        textSize = 15f
+        typeface = if (isHighlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        setTextColor(textMain)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    })
+    if (item.subtitle.isNotBlank()) {
+        textCol.addView(TextView(this).apply {
+            text = item.subtitle
+            textSize = 12f
+            setTextColor(muted)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+    }
+    row.addView(textCol)
+
+    val badgeText: String
+    val badgeColor: Int
+    when (item.kind) {
+        CommandItemKind.TAB -> {
+            badgeText = if (item.isCurrentSpace) "Tab" else (item.spaceName ?: "別スペース")
+            badgeColor = item.spaceColor ?: accent
+        }
+        CommandItemKind.PINNED -> {
+            badgeText = if (item.isCurrentSpace) "Stock" else (item.spaceName ?: "Stock")
+            badgeColor = Color.rgb(0x2E, 0xC4, 0xB6)
+        }
+        CommandItemKind.FAVORITE -> {
+            badgeText = "お気に入り"
+            badgeColor = favGold
+        }
+        CommandItemKind.HISTORY -> {
+            badgeText = "履歴"
+            badgeColor = muted
+        }
+        CommandItemKind.ARCHIVE -> {
+            badgeText = "アーカイブ"
+            badgeColor = archiveRed
+        }
+        CommandItemKind.SEARCH -> {
+            badgeText = item.badgeLabel ?: CommandSearch.searchEngineLabel(state.searchEngine)
+            badgeColor = accent
+        }
+        CommandItemKind.QUICK_SEARCH -> {
+            badgeText = item.badgeLabel ?: "検索"
+            badgeColor = accent
+        }
+        CommandItemKind.SUGGESTION -> {
+            badgeText = "候補"
+            badgeColor = muted
+        }
+        CommandItemKind.URL -> {
+            badgeText = "開く"
+            badgeColor = accent
+        }
+    }
+    val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION
+    val badge = TextView(this).apply {
+        text = badgeText
+        textSize = 11f
+        setTextColor(if (isMutedBadge) muted else Color.WHITE)
+        setPadding(dp(8), dp(3), dp(8), dp(3))
+        background = rounded(
+            if (isMutedBadge) {
+                Color.argb(65, 0xA3, 0xA8, 0xC2)
+            } else {
+                blendColors(Color.rgb(0x1E, 0x22, 0x43), badgeColor, 0.45f)
+            },
+            8
+        )
+        maxLines = 1
+    }
+    row.addView(badge)
+
+    return row
+}
+
+internal fun MainActivity.executeCommandResult(item: CommandResult) {
+    if (item.kind == CommandItemKind.QUICK_SEARCH) {
+        val filled = "${item.url} "
+        commandBarInput.setText(filled)
+        commandBarInput.setSelection(filled.length)
+        showKeyboard(commandBarInput)
+        return
+    }
+    hideKeyboard()
+    when (item.kind) {
+        CommandItemKind.TAB, CommandItemKind.PINNED -> {
+            val targetSpace = state.spaces.firstOrNull { it.id == item.spaceId }
+            val targetTab = targetSpace?.tabs?.firstOrNull { it.id == item.tabId }
+            if (targetSpace != null && targetTab != null) {
+                val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != targetTab.id }
+                val originSpace = space
+                if (emptyNewTab != null) {
+                    originSpace.tabs.remove(emptyNewTab)
+                    destroyTabWebView(emptyNewTab.id)
+                }
+                state.activeFavoriteTabId = -1L
+                state.currentSpaceId = targetSpace.id
+                targetSpace.activeTabId = targetTab.id
+                if (swipeGuardId == emptyNewTab?.id) {
+                    swipeGuardId = -1L
+                    swipeGuardUrl = null
+                }
+                showTabWebView(targetTab, quietInitialLoad = true)
+                saveState()
+                refreshSidebarDynamic()
+                closeSidebar()
+                animatePageFade()
+            } else {
+                openInActiveTab(item.url)
+            }
+        }
+        CommandItemKind.QUICK_SEARCH -> Unit
+        CommandItemKind.URL,
+        CommandItemKind.SEARCH,
+        CommandItemKind.SUGGESTION,
+        CommandItemKind.FAVORITE,
+        CommandItemKind.HISTORY,
+        CommandItemKind.ARCHIVE -> {
+            openInActiveTab(item.url)
+        }
+    }
+}
