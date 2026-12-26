@@ -256,15 +256,10 @@ class BrowserStateTest {
     }
 
     @Test
-    fun perSiteAdBlockAndDesktopOverrides_resolveAndRoundTrip() {
+    fun perSiteDesktopOverrides_resolveAndRoundTrip() {
         val state = BrowserState.defaults()
         val shopUrl = "https://www.shop.example.com/checkout"
         val newsUrl = "https://news.example.org/"
-
-        assertTrue(state.isAdBlockEnabledForUrl(shopUrl))
-        assertEquals(false, state.toggleDomainAdBlock(shopUrl))
-        assertFalse(state.isAdBlockEnabledForUrl(shopUrl))
-        assertTrue(state.isAdBlockEnabledForUrl(newsUrl))
 
         assertFalse(state.isDesktopModeForUrl(shopUrl))
         assertEquals(true, state.toggleDomainDesktopMode(shopUrl))
@@ -272,15 +267,11 @@ class BrowserStateTest {
         assertFalse(state.isDesktopModeForUrl(newsUrl))
 
         val restored = BrowserState.fromJson(state.toJson())!!
-        assertFalse(restored.isAdBlockEnabledForUrl(shopUrl))
-        assertTrue(restored.isAdBlockEnabledForUrl(newsUrl))
         assertTrue(restored.isDesktopModeForUrl(shopUrl))
         assertFalse(restored.isDesktopModeForUrl(newsUrl))
 
         // Toggling back removes override cleanly
-        assertEquals(true, restored.toggleDomainAdBlock(shopUrl))
         assertEquals(false, restored.toggleDomainDesktopMode(shopUrl))
-        assertTrue(restored.adBlockDisabledDomains.isEmpty())
         assertTrue(restored.domainDesktopModes.isEmpty())
     }
 

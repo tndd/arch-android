@@ -827,28 +827,18 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         quickBody.addView(zoomCard)
 
-        // 3. Pattern 2: Compact 2-column quick toggles (Per-site Ad Block + Dark Mode)
-        val effectiveAdBlock = activity.state.isAdBlockEnabledForUrl(curUrl)
+        // 3. Pattern 2: Compact 2-column quick toggles (Ad Block + Dark Mode)
         val toggleChipRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
         }
         toggleChipRow.addView(
             quickToggleChip(
-                icon = ShieldIconView(activity, if (effectiveAdBlock) palette.accentColor else activity.muted),
-                label = if (domainKey != null && activity.state.adBlock) "このサイト広告" else "広告ブロック",
-                checked = effectiveAdBlock
+                icon = ShieldIconView(activity, if (activity.state.adBlock) palette.accentColor else activity.muted),
+                label = "広告ブロック",
+                checked = activity.state.adBlock
             ) {
-                if (domainKey != null && activity.state.adBlock) {
-                    val nowEnabled = activity.state.toggleDomainAdBlock(curUrl) ?: true
-                    Toast.makeText(
-                        activity,
-                        if (nowEnabled) "$domainKey の広告ブロックを有効にしました" else "$domainKey を広告ブロックの例外に追加しました",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    activity.state.adBlock = !activity.state.adBlock
-                }
+                activity.state.adBlock = !activity.state.adBlock
                 activity.saveState()
                 if (activity.isWebViewInitialized()) activity.webView.reload()
                 refreshQuickSheet()

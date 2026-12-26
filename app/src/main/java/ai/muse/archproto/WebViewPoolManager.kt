@@ -29,7 +29,6 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns the pooled [WebView] instances, LRU eviction, background media bridge,
@@ -41,7 +40,6 @@ internal class WebViewPoolManager(
     private val maxPooledWebViews: Int = 8
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
-    private val tabPageUrls = ConcurrentHashMap<Long, String>()
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private val incognitoTabIds = mutableSetOf<Long>()
     private var activeMediaTabId: Long = -1L
@@ -233,7 +231,6 @@ internal class WebViewPoolManager(
             }
             val initialUrl = activity.findTabById(tabId)?.url
                 ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
-            if (!initialUrl.isNullOrBlank()) tabPageUrls[tabId] = initialUrl
             settings.textZoom = activity.state.effectiveTextZoomForUrl(initialUrl)
             if (activity.state.isDesktopModeForUrl(initialUrl)) {
                 settings.userAgentString = DESKTOP_USER_AGENT
@@ -309,8 +306,7 @@ internal class WebViewPoolManager(
             view: WebView,
             request: WebResourceRequest
         ): WebResourceResponse? {
-            val pageUrl = tabPageUrls[tabId]
-            if (activity.state.isAdBlockEnabledForUrl(pageUrl) && !request.isForMainFrame) {
+            if (activity.state.adBlock && !request.isForMainFrame) {
                 val uri = request.url
                 if (AdBlocker.shouldBlockRequest(uri.toString(), uri.host, uri.path)) {
                     return WebResourceResponse(
@@ -323,7 +319,6 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            tabPageUrls[tabId] = url
             activity.applyTextZoomForWebView(view, url)
             activity.applyDesktopModeForWebView(view, url)
             injectScripts(view, url)
@@ -331,7 +326,6 @@ internal class WebViewPoolManager(
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             super.doUpdateVisitedHistory(view, url, isReload)
-            tabPageUrls[tabId] = url
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
             if (isNewTabUrl(url) || url.isBlank() || url.startsWith("about:") || url.startsWith("data:")) return
@@ -448,7 +442,7 @@ internal class WebViewPoolManager(
     }
 
     private fun injectScripts(view: WebView, url: String) {
-        if (activity.state.isAdBlockEnabledForUrl(url) && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
+        if (activity.state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
             view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
         }
         if (activity.state.backgroundPlayback) {
@@ -600,7 +594,6 @@ internal class WebViewPoolManager(
         if (activeMediaTabId == tabId) stopBackgroundMedia()
         val wasIncognito = incognitoTabIds.remove(tabId)
         val wv = pool.remove(tabId)
-        tabPageUrls.remove(tabId)
         suppressHistoryTabs.remove(tabId)
         if (wv != null) {
             container.removeView(wv)
@@ -635,7 +628,6 @@ internal class WebViewPoolManager(
             wv.destroy()
         }
         pool.clear()
-        tabPageUrls.clear()
         suppressHistoryTabs.clear()
         incognitoTabIds.clear()
         if (hadIncognito) {
@@ -668,7 +660,6 @@ internal class WebViewPoolManager(
         target.alpha = 1f
         val loadUrl = fav.effectiveUrl
         val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: loadUrl
-        tabPageUrls[fav.tabId] = activeUrl
         activity.applyTextZoomForWebView(target, activeUrl)
         activity.applyDesktopModeForWebView(target, activeUrl)
         if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {
@@ -714,7 +705,6 @@ internal class WebViewPoolManager(
         target.translationY = 0f
         target.alpha = 1f
         val activeUrl = target.url?.takeIf { it.isNotBlank() } ?: tab.url
-        tabPageUrls[tab.id] = activeUrl
         activity.applyTextZoomForWebView(target, activeUrl)
         activity.applyDesktopModeForWebView(target, activeUrl)
         if (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)) {

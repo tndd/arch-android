@@ -149,7 +149,6 @@ class BrowserState(
     var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
-    val adBlockDisabledDomains: MutableSet<String> = mutableSetOf(),
     val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
@@ -250,25 +249,6 @@ class BrowserState(
         return count
     }
 
-    /** True when ad blocking should apply to [url] (global ON and domain not allowlisted). */
-    fun isAdBlockEnabledForUrl(url: String?): Boolean {
-        if (!adBlock) return false
-        val domain = normalizeZoomDomain(url) ?: return true
-        return domain !in adBlockDisabledDomains
-    }
-
-    /** Toggles ad-blocking exception for [url]'s domain. Returns new effective enabled state, or null for non-HTTP URLs. */
-    fun toggleDomainAdBlock(url: String?): Boolean? {
-        val domain = normalizeZoomDomain(url) ?: return null
-        return if (domain in adBlockDisabledDomains) {
-            adBlockDisabledDomains.remove(domain)
-            true
-        } else {
-            adBlockDisabledDomains.add(domain)
-            false
-        }
-    }
-
     /** Effective desktop mode for [url]: per-domain override if present, otherwise global [desktopMode]. */
     fun isDesktopModeForUrl(url: String?): Boolean {
         val domain = normalizeZoomDomain(url) ?: return desktopMode
@@ -354,11 +334,6 @@ class BrowserState(
                 zoomsObj.put(domain, zoom)
             }
             root.put("domainTextZooms", zoomsObj)
-        }
-        if (adBlockDisabledDomains.isNotEmpty()) {
-            val arr = JSONArray()
-            for (d in adBlockDisabledDomains.sorted()) arr.put(d)
-            root.put("adBlockDisabledDomains", arr)
         }
         if (domainDesktopModes.isNotEmpty()) {
             val obj = JSONObject()
@@ -602,14 +577,6 @@ class BrowserState(
                         }
                     }
                 }
-                val adBlockDisabled = mutableSetOf<String>()
-                val adArr = root.optJSONArray("adBlockDisabledDomains")
-                if (adArr != null) {
-                    for (i in 0 until adArr.length()) {
-                        val d = adArr.optString(i, "").trim().lowercase().removePrefix("www.")
-                        if (d.isNotEmpty()) adBlockDisabled += d
-                    }
-                }
                 val defaultDesktop = root.optBoolean("desktopMode", false)
                 val desktopOverrides = mutableMapOf<String, Boolean>()
                 val desktopObj = root.optJSONObject("domainDesktopModes")
@@ -635,7 +602,6 @@ class BrowserState(
                     lastPausedAt = root.optLong("lastPausedAt", 0L),
                     textZoom = defaultZoom,
                     domainTextZooms = domainZooms,
-                    adBlockDisabledDomains = adBlockDisabled,
                     domainDesktopModes = desktopOverrides,
                     searchEngine = root.optString("searchEngine", "google"),
                     desktopMode = defaultDesktop,

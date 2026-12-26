@@ -92,18 +92,11 @@ internal fun SettingsController.refreshDetailedSettings() {
 
     // 2. Privacy & Media
     detailBody.addView(sectionLabel("プライバシーとメディア"))
-    val adExceptionCount = activity.state.adBlockDisabledDomains.size
     detailBody.addView(cardGroup(
         toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
             activity.state.adBlock = on
             activity.saveState()
             if (activity.isWebViewInitialized()) activity.webView.reload()
-        },
-        navRow(
-            title = "広告ブロックの例外サイト",
-            valueText = if (adExceptionCount == 0) "なし" else "${adExceptionCount}件"
-        ) {
-            showAdBlockExceptionsManager()
         },
         toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤーを維持", activity.state.backgroundPlayback) { on ->
             activity.state.backgroundPlayback = on
@@ -218,28 +211,6 @@ internal fun SettingsController.showDomainZoomManager() {
             activity.applyTextZoom()
             Toast.makeText(activity, "$domain を標準倍率に戻しました", Toast.LENGTH_SHORT).show()
         }
-        refreshDetailedSettings()
-    }
-}
-
-internal fun SettingsController.showAdBlockExceptionsManager() {
-    val domains = activity.state.adBlockDisabledDomains.sorted()
-    if (domains.isEmpty()) {
-        Toast.makeText(activity, "広告ブロックの例外サイトはありません", Toast.LENGTH_SHORT).show()
-        return
-    }
-    val items = domains.map { "$it — ブロックを再有効化" } + listOf("例外をすべて消去")
-    activity.showDarkMenuDialog("広告ブロックの例外サイト", items) { which ->
-        if (which == domains.size) {
-            activity.state.adBlockDisabledDomains.clear()
-            Toast.makeText(activity, "例外サイトをすべて消去しました", Toast.LENGTH_SHORT).show()
-        } else {
-            val d = domains[which]
-            activity.state.adBlockDisabledDomains.remove(d)
-            Toast.makeText(activity, "$d の広告ブロックを再有効化しました", Toast.LENGTH_SHORT).show()
-        }
-        activity.saveState()
-        if (activity.isWebViewInitialized()) activity.webView.reload()
         refreshDetailedSettings()
     }
 }
