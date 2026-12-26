@@ -1,0 +1,340 @@
+package ai.muse.archproto
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+// ---- Sidebar favorites grid, space header, stock toggle & favicon views ----
+
+internal fun MainActivity.rebuildFavorites() {
+    if (!uiReady) return
+    favBox.removeAllViews()
+    val favs = state.favorites
+    // At least the 2x2 grid of the mock; extra favorites wrap to more rows.
+    val slots = if (favs.size <= 4) 4 else favs.size + (favs.size % 2)
+    var i = 0
+    while (i < slots) {
+        val rowBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+            if (i + 2 < slots || favs.size > 4) {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(11) }
+            }
+        }
+        for (col in 0 until 2) {
+            val idx = i + col
+            val fav = favs.getOrNull(idx)
+            val tileView = if (fav != null) favoriteTile(fav) else emptyTile()
+            tileView.layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply {
+                if (col == 0) rightMargin = dp(11)
+            }
+            rowBox.addView(tileView)
+        }
+        favBox.addView(rowBox)
+        i += 2
+    }
+}
+
+private fun MainActivity.favoriteTile(fav: FavoriteData): View {
+    val host = Uri.parse(fav.url).host ?: ""
+    val sel = state.activeFavoriteTabId == fav.tabId
+    val palette = themePalette
+    val brandTint = ThemePaletteFactory.favoriteBrandTint(host)
+    val baseTileColor = if (brandTint != null) {
+        ThemePaletteFactory.blendArgb(palette.tileBg, brandTint, 0.14f)
+    } else {
+        palette.tileBg
+    }
+    val selTileColor = if (brandTint != null) {
+        ThemePaletteFactory.blendArgb(palette.tileSelectedBg, brandTint, 0.16f)
+    } else {
+        palette.tileSelectedBg
+    }
+    val tileView = FrameLayout(this).apply {
+        tag = fav
+        contentDescription = fav.name
+        background = if (sel) {
+            rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+        } else {
+            rounded(baseTileColor, 15, palette.tileBorder, 1)
+        }
+        val inner = LinearLayout(this@favoriteTile).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        inner.addView(favoriteGlyph(fav))
+        addView(inner)
+        setOnClickListener { selectFavorite(fav) }
+    }
+    installFavDrag(tileView, fav)
+    return tileView
+}
+
+/** Real site favicon when available, falling back to a crisp brand glyph or letter disc. */
+internal fun MainActivity.favoriteGlyph(fav: FavoriteData): View {
+    val host = Uri.parse(fav.url).host ?: ""
+    val fallback = favoriteFallbackGlyph(fav, host.removePrefix("www."))
+    val box = FrameLayout(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
+    }
+    val img = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, dpF(6))
+            }
+        }
+        clipToOutline = true
+        visibility = View.GONE
+    }
+    box.addView(fallback, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
+    box.addView(img, FrameLayout.LayoutParams(dp(26), dp(26)).apply { gravity = Gravity.CENTER })
+    val cached = if (isFaviconCacheInitialized()) faviconCache.getCached(host) else null
+    if (cached != null) {
+        img.setImageBitmap(cached)
+        img.visibility = View.VISIBLE
+        fallback.visibility = View.GONE
+    } else if (isFaviconCacheInitialized() && host.isNotBlank()) {
+        faviconCache.fetch(host) { bmp ->
+            img.setImageBitmap(bmp)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        }
+    }
+    return box
+}
+
+private fun MainActivity.favoriteFallbackGlyph(fav: FavoriteData, host: String): View {
+    return when {
+        host.contains("youtube.") -> TextView(this).apply {
+            text = "▶"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(0xFF, 0x2E, 0x2E), 6)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(24))
+        }
+        host.contains("mail.google.") || fav.name.equals("Gmail", true) -> TextView(this).apply {
+            text = "M"
+            textSize = 24f
+            setTextColor(Color.rgb(0xEA, 0x43, 0x35))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
+        host.contains("gemini.") -> TextView(this).apply {
+            text = "✦"
+            textSize = 22f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+        }
+        host.contains("claude.") || host.contains("anthropic.") -> TextView(this).apply {
+            text = "∿∿"
+            textSize = 18f
+            setTextColor(Color.rgb(0x7A, 0xA2, 0xFF))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+            gravity = Gravity.CENTER
+        }
+        else -> letterBadge(fav.url, 24)
+    }
+}
+
+private fun MainActivity.emptyTile(): View =
+    FrameLayout(this).apply {
+        background = rounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
+        addView(TextView(this@emptyTile).apply {
+            text = "＋"
+            textSize = 16f
+            setTextColor(Color.argb(0x66, 0xA3, 0xA8, 0xC2))
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        })
+    }
+
+private fun MainActivity.toggleStockSection() {
+    stockExpanded = !stockExpanded
+    spaceChevronView?.animate()
+        ?.rotation(if (stockExpanded) 0f else 90f)
+        ?.setDuration(180)
+        ?.start()
+    if (!isPinnedBoxInitialized()) return
+    stockToggleAnimator?.cancel()
+    stockToggleAnimator = null
+    pinnedBox.animate().cancel()
+    if (stockExpanded) {
+        pinnedBox.visibility = View.VISIBLE
+        pinnedBox.alpha = 0f
+        pinnedBox.measure(
+            View.MeasureSpec.makeMeasureSpec(
+                (pinnedBox.parent as? View)?.width ?: resources.displayMetrics.widthPixels,
+                View.MeasureSpec.AT_MOST
+            ),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val targetH = pinnedBox.measuredHeight
+        val lp = pinnedBox.layoutParams
+        lp.height = 0
+        pinnedBox.layoutParams = lp
+        stockToggleAnimator = ValueAnimator.ofInt(0, targetH).apply {
+            duration = 180
+            addUpdateListener { anim ->
+                val p = pinnedBox.layoutParams
+                p.height = anim.animatedValue as Int
+                pinnedBox.layoutParams = p
+                pinnedBox.alpha = anim.animatedFraction
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (stockToggleAnimator !== animation) return
+                    stockToggleAnimator = null
+                    val p = pinnedBox.layoutParams
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = 1f
+                }
+            })
+            start()
+        }
+    } else {
+        val startH = pinnedBox.height
+        if (startH <= 0) {
+            pinnedBox.visibility = View.GONE
+            val p = pinnedBox.layoutParams
+            p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            pinnedBox.layoutParams = p
+            pinnedBox.alpha = 1f
+            return
+        }
+        stockToggleAnimator = ValueAnimator.ofInt(startH, 0).apply {
+            duration = 180
+            addUpdateListener { anim ->
+                val p = pinnedBox.layoutParams
+                p.height = anim.animatedValue as Int
+                pinnedBox.layoutParams = p
+                pinnedBox.alpha = 1f - anim.animatedFraction
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (stockToggleAnimator !== animation) return
+                    stockToggleAnimator = null
+                    pinnedBox.visibility = View.GONE
+                    val p = pinnedBox.layoutParams
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    pinnedBox.layoutParams = p
+                    pinnedBox.alpha = 1f
+                }
+            })
+            start()
+        }
+    }
+}
+
+// ---- Space header ---------------------------------------------------------
+
+internal fun MainActivity.rebuildSpaceHeader() {
+    if (!uiReady) return
+    spaceHeaderBox.removeAllViews()
+    spaceHeaderBox.setPadding(0, dp(2), 0, dp(10))
+    spaceHeaderBox.setOnClickListener { toggleStockSection() }
+    spaceHeaderBox.setOnLongClickListener {
+        showSpaceManageMenu()
+        true
+    }
+    spaceHeaderBox.addView(View(this).apply {
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(space.color)
+        }
+        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12))
+    })
+    spaceHeaderBox.addView(TextView(this).apply {
+        text = space.name
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(textMain)
+        setPadding(dp(9), 0, dp(6), 0)
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+    })
+    spaceHeaderBox.addView(MoreDotsIconView(this, muted).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply {
+            rightMargin = dp(2)
+        }
+        contentDescription = "スペースメニュー"
+        setOnClickListener { showSpaceActionsMenu() }
+    })
+    val chevron = ChevronIconView(this, muted).apply {
+        rotation = if (stockExpanded) 0f else 90f
+        layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+        contentDescription = if (stockExpanded) "ストックを閉じる" else "ストックを開く"
+    }
+    spaceChevronView = chevron
+    spaceHeaderBox.addView(chevron)
+}
+
+// ---- Favicon & letter badges ----------------------------------------------
+
+private fun MainActivity.letterBadge(url: String, sizeDp: Int = 22): TextView {
+    val host = (Uri.parse(url).host ?: "?").removePrefix("www.")
+    val hue = (host.hashCode() and 0xFFFFFF) % 360
+    val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
+    return TextView(this).apply {
+        text = host.firstOrNull()?.uppercase() ?: "?"
+        textSize = 12f
+        setTextColor(Color.WHITE)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        background = rounded(bg, sizeDp / 2)
+        layoutParams = FrameLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+    }
+}
+
+internal fun MainActivity.faviconDot(url: String, sizeDp: Int = 22): View {
+    val host = Uri.parse(url).host ?: ""
+    val wrap = FrameLayout(this).apply {
+        background = rounded(Color.argb(0x14, 0xFF, 0xFF, 0xFF), 6)
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+    }
+    val fallback = letterBadge(url, sizeDp)
+    val img = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, dpF(4))
+            }
+        }
+        clipToOutline = true
+        visibility = View.GONE
+    }
+    wrap.addView(fallback, FrameLayout.LayoutParams(-1, -1))
+    val inset = dp(1)
+    wrap.addView(img, FrameLayout.LayoutParams(-1, -1).apply {
+        setMargins(inset, inset, inset, inset)
+    })
+    val cached = if (isFaviconCacheInitialized()) faviconCache.getCached(host) else null
+    if (cached != null) {
+        img.setImageBitmap(cached)
+        img.visibility = View.VISIBLE
+        fallback.visibility = View.GONE
+    } else if (isFaviconCacheInitialized() && host.isNotBlank()) {
+        faviconCache.fetch(host) { bmp ->
+            img.setImageBitmap(bmp)
+            img.visibility = View.VISIBLE
+            fallback.visibility = View.GONE
+        }
+    }
+    return wrap
+}
