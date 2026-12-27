@@ -42,7 +42,7 @@ android {
         targetSdk = 34
         versionCode = 30
         versionName = "0.1-prototype.30 ($buildIdentity)"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "ai.muse.archproto.OfflineRunner"
     }
 
     signingConfigs {

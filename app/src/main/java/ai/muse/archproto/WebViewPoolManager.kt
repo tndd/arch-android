@@ -29,6 +29,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 
+internal fun interface WebResourceProvider {
+    fun intercept(tabId: Long, request: WebResourceRequest): WebResourceResponse?
+}
+
 /**
  * Owns the pooled [WebView] instances, LRU eviction, background media bridge,
  * and client wiring so [MainActivity] stays focused on high-level coordination.
@@ -406,7 +410,7 @@ internal class WebViewPoolManager(
                     )
                 }
             }
-            return null
+            return (activity.application as? WebResourceProvider)?.intercept(tabId, request)
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {

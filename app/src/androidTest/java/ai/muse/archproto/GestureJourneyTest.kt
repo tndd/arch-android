@@ -181,7 +181,11 @@ class GestureJourneyTest {
         )
         // The seed page's first finish persists the state file; its
         // presence is the "app is really up" signal the tests build on.
-        awaitState("seed state written", 30_000) { true }
+        val seed = awaitState("seed state written", 30_000) { true }
+        val offline = ctx.applicationContext as OfflineApplication
+        awaitCondition("active seed page requested locally") {
+            offline.requested(space(seed).getLong("activeTabId"), URL_MOON)
+        }
     }
 
     private fun onScreen(obj: UiObject2?): Boolean =
@@ -327,6 +331,7 @@ class GestureJourneyTest {
         lateinit var view: ArchWebView
         instrumentation.runOnMainSync {
             view = ArchWebView(activity) { false }
+            view.settings.blockNetworkLoads = true
             activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
             activity.installPageGestures(view)
             view.settings.javaScriptEnabled = true
@@ -388,6 +393,7 @@ class GestureJourneyTest {
             awaitState("seed state written", 30_000) { true }
             instrumentation.runOnMainSync {
                 view = ArchWebView(activity) { false }
+                view.settings.blockNetworkLoads = true
                 activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
                 activity.installPageGestures(view)
                 view.settings.javaScriptEnabled = true
@@ -1240,14 +1246,14 @@ class GestureJourneyTest {
                             mapOf("Cache-Control" to "no-store"),
                             java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
                     }
-                    if (request.url.host == "root-refresh-fixture.invalid") return android.webkit.WebResourceResponse(
+                    return android.webkit.WebResourceResponse(
                         "text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                    return null
                 }
                 override fun onPageStarted(view: android.webkit.WebView, loadedUrl: String, icon: android.graphics.Bitmap?) {
                     if (loadedUrl == url) starts.incrementAndGet()
                 }
             }
+            f.view.settings.blockNetworkLoads = false
             f.view.loadUrl(url)
         }
         awaitCondition("offline root refresh fixture loaded") {
@@ -1516,46 +1522,8 @@ class GestureJourneyTest {
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
 
-    // Only replace the HTTP response. Keep the app's navigation and history callbacks.
-    private fun servePage(activity: MainActivity, tabId: Long, fixtureUrl: String, fixtureTitle: String):
-        java.util.concurrent.atomic.AtomicInteger {
-        val requests = java.util.concurrent.atomic.AtomicInteger()
-        instrumentation.runOnMainSync {
-            val view = activity.acquireWebViewForTab(tabId)
-            val delegate = view.webViewClient
-            view.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: android.webkit.WebView, request: android.webkit.WebResourceRequest
-                ): android.webkit.WebResourceResponse? {
-                    if (request.url.toString() == fixtureUrl && request.isForMainFrame) {
-                        requests.incrementAndGet()
-                        val html = "<!doctype html><title>$fixtureTitle</title><body>Local visit</body>"
-                        return android.webkit.WebResourceResponse("text/html", "UTF-8",
-                            java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
-                    }
-                    return android.webkit.WebResourceResponse("text/plain", "UTF-8",
-                        java.io.ByteArrayInputStream(ByteArray(0)))
-                }
-
-                override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
-                                                       request: android.webkit.WebResourceRequest): Boolean =
-                    delegate.shouldOverrideUrlLoading(view, request)
-
-                override fun onPageStarted(view: android.webkit.WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    delegate.onPageStarted(view, url, favicon)
-                }
-
-                override fun doUpdateVisitedHistory(view: android.webkit.WebView, url: String, isReload: Boolean) {
-                    delegate.doUpdateVisitedHistory(view, url, isReload)
-                }
-
-                override fun onPageFinished(view: android.webkit.WebView, url: String) {
-                    delegate.onPageFinished(view, url)
-                }
-            }
-        }
-        return requests
-    }
+    private fun servePage(activity: MainActivity, tabId: Long, fixtureUrl: String, fixtureTitle: String) =
+        (activity.application as OfflineApplication).serve(tabId, fixtureUrl, fixtureTitle)
 
     @Test
     fun pillSwipe_opensHistoryPage() = verifyHistory(fromFavorite = false)
