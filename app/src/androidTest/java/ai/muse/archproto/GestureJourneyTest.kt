@@ -218,18 +218,22 @@ class GestureJourneyTest {
         val w = device.displayWidth
         val h = device.displayHeight
         device.swipe((w * 0.15).toInt(), h / 2, (w * 0.65).toInt(), h / 2, 20)
-        // Wait not only for the sidebar to appear, but also for its 220ms
-        // slide-in translation to finish so subsequent drag start/end points
-        // are never sampled mid-animation on emulators with animations enabled.
-        var lastBounds: Rect? = null
-        awaitCondition("sidebar open and settled") {
+        awaitSidebarReady()
+    }
+
+    private fun awaitSidebarReady() {
+        // A generic EditText is also present on live webpages and in system
+        // dialogs. Require Arch's actual sidebar marker in the foreground.
+        var lastBounds: Pair<Rect, Rect>? = null
+        awaitCondition("Arch sidebar and space menu visible and settled") {
             val field = addressField()
-            if (!onScreen(field)) {
+            val menu = device.findObject(By.desc("スペースメニュー"))
+            if (device.currentPackageName != PKG || !onScreen(field) || !onScreen(menu)) {
                 lastBounds = null
                 return@awaitCondition false
             }
-            val current = field!!.visibleBounds
-            val settled = lastBounds != null && lastBounds == current
+            val current = field!!.visibleBounds to menu!!.visibleBounds
+            val settled = lastBounds == current
             lastBounds = current
             settled
         }
@@ -1112,15 +1116,14 @@ class GestureJourneyTest {
 
     @Test
     fun folderTabDrag_intoFolder_reorderWithin_and_pullOut() {
-        resetAndLaunch()
-        openSidebar()
+        launchFolderJourney("Work")
 
-        // Create a Stock folder named "Work".
-        createFolderFromHeader("Work")
-        val afterCreate = awaitState("folder Work created") { s ->
+        // Creation is covered by folderCreation_fromSpaceMenu_persists.
+        // The drag journey begins with an empty, expanded Stock folder.
+        val seeded = awaitState("empty Stock folder Work prepared") { s ->
             foldersOf(s).any { it.getString("name") == "Work" && it.optBoolean("pinned", false) }
         }
-        val workId = foldersOf(afterCreate).first { it.getString("name") == "Work" }.getLong("id")
+        val workId = foldersOf(seeded).first { it.getString("name") == "Work" }.getLong("id")
 
         // Drag Moon (flow index 1) into folder "Work".
         val workHeader = awaitObject("Work folder header") { device.findObject(By.text("Work")) }
@@ -1220,14 +1223,11 @@ class GestureJourneyTest {
 
     @Test
     fun folderDrag_reorderDownward_and_moveAcrossSections() {
-        resetAndLaunch()
-        openSidebar()
+        launchFolderJourney("Alpha", "Beta")
 
-        createFolderFromHeader("Alpha")
-        awaitState("Alpha created") { s -> foldersOf(s).any { it.getString("name") == "Alpha" } }
-        createFolderFromHeader("Beta")
-        val afterBoth = awaitState("Beta created") { s ->
-            foldersOf(s).map { it.getString("name") } == listOf("Alpha", "Beta")
+        val afterBoth = awaitState("Stock folder fixture [Alpha, Beta]") { s ->
+            foldersOf(s).map { it.getString("name") } == listOf("Alpha", "Beta") &&
+                foldersOf(s).all { it.optBoolean("pinned", false) && it.optBoolean("expanded", false) }
         }
         val alphaId = foldersOf(afterBoth).first { it.getString("name") == "Alpha" }.getLong("id")
 
@@ -1267,29 +1267,70 @@ class GestureJourneyTest {
         }
     }
 
-    private fun createFolderFromHeader(name: String) {
-        var addFolderItem: UiObject2? = null
-        for (attempt in 1..3) {
-            val menuBtn = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
-            menuBtn.click()
-            val deadline = SystemClock.uptimeMillis() + 3_000L
-            while (SystemClock.uptimeMillis() < deadline) {
-                addFolderItem = device.findObject(By.text("フォルダを作成"))
-                if (addFolderItem != null) break
-                SystemClock.sleep(100)
+    /**
+     * Folder drag tests need empty folders and a settled sidebar, not a prior
+     * test of creation or a gesture against a changing external webpage.
+     * Persist the normal seed with explicit folders before starting the app.
+     * Keep the flow tabs (Moon, Google, etc.) and their order untouched; only
+     * the active pinned placeholder uses an offline page.
+     */
+    private fun launchFolderJourney(vararg folderNames: String) {
+        val context = instrumentation.targetContext
+        val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
+        val space = seed.currentSpace()
+        val placeholder = space.tabs.first { it.pinned }
+        placeholder.url = "about:blank"
+        placeholder.title = "Folder fixture"
+        placeholder.pinnedUrl = placeholder.url
+        placeholder.pinnedTitle = placeholder.title
+        space.activeTabId = placeholder.id
+        folderNames.forEach { name ->
+            space.folders += FolderData(seed.newId(), name, expanded = true, pinned = true,
+                color = pickDefaultFolderColor(space.folders))
+        }
+        java.io.File(context.filesDir, "arch-state.json").writeText(seed.toJson().toString())
+        val intent = context.packageManager.getLaunchIntentForPackage(PKG)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        awaitCondition("offline fixture page loaded") {
+            var loaded = false
+            instrumentation.runOnMainSync {
+                loaded = activity.webView.url == "about:blank" && activity.webView.progress == 100 &&
+                    !activity.commandBarVisible && !activity.pageAnimBusy
             }
-            if (addFolderItem != null) break
+            loaded
         }
-        val menuChoice = addFolderItem ?: awaitObject("create folder menu item") {
-            device.findObject(By.text("フォルダを作成"))
+        instrumentation.runOnMainSync { activity.openSidebar() }
+        awaitSidebarReady()
+        for (name in folderNames) {
+            awaitObject("seeded folder header $name") { device.findObject(By.text(name)) }
         }
+    }
+
+    @Test
+    fun folderCreation_fromSpaceMenu_persists() {
+        launchFolderJourney()
+        val name = "Created in UI"
+        // Exercise exactly one real menu opening, dialog, name input and
+        // confirmation. A missing menu is a creation failure, not a drag failure.
+        val menu = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
+        menu.click()
+        val menuChoice = awaitObject("create folder menu item") { device.findObject(By.text("フォルダを作成")) }
         menuChoice.click()
-        val input = awaitObject("folder name input") {
-            device.findObject(By.desc("フォルダ名"))
-        }
+        val input = awaitObject("folder name input") { device.findObject(By.desc("フォルダ名")) }
         input.text = name
-        val createBtn = awaitObject("create folder button") { device.findObject(By.text("作成")) }
-        createBtn.click()
+        val createButton = awaitObject("create folder button") { device.findObject(By.text("作成")) }
+        createButton.click()
+        val after = awaitState("folder created and persisted") { s ->
+            val folders = foldersOf(s)
+            folders.size == 1 && folders.single().getString("name") == name &&
+                folders.single().optBoolean("pinned", false) && folders.single().optBoolean("expanded", false)
+        }
+        assertEquals(1, foldersOf(after).size)
+        awaitCondition("folder creation dialog dismissed") { !onScreen(device.findObject(By.desc("フォルダ名"))) }
+        awaitSidebarReady()
+        awaitObject("created folder header visible") { device.findObject(By.text(name)) }
     }
 
     private companion object {
