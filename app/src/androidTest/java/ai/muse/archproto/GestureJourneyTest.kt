@@ -1358,28 +1358,23 @@ class GestureJourneyTest {
 
     @Test
     fun favoriteDrag_ontoList_movesToTab() {
-        resetAndLaunch()
-        openSidebar()
-
+        val activity = launchOfflineSidebarFixture()
         val before = awaitState("seed favorite") { URL_CLAUDE in favoriteUrls(it) }
         val beforeIds = tabsOf(before).map { it.getLong("id") }.toSet()
-        val origin = java.net.URI(URL_CLAUDE)
+        val requests = servePage(activity, before.getLong("idSeq"), URL_CLAUDE, "Offline Muse")
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
         val rv = tabRecycler().visibleBounds
         pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
         val after = awaitState("favorite moved to a tab") { s ->
-            // The loaded page may legitimately redirect to /login. Prove that
-            // the exact favorite was consumed and opened as the one new active
-            // tab at its original origin, rather than requiring a remote path.
             val newTab = tabsOf(s).singleOrNull { it.getLong("id") !in beforeIds }
-            val uri = newTab?.let { runCatching { java.net.URI(it.getString("url")) }.getOrNull() }
             URL_CLAUDE !in favoriteUrls(s) && newTab != null &&
-                newTab.getLong("id") == space(s).getLong("activeTabId") && uri != null &&
-                uri.scheme.equals(origin.scheme, ignoreCase = true) &&
-                uri.host.equals(origin.host, ignoreCase = true) && uri.port == origin.port
+                newTab.getLong("id") == space(s).getLong("activeTabId") &&
+                newTab.getString("url") == URL_CLAUDE && newTab.getString("title") == "Offline Muse"
         }
+        assertTrue("Exact favorite URL requested", requests.get() > 0)
+        assertEquals(beforeIds, tabsOf(after).dropLast(1).map { it.getLong("id") }.toSet())
         assertEquals(3, favoriteUrls(after).size)
         assertEquals(6, tabUrls(after).size)
         // Opening the favorite as a tab closes the sidebar behind it.
@@ -1492,19 +1487,12 @@ class GestureJourneyTest {
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
 
-    @Test
-    fun pillSwipe_opensHistoryPage() {
-        val activity = launchOfflineSidebarFixture()
-        val fixtureHost = "history-fixture.invalid"
-        val fixtureUrl = "https://$fixtureHost/visit"
-        val fixtureTitle = "Offline history visit fixture"
-        val requests = java.util.concurrent.atomic.AtomicInteger(0)
-
-        // Exercise real app navigation and the production history callbacks.
-        // Only the test's local HTML response replaces network I/O; no history
-        // is put in BrowserState by hand and no live YouTube setup is required.
+    // Only replace the HTTP response. Keep the app's navigation and history callbacks.
+    private fun servePage(activity: MainActivity, tabId: Long, fixtureUrl: String, fixtureTitle: String):
+        java.util.concurrent.atomic.AtomicInteger {
+        val requests = java.util.concurrent.atomic.AtomicInteger()
         instrumentation.runOnMainSync {
-            val view = activity.webView
+            val view = activity.acquireWebViewForTab(tabId)
             val delegate = view.webViewClient
             view.webViewClient = object : android.webkit.WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -1516,11 +1504,8 @@ class GestureJourneyTest {
                         return android.webkit.WebResourceResponse("text/html", "UTF-8",
                             java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
                     }
-                    if (request.url.host == fixtureHost) {
-                        return android.webkit.WebResourceResponse("text/plain", "UTF-8",
-                            java.io.ByteArrayInputStream(ByteArray(0)))
-                    }
-                    return delegate.shouldInterceptRequest(view, request)
+                    return android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                        java.io.ByteArrayInputStream(ByteArray(0)))
                 }
 
                 override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
@@ -1539,6 +1524,28 @@ class GestureJourneyTest {
                     delegate.onPageFinished(view, url)
                 }
             }
+        }
+        return requests
+    }
+
+    @Test
+    fun pillSwipe_opensHistoryPage() = verifyHistory(fromFavorite = false)
+
+    @Test
+    fun favoriteVisit_pillSwipeShowsExactRecord() = verifyHistory(fromFavorite = true)
+
+    private fun verifyHistory(fromFavorite: Boolean) {
+        val activity = launchOfflineSidebarFixture()
+        val fixtureHost = "history-fixture.invalid"
+        val fixtureUrl = "https://$fixtureHost/visit"
+        val fixtureTitle = "Offline history visit fixture"
+        val before = awaitState("offline seed") { true }
+        val tabId = if (fromFavorite) before.getJSONArray("favorites").getJSONObject(0).getLong("tabId")
+            else space(before).getLong("activeTabId")
+        val requests = servePage(activity, tabId, fixtureUrl, fixtureTitle)
+        if (fromFavorite) {
+            awaitObject("YouTube favorite") { device.findObject(By.desc("YouTube")) }.click()
+        } else instrumentation.runOnMainSync {
             activity.addressEdit.setText(fixtureUrl)
             activity.navigateFromAddress()
         }
@@ -1546,16 +1553,22 @@ class GestureJourneyTest {
         val visited = awaitState("specific offline visit recorded in history", 30_000) { s ->
             val history = s.getJSONArray("history")
             val mostRecent = history.optJSONObject(0)
-            activeTabUrl(s) == fixtureUrl && mostRecent != null &&
+            val active = if (fromFavorite) s.optLong("activeFavoriteTabId") == tabId &&
+                s.getJSONArray("favorites").getJSONObject(0).getString("url") == fixtureUrl
+                else activeTabUrl(s) == fixtureUrl
+            active && mostRecent != null &&
                 mostRecent.optString("url") == fixtureUrl && mostRecent.optString("title") == fixtureTitle
         }
         assertTrue("fixture document was actually requested", requests.get() > 0)
         assertEquals(fixtureUrl, visited.getJSONArray("history").getJSONObject(0).getString("url"))
 
-        // Prepare the sidebar after the visit; opening it by swipe has its own
-        // dedicated test. The action under test here is the actual pill swipe.
-        instrumentation.runOnMainSync { activity.openSidebar() }
-        awaitSidebarReady()
+        if (fromFavorite) {
+            awaitCondition("favorite visit closed sidebar") { !onScreen(addressField()) }
+            openSidebar()
+        } else {
+            instrumentation.runOnMainSync { activity.openSidebar() }
+            awaitSidebarReady()
+        }
         val pill = awaitObject("address pill") { addressField() }
         val pb = pill.visibleBounds
         device.swipe(
@@ -1715,9 +1728,20 @@ class GestureJourneyTest {
 
     @Test
     fun folderTabDrag_intoFolder_reorderWithin_and_pullOut() {
-        launchOfflineSidebarFixture("Work")
+        val activity = launchOfflineSidebarFixture()
+        val before = awaitState("Moon tab") { URL_MOON in tabUrls(it) }
+        val moonId = tabsOf(before).single { it.getString("url") == URL_MOON }.getLong("id")
+        val requests = servePage(activity, moonId, URL_MOON, "Moon offline")
+        awaitObject("Moon flow row") { findSidebarText("Moon") }.click()
+        awaitState("active offline Moon") { s ->
+            space(s).getLong("activeTabId") == moonId && tabsOf(s).any {
+                it.getLong("id") == moonId && !it.getBoolean("pinned") && it.getString("title") == "Moon offline"
+            }
+        }
+        assertTrue(requests.get() > 0)
+        openSidebar()
+        createFolder("Work", listOf("Work"))
 
-        // Creation is covered by folderCreation_fromSpaceMenu_persists.
         // The drag journey begins with an empty, expanded Stock folder.
         val seeded = awaitState("empty Stock folder Work prepared") { s ->
             foldersOf(s).any { it.getString("name") == "Work" && it.optBoolean("pinned", false) }
@@ -1732,7 +1756,8 @@ class GestureJourneyTest {
             workHeader.visibleBounds.centerX(), workHeader.visibleBounds.centerY()
         )
         awaitState("moon filed into Work") { s ->
-            tabsOf(s).any {
+            space(s).getLong("activeTabId") == moonId && tabsOf(s).any {
+                it.getLong("id") == moonId &&
                 it.getString("url") == URL_MOON &&
                     it.optBoolean("pinned", false) &&
                     !it.isNull("folderId") &&
@@ -1822,7 +1847,9 @@ class GestureJourneyTest {
 
     @Test
     fun folderDrag_reorderDownward_and_moveAcrossSections() {
-        launchOfflineSidebarFixture("Alpha", "Beta")
+        launchOfflineSidebarFixture()
+        createFolder("Alpha", listOf("Alpha"))
+        createFolder("Beta", listOf("Alpha", "Beta"))
 
         val afterBoth = awaitState("Stock folder fixture [Alpha, Beta]") { s ->
             foldersOf(s).map { it.getString("name") } == listOf("Alpha", "Beta") &&
@@ -1866,16 +1893,13 @@ class GestureJourneyTest {
         }
     }
 
-    /**
-     * Sidebar journeys need deterministic state and a settled sidebar, not
-     * unrelated setup gestures against a changing external webpage.
-     * Persist the normal seed with explicit folders before starting the app.
-     * Keep the flow tabs (Moon, Google, etc.) and their order untouched; only
-     * the active pinned placeholder uses an offline page.
-     */
-    private fun launchOfflineSidebarFixture(vararg folderNames: String): MainActivity {
+    private fun launchOfflineSidebarFixture(): MainActivity {
         val context = instrumentation.targetContext
         val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
+        seed.favorites.first().apply {
+            url = "https://history-fixture.invalid/visit"
+            currentUrl = url
+        }
         val space = seed.currentSpace()
         val placeholder = space.tabs.first { it.pinned }
         placeholder.url = "about:blank"
@@ -1883,10 +1907,6 @@ class GestureJourneyTest {
         placeholder.pinnedUrl = placeholder.url
         placeholder.pinnedTitle = placeholder.title
         space.activeTabId = placeholder.id
-        folderNames.forEach { name ->
-            space.folders += FolderData(seed.newId(), name, expanded = true, pinned = true,
-                color = pickDefaultFolderColor(space.folders))
-        }
         java.io.File(context.filesDir, "arch-state.json").writeText(seed.toJson().toString())
         val intent = context.packageManager.getLaunchIntentForPackage(PKG)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -1902,16 +1922,16 @@ class GestureJourneyTest {
         }
         instrumentation.runOnMainSync { activity.openSidebar() }
         awaitSidebarReady()
-        for (name in folderNames) {
-            awaitObject("seeded folder header $name") { device.findObject(By.text(name)) }
-        }
         return activity
     }
 
     @Test
     fun folderCreation_fromSpaceMenu_persists() {
         launchOfflineSidebarFixture()
-        val name = "Created in UI"
+        createFolder("Created in UI", listOf("Created in UI"))
+    }
+
+    private fun createFolder(name: String, names: List<String>) {
         // Exercise exactly one real menu opening, dialog, name input and
         // confirmation. A missing menu is a creation failure, not a drag failure.
         val menu = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
@@ -1924,10 +1944,10 @@ class GestureJourneyTest {
         createButton.click()
         val after = awaitState("folder created and persisted") { s ->
             val folders = foldersOf(s)
-            folders.size == 1 && folders.single().getString("name") == name &&
-                folders.single().optBoolean("pinned", false) && folders.single().optBoolean("expanded", false)
+            folders.map { it.getString("name") } == names &&
+                folders.all { it.getBoolean("pinned") && it.getBoolean("expanded") }
         }
-        assertEquals(1, foldersOf(after).size)
+        assertEquals(names.size, foldersOf(after).map { it.getLong("id") }.distinct().size)
         awaitCondition("folder creation dialog dismissed") { !onScreen(device.findObject(By.desc("フォルダ名"))) }
         awaitSidebarReady()
         awaitObject("created folder header visible") { device.findObject(By.text(name)) }
