@@ -23,6 +23,17 @@ install_verified() {
   [[ "${actual%% *}" == "$(sha256sum "$apk" | cut -d ' ' -f1)" ]]
 }
 
+# Exercise startup and the full suite without a route to public sites.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  adb shell cmd connectivity airplane-mode enable
+  adb shell svc wifi disable
+  for i in {1..30}; do
+    if adb shell dumpsys connectivity | grep -F 'Active default network: none'; then break; fi
+    sleep 1
+  done
+  adb shell dumpsys connectivity | grep -F 'Active default network: none'
+fi
+
 install_verified app/build/outputs/apk/debug/app-debug.apk ai.muse.archproto
 adb logcat -c
 adb shell am start -W -n ai.muse.archproto/.MainActivity
