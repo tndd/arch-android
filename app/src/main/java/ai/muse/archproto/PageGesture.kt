@@ -11,13 +11,20 @@ internal class PageGesture(
 ) {
     var mode = if (blocked) PageSwipeMode.IGNORED else PageSwipeMode.UNDECIDED
         private set
-    var scrollMask: Int? = null
+    private var scrollMask: Int? = null
+    private var requestedScrollY: Int? = null
+    private var confirmedScrollY: Int? = null
+    private var probeSequence = 0
+    private var ambiguousScroller = false
     private var sidebarOpened = false
     private var pull = 0f
     private val trigger = 104 * density
     private var refreshThreshold = trigger + if (wasHolding) 32 * density else 0f
 
     val overscrolling get() = mode == PageSwipeMode.PULL_TO_REFRESH || mode == PageSwipeMode.OVERSCROLL_BOTTOM
+    // Bottom bounce is passive. Only pull-to-refresh may cancel the WebView's touch stream.
+    val consumesWebTouch get() = mode == PageSwipeMode.PULL_TO_REFRESH
+    val allowsRootMomentum get() = !ambiguousScroller && PageScrollProbe.isKnownRoot(scrollMask)
     val observingPage get() = mode == PageSwipeMode.UNDECIDED || mode == PageSwipeMode.PAGE_SCROLLING
     val refreshEligible = startScrollY <= (8 * density).toInt()
     val armed get() = mode == PageSwipeMode.PULL_TO_REFRESH && refreshEligible && pull >= refreshThreshold
@@ -48,13 +55,33 @@ internal class PageGesture(
         val newTabBlocked: Boolean
     }
 
-    private fun canPull(page: Page) = page.atTop && PageScrollProbe.allowsOverscroll(
-        scrollMask, PageScrollProbe.FLAG_CAN_SCROLL_UP, page.scrollY != startScrollY
-    )
+    /** Query again at the newly reached native offset, never reuse the DOWN snapshot. */
+    fun beginScrollProbe(scrollY: Int): Int? {
+        if (ambiguousScroller || requestedScrollY == scrollY) return null
+        requestedScrollY = scrollY
+        confirmedScrollY = null
+        scrollMask = null
+        return ++probeSequence
+    }
 
-    private fun canBounce(page: Page) = page.atBottom && PageScrollProbe.allowsOverscroll(
-        scrollMask, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, page.scrollY != startScrollY
-    )
+    fun acceptScrollProbe(sequence: Int, mask: Int?) {
+        if (sequence != probeSequence) return
+        scrollMask = mask
+        confirmedScrollY = requestedScrollY
+        // Once an inner/opaque scroll owner was found, do not let a subsequent
+        // hit test elsewhere in the same touch stream override it.
+        if (!PageScrollProbe.isKnownRoot(mask)) ambiguousScroller = true
+    }
+
+    private fun confirmedEdge(page: Page, direction: Int) =
+        !ambiguousScroller && confirmedScrollY == page.scrollY &&
+            PageScrollProbe.allowsOverscroll(scrollMask, direction)
+
+    private fun canPull(page: Page) =
+        page.atTop && confirmedEdge(page, PageScrollProbe.FLAG_CAN_SCROLL_UP)
+
+    private fun canBounce(page: Page) =
+        page.atBottom && confirmedEdge(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
 
     private fun verticalMode(page: Page, distance: Float) = when {
         distance > 0f && canPull(page) -> PageSwipeMode.PULL_TO_REFRESH
@@ -101,11 +128,19 @@ internal class PageGesture(
     /** 逆方向に1dpを超えたら、短いページでは反対端へ、それ以外ではWebViewへ戻す。 */
     fun drag(page: Page, step: Float) {
         check(overscrolling)
+        // A dynamic page may gain scrollable content after an edge was confirmed.
+        // Let the native scrolling path continue instead of keeping a latched bounce.
+        if ((mode == PageSwipeMode.OVERSCROLL_BOTTOM && !canBounce(page)) ||
+            (mode == PageSwipeMode.PULL_TO_REFRESH && !canPull(page))) {
+            mode = PageSwipeMode.PAGE_SCROLLING
+            pull = 0f
+            return
+        }
         pull += step
         if (mode == PageSwipeMode.PULL_TO_REFRESH && pull < -density) {
-            mode = if (page.atBottom) PageSwipeMode.OVERSCROLL_BOTTOM else PageSwipeMode.PAGE_SCROLLING
+            mode = if (canBounce(page)) PageSwipeMode.OVERSCROLL_BOTTOM else PageSwipeMode.PAGE_SCROLLING
         } else if (mode == PageSwipeMode.OVERSCROLL_BOTTOM && pull > density) {
-            mode = if (page.atTop) PageSwipeMode.PULL_TO_REFRESH else PageSwipeMode.PAGE_SCROLLING
+            mode = if (canPull(page)) PageSwipeMode.PULL_TO_REFRESH else PageSwipeMode.PAGE_SCROLLING
         }
         if (!overscrolling) pull = 0f
     }

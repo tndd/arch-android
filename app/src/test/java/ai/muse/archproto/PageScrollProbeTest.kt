@@ -25,12 +25,10 @@ class PageScrollProbeTest {
     fun onlyConfirmedEdgesCanTakeOver() {
         with(PageScrollProbe) {
             for (direction in listOf(FLAG_CAN_SCROLL_UP, FLAG_CAN_SCROLL_DOWN)) {
-                for (moved in listOf(false, true)) {
-                    assertEquals(false, allowsOverscroll(null, direction, moved))
-                    assertEquals(false, allowsOverscroll(FLAG_HAS_INNER_SCROLLER, direction, moved))
-                    assertEquals(true, allowsOverscroll(0, direction, moved))
-                    assertEquals(moved, allowsOverscroll(direction, direction, moved))
-                }
+                assertEquals(false, allowsOverscroll(null, direction))
+                assertEquals(false, allowsOverscroll(FLAG_HAS_INNER_SCROLLER, direction))
+                assertEquals(true, allowsOverscroll(0, direction))
+                assertEquals(false, allowsOverscroll(direction, direction))
             }
         }
     }
