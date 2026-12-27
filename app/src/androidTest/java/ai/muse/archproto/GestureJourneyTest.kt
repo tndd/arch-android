@@ -582,6 +582,8 @@ class GestureJourneyTest {
 
         fun putScrollTop(list: String, position: Double) {
             awaitScrollerIdle(list)
+            // A fling may reach an edge after UP. Wait for its spring before repositioning.
+            awaitSettled("previous fling before repositioning")
             js("$list.scrollTop=$position; true")
             awaitCondition("scroller prepositioned at $position") {
                 kotlin.math.abs(scrollTop("$list.scrollTop") - position) < 3.0
