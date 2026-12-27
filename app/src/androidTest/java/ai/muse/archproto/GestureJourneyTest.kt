@@ -429,6 +429,21 @@ class GestureJourneyTest {
                 js("document.body && document.body.dataset.fixture === '$name'") == "true" &&
                     nativeCanScrollDown() != rootStationary
             }
+            awaitVisualState()
+        }
+
+        // A JS-ready document is not necessarily the frame currently drawn or
+        // hit-tested by the compositor. Wait for its visual state before input.
+        fun awaitVisualState() {
+            val drawn = java.util.concurrent.CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                view.postVisualStateCallback(SystemClock.uptimeMillis(), object : android.webkit.WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        view.postOnAnimation { view.postOnAnimation { drawn.countDown() } }
+                    }
+                })
+            }
+            assertTrue("WebView visual state not ready", drawn.await(5, java.util.concurrent.TimeUnit.SECONDS))
         }
 
         /**
@@ -556,8 +571,22 @@ class GestureJourneyTest {
     }
 
     @Test
+    fun iframeScroll_nativeWebViewBaseline() {
+        verifyIframeScroller(archEnabled = false)
+    }
+
+    @Test
     fun iframeScroll_preservesNativeWebViewTouch() {
+        verifyIframeScroller(archEnabled = true)
+    }
+
+    private fun verifyIframeScroller(archEnabled: Boolean) {
+        // Use independent activities/processes for the control and Arch tests.
+        // This also avoids reloading an opaque history URL while the control's
+        // fling or compositor state is still active.
         val f = ScrollFixture()
+        if (!archEnabled) instrumentation.runOnMainSync { f.view.setOnTouchListener(null) }
+        val name = if (archEnabled) "iframe-arch" else "iframe-baseline"
         val body = """
             <iframe id="frame" style="display:block;width:100%;height:100%;border:0"
                 srcdoc="<!doctype html><meta name='viewport' content='width=device-width, initial-scale=1'>
@@ -570,26 +599,26 @@ class GestureJourneyTest {
                         });
                     </script>">
             </iframe>
+            <script>
+                window.outerEvents={touchstart:0,touchmove:0,touchend:0,touchcancel:0};
+                ['touchstart','touchmove','touchend','touchcancel'].forEach(function(type){
+                    document.addEventListener(type,function(){window.outerEvents[type]++;},{passive:true});
+                });
+            </script>
         """.trimIndent()
         val list = "document.getElementById('frame').contentDocument.getElementById('list')"
-        val diagnostics = "JSON.stringify(document.getElementById('frame').contentWindow.events)"
-        fun loadFrame(name: String) {
-            f.load(name, body)
-            awaitCondition("$name inner scroller ready") {
-                f.js("!!$list && $list.scrollHeight > $list.clientHeight") == "true"
-            }
+        val diagnostics = "JSON.stringify({frame:document.getElementById('frame').contentWindow.events," +
+            "outer:window.outerEvents,viewport:[innerWidth,innerHeight]," +
+            "rect:document.getElementById('frame').getBoundingClientRect().toJSON()})"
+        f.load(name, body)
+        awaitCondition("$name inner scroller ready") {
+            f.js("!!$list && $list.scrollHeight > $list.clientHeight") == "true"
         }
+        f.awaitVisualState()
 
-        // The fixture itself must first scroll through the same actual input
-        // path without the Arch listener. This separates a WebView/fixture
-        // failure from a gesture ownership regression.
-        instrumentation.runOnMainSync { f.view.setOnTouchListener(null) }
-        loadFrame("iframe-baseline")
-        f.checkScrollable("iframe baseline", "$list.scrollTop", null, viaWindow = true, diagnostics = diagnostics)
-
-        instrumentation.runOnMainSync { f.activity.installPageGestures(f.view) }
-        loadFrame("iframe-arch")
-        f.checkScrollable("iframe Arch", "$list.scrollTop", null, viaWindow = true, diagnostics = diagnostics)
+        // Use the identical real input path in both tests and require actual
+        // scrollTop progression. The baseline must pass independently.
+        f.checkScrollable(name, "$list.scrollTop", null, viaWindow = true, diagnostics = diagnostics)
     }
 
     @Test
