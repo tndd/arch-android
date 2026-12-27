@@ -185,6 +185,7 @@ internal fun SettingsController.refreshQuickSheet() {
     })
 
     val gearBtn = FrameLayout(activity).apply {
+        contentDescription = "すべての設定"
         background = activity.rounded(cardSurfaceColor(0x70), 11)
         layoutParams = LinearLayout.LayoutParams(activity.dp(36), activity.dp(36))
         setOnClickListener { showDetailedSettings() }

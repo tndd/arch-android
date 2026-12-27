@@ -1154,24 +1154,22 @@ class GestureJourneyTest {
     @Test
     fun settingsShowsInstalledBuildIdentity() {
         val ctx = instrumentation.targetContext
-        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
-        val activity = instrumentation.startActivitySync(intent) as MainActivity
-        awaitState("seed state written", 30_000) { true }
+        resetAndLaunch()
+        openSidebar()
+        awaitObject("site controls") { device.findObject(By.desc("サイト設定")) }.click()
+        awaitObject("detailed settings") { device.findObject(By.desc("すべての設定")) }.click()
+        awaitObject("settings header") { device.findObject(By.text("設定")) }
         val installedPackage = ctx.packageManager.getPackageInfo(PKG, 0)
         val updatedAt = java.text.DateFormat.getDateTimeInstance(
             java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
         ).format(java.util.Date(installedPackage.lastUpdateTime))
-        instrumentation.runOnMainSync {
-            activity.settingsController.showDetailedSettings()
-            val body = activity.settingsController.detailBody
-            val footer = body.getChildAt(body.childCount - 1) as android.widget.TextView
-            assertEquals(
-                "arch ${installedPackage.versionName}\n端末での更新: $updatedAt",
-                footer.text.toString()
-            )
+        val expected = "arch ${installedPackage.versionName}\n端末での更新: $updatedAt"
+        val scroll = awaitObject("settings list") {
+            device.findObject(By.clazz(android.widget.ScrollView::class.java).hasDescendant(By.text("表示")))
         }
+        scroll.scrollUntil(androidx.test.uiautomator.Direction.DOWN, Until.hasObject(By.text(expected)))
+        val footer = awaitObject("installed build footer") { device.findObject(By.text(expected)) }
+        assertEquals(expected, footer.text)
     }
 
     // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------

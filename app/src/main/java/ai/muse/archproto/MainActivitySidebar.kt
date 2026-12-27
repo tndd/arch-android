@@ -107,6 +107,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     }
     addressRow.addView(addressEdit)
     addressRow.addView(SliderIconView(this, tile).apply {
+        contentDescription = "サイト設定"
         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
             rightMargin = dp(8)
         }

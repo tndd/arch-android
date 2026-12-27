@@ -155,7 +155,7 @@ cp "$WORK/base.apk" "$WORK/app.apk"
 # uninstallable on Android 14+ — fail the build instead of shipping it
 # (the v3 regression). set -e makes a failed grep stop the script.
 BADGING="$("$BT/aapt" dump badging "$OUT")"
-grep -Fq "versionName:'$VN'" <<<"$BADGING"
+grep -Fq "versionName='$VN'" <<<"$BADGING"
 grep -q "^sdkVersion:'26'$" <<<"$BADGING"
 grep -q "^targetSdkVersion:'34'$" <<<"$BADGING"
 # Gate (v12): the backup opt-out must survive into the finished APK —
