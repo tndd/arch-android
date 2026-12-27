@@ -553,6 +553,96 @@ class GestureJourneyTest {
     }
 
     @Test
+    fun nestedRealEdges_visiblyBounceAfterScrollProgress() {
+        // This oracle is intentionally independent of PageGesture modes or
+        // probe mask details. The old permanent inner suppression must fail
+        // on the visible displacement, not on a new implementation API.
+        val f = ScrollFixture()
+        f.load("nested-red-green", """<main class="list" id="list"><div style="height:400vh">Rows</div></main>""")
+        val list = "document.getElementById('list')"
+        val top = "$list.scrollTop"
+        val max = f.scrollTop("$list.scrollHeight - $list.clientHeight")
+        assertTrue("Fixture has real vertical scroll range", max > 200.0)
+
+        data class EdgeTrace(val minY: Float, val maxY: Float, val scrollAtRelease: Double)
+        fun drag(from: Float, to: Float): EdgeTrace {
+            val location = IntArray(2)
+            var width = 0
+            var height = 0
+            instrumentation.runOnMainSync {
+                f.view.getLocationOnScreen(location)
+                width = f.view.width
+                height = f.view.height
+            }
+            val downTime = SystemClock.uptimeMillis()
+            var minY = 0f
+            var maxY = 0f
+            fun event(action: Int, fraction: Float) {
+                val touch = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                    location[0] + width / 2f, location[1] + height * fraction, 0)
+                touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                try {
+                    assertTrue("real window input accepted", instrumentation.uiAutomation.injectInputEvent(touch, true))
+                } finally {
+                    touch.recycle()
+                }
+                if (action == MotionEvent.ACTION_MOVE) instrumentation.runOnMainSync {
+                    minY = minOf(minY, f.view.translationY)
+                    maxY = maxOf(maxY, f.view.translationY)
+                }
+            }
+            event(MotionEvent.ACTION_DOWN, from)
+            var atRelease = -1.0
+            try {
+                f.js("true")
+                for (i in 1..30) {
+                    event(MotionEvent.ACTION_MOVE, from + (to - from) * i / 30f)
+                    SystemClock.sleep(24)
+                }
+                atRelease = f.scrollTop(top)
+            } finally {
+                event(MotionEvent.ACTION_UP, to)
+            }
+            return EdgeTrace(minY, maxY, atRelease)
+        }
+
+        fun preposition(position: Double) {
+            var previous = -1.0
+            var stable = 0
+            awaitCondition("previous scroll settled before preposition") {
+                val current = f.scrollTop(top)
+                stable = if (previous >= 0 && kotlin.math.abs(previous - current) < 1.0) stable + 1 else 0
+                previous = current
+                stable >= 2
+            }
+            f.js("$top=$position; true")
+            awaitCondition("real inner scrollTop prepositioned") { kotlin.math.abs(f.scrollTop(top) - position) < 3.0 }
+            f.awaitVisualState()
+        }
+
+        val middle = drag(0.8f, 0.45f)
+        assertTrue("Real inner content progressed in the middle: $middle", middle.scrollAtRelease > 30.0)
+        assertTrue("The middle of a scroll must not shift the WebView: $middle",
+            maxOf(kotlin.math.abs(middle.minY), kotlin.math.abs(middle.maxY)) < density)
+        f.awaitSettled("middle scroll")
+
+        preposition(max - 50.0)
+        val bottom = drag(0.85f, 0.25f)
+        assertTrue("Same continuous drag actually reached the inner bottom: $bottom / $max",
+            max - bottom.scrollAtRelease < 3.0)
+        assertTrue("True inner bottom must visibly move the WebView upwards: $bottom",
+            bottom.minY < -4f * density)
+        f.awaitSettled("true inner bottom")
+
+        preposition(0.0)
+        val upper = drag(0.25f, 0.75f)
+        assertTrue("Actual inner top reached: $upper", upper.scrollAtRelease < 3.0)
+        assertTrue("True inner top must visibly move the WebView downwards: $upper",
+            upper.maxY > 4f * density)
+        f.awaitSettled("true inner top")
+    }
+
+    @Test
     fun nestedScroll_fullSwipesPreserveWebViewTouch() {
         val f = ScrollFixture()
         f.load("nested", """<main class="list" id="list"><div style="height:400vh">Rows</div></main>""")
