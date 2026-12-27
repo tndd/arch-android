@@ -584,7 +584,10 @@ class GestureJourneyTest {
             awaitScrollerIdle(list)
             // A fling may reach an edge after UP. Wait for its spring before repositioning.
             awaitSettled("previous fling before repositioning")
-            js("$list.scrollTop=$position; true")
+            // CSSOM rounds scrollHeight and clientHeight to integers, while scrollTop
+            // can be fractional. Let Chromium clamp to the actual end on high-DPI displays.
+            val target = if (position > 0 && position == maxScroll(list)) "$list.scrollHeight" else position.toString()
+            js("$list.scrollTop=$target; true")
             awaitCondition("scroller prepositioned at $position") {
                 kotlin.math.abs(scrollTop("$list.scrollTop") - position) < 3.0
             }
@@ -1175,11 +1178,16 @@ class GestureJourneyTest {
                 <div style="height:300vh">Rows</div>
             </main><div style="height:400vh">Outer content</div>
         """.trimIndent(), rootStationary = false)
-        f.putScrollTop(list, f.maxScroll(list))
+        val end = f.maxScroll(list)
+        assertTrue("inner list has a real range", end > 200)
+        f.putScrollTop(list, end)
+        val atBottom = f.scrollTop("$list.scrollTop")
+        assertEquals("inner list at end", end, atBottom, 1.0)
         val rootTop = "document.scrollingElement.scrollTop"
         val trace = f.swipe()
         f.assertNoVisualBounce("inner bottom while ancestor still scrolls", trace)
         f.assertScrollIncreased("root continues the inner chain", rootTop, 0.0)
+        assertEquals("inner position stays clamped", atBottom, f.scrollTop("$list.scrollTop"), 0.01)
     }
 
     @Test
