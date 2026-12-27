@@ -92,10 +92,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | ジョブ | 内容 |
 | :--- | :--- |
-| `build` | `./gradlew assembleDebug` で APK をビルド（共有 debug 鍵で署名） |
-| `smoke` | エミュレーター上でインストール・起動し、起動直後にクラッシュしないことを検証 |
-| `gestures` | UiAutomator によるジェスチャー E2E テスト（スワイプ・ドラッグ＆ドロップ・履歴・ストック操作）を実行 |
-| `release` | `build` / `smoke` 通過後に APK を GitHub Releases へ自動アップロード（PR 除く） |
+| `build` | Gradle で単体テストと両 APK のビルドを実行し、並行して API 34 エミュレーターを起動。インストール済みの SHA-256、起動、全計測テストの ID と JUnit 結果を検証 |
+| `release` | 全検証に合格した同一の署名済み APK だけを公開。PR では実行せず、古い main の実行は latest を上書きしない |
 
 > [!TIP]
 > Gradle デーモンを起動できない環境向けの予備パイプライン（`aapt2 → kotlinc → d8 → zipalign → apksigner`）として [manual-build.sh](manual-build.sh) も同梱しています。利用手順はスクリプト冒頭のコメントを参照してください。

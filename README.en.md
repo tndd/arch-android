@@ -92,10 +92,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Job | Description |
 | :--- | :--- |
-| `build` | Builds the APK with `./gradlew assembleDebug` (signed with the shared debug keystore) |
-| `smoke` | Installs and launches the APK on an emulator to verify it starts without crashing |
-| `gestures` | Runs UiAutomator end-to-end gesture tests (swipes, drag-and-drop, history, stock shelf) |
-| `release` | Uploads the verified APK to GitHub Releases after `build` and `smoke` pass (skipped on PRs) |
+| `build` | Runs unit tests and builds both APKs while the API 34 emulator boots. Verifies installed SHA-256 digests, startup, instrumentation IDs and JUnit results |
+| `release` | Publishes the same signed APK after all checks pass. PRs never publish and superseded main runs leave latest untouched |
 
 > [!TIP]
 > A fallback manual pipeline (`aapt2 → kotlinc → d8 → zipalign → apksigner`) is provided in [manual-build.sh](manual-build.sh) for environments where the Gradle daemon cannot start. See the script header for setup details.
