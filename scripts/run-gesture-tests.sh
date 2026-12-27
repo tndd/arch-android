@@ -13,6 +13,7 @@ TEST_CLASS="${PKG}.GestureJourneyTest"
 TEST_FILE="app/src/androidTest/java/ai/muse/archproto/GestureJourneyTest.kt"
 
 TESTS=(
+  nestedScroll_waitsForHitTest_evenDuringBounce
   pageSwipes_summonSidebar_and_newTabOnce
   tabDrag_reordersList
   tabDrag_ontoFavoritesGrid_registersFavorite_tabStays

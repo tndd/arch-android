@@ -312,6 +312,58 @@ class GestureJourneyTest {
         inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
     }
 
+    @Test
+    fun nestedScroll_waitsForHitTest_evenDuringBounce() {
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        awaitState("seed state written", 30_000) { true }
+        lateinit var view: ArchWebView
+        instrumentation.runOnMainSync {
+            view = ArchWebView(activity) { false }
+            activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
+            activity.installPageGestures(view)
+            view.settings.javaScriptEnabled = true
+            view.loadData("""
+                <!doctype html><meta name="viewport" content="width=device-width">
+                <style>html,body{margin:0;height:100%;overflow:hidden} main{height:100%;overflow:auto}</style>
+                <main><div style="height:400vh">Scrollable list</div></main>
+            """.trimIndent(), "text/html", "UTF-8")
+        }
+        val expected = PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN
+        val loaded = java.util.concurrent.CountDownLatch(1)
+        awaitCondition("nested list displayed with stationary root") {
+            instrumentation.runOnMainSync {
+                if (view.height > 0 && !view.canScrollVertically(1) && !activity.commandBarVisible) {
+                    view.evaluateJavascript(PageScrollProbe.buildProbeJs(0.5f, 0.75f)) { raw ->
+                        if (raw == expected.toString()) loaded.countDown()
+                    }
+                }
+            }
+            loaded.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        instrumentation.runOnMainSync {
+            // 同じUI処理内で送信し、高速な端末でもMOVEの前にJSの応答が届かないようにする。
+            for (offset in listOf(0f, -20f * density)) {
+                view.translationY = offset
+                val start = SystemClock.uptimeMillis() - 100
+                fun touch(action: Int, elapsed: Long, y: Float) {
+                    val event = MotionEvent.obtain(start, start + elapsed, action,
+                        view.width / 2f, view.height * y, 0)
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                touch(MotionEvent.ACTION_DOWN, 0, 0.75f)
+                touch(MotionEvent.ACTION_MOVE, 80, 0.5f)
+                val intercepted = view.isManualOverscrollActive()
+                touch(MotionEvent.ACTION_CANCEL, 100, 0.5f)
+                assertFalse("Intercepted before hit test, offset=$offset", intercepted)
+            }
+        }
+    }
+
     // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------
 
     @Test
@@ -858,7 +910,7 @@ class GestureJourneyTest {
 
     private fun createFolderFromHeader(name: String) {
         var addFolderItem: UiObject2? = null
-        repeat(3) {
+        for (attempt in 1..3) {
             val menuBtn = awaitObject("space menu button") { device.findObject(By.desc("スペースメニュー")) }
             menuBtn.click()
             val deadline = SystemClock.uptimeMillis() + 3_000L
@@ -867,7 +919,7 @@ class GestureJourneyTest {
                 if (addFolderItem != null) break
                 SystemClock.sleep(100)
             }
-            if (addFolderItem != null) return@repeat
+            if (addFolderItem != null) break
         }
         val menuChoice = addFolderItem ?: awaitObject("create folder menu item") {
             device.findObject(By.text("フォルダを作成"))
