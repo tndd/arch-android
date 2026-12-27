@@ -42,8 +42,7 @@ class BrowserStateTest {
         assertFalse(state.shouldOpenStartupNewTab(t0, isViewIntent = true, isColdStart = true, hasPriorSession = true))
     }
 
-    @Test
-    fun jsonRoundTrip_preservesFullBrowserStateAndOrderedIdentities() {
+    private fun fullFixture(): BrowserState {
         // Non-default values and deliberately non-sorted IDs make lost fields,
         // sorting, and accidental URL-based deduplication observable.
         val work = SpaceData(
@@ -81,7 +80,7 @@ class BrowserStateTest {
                 TabData(302L, NEW_TAB_URL, NEW_TAB_TITLE)
             )
         )
-        val original = BrowserState(
+        return BrowserState(
             spaces = mutableListOf(work, personal),
             currentSpaceId = 10L,
             adBlock = false, darkMode = true, backgroundPlayback = false,
@@ -106,11 +105,39 @@ class BrowserStateTest {
             ),
             idSeq = 1000L
         )
+    }
 
-        // Read a fresh JSON object, as StateStore does on disk. Compare model
-        // fields rather than two outputs of the serializer, which could both
-        // omit the same field and still give a misleading green result.
-        val restored = BrowserState.fromJson(JSONObject(original.toJson().toString()))
+    @Test
+    fun jsonRoundTrip_preservesFullBrowserStateAndOrderedIdentities() {
+        // Separate object graphs, so even a destructive serializer cannot change the oracle.
+        val expected = fullFixture()
+        val source = fullFixture()
+        val serialized = source.toJson().toString()
+        assertFullState(expected, source)
+        assertFullState(expected, BrowserState.fromJson(JSONObject(serialized)))
+    }
+
+    @Test
+    fun missingFieldsFailTheSameRoundTripChecks() {
+        val expected = fullFixture()
+        fun omit(label: String, remove: (JSONObject) -> Any?) {
+            val json = fullFixture().toJson()
+            assertNotNull(remove(json))
+            val actual = BrowserState.fromJson(json)
+            assertNotNull(actual)
+            val failure = org.junit.Assert.assertThrows(AssertionError::class.java) {
+                assertFullState(expected, actual)
+            }
+            assertTrue(failure.message, failure.message.orEmpty().contains(label))
+        }
+        omit("tab 201 custom title") {
+            it.getJSONArray("spaces").getJSONObject(0).getJSONArray("tabs").getJSONObject(0).remove("customTitle")
+        }
+        omit("favorite 902 current title") { it.getJSONArray("favorites").getJSONObject(0).remove("currentTitle") }
+        omit("ordered archive records") { it.remove("archive") }
+    }
+
+    private fun assertFullState(original: BrowserState, restored: BrowserState?) {
         assertNotNull(restored)
         restored!!
         assertEquals(168, restored.autoCloseHours)
@@ -129,7 +156,7 @@ class BrowserStateTest {
         assertEquals(302L, restored.currentSpace().activeTab()?.id)
         assertEquals(902L, restored.activeFavoriteTabId)
         assertEquals("https://library.example/entry/7", restored.activeDisplayUrl())
-        assertEquals("Entry 7", restored.activeDisplayTitle())
+        assertEquals("favorite 902 current title", "Entry 7", restored.activeDisplayTitle())
 
         assertEquals("spaces and order", listOf(30L, 10L), restored.spaces.map { it.id })
         original.spaces.zip(restored.spaces).forEach { (expected, actual) ->

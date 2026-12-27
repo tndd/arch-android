@@ -21,6 +21,11 @@ internal class ArchWebView(
 ) : WebView(context) {
 
     var onEdgeOverscroll: ((impactSpeedPxPerSec: Float, atBottom: Boolean) -> Unit)? = null
+    /** Only the portion of a native delta outside its scroll range. */
+    var onResidualOverscroll: ((deltaYPx: Int) -> Unit)? = null
+    /** Optional instrumentation observer for actual JS bridge calls. */
+    var onScrollProbeEvaluation: (() -> Unit)? = null
+    var onScrollEdgeDiagnostic: ((String) -> Unit)? = null
     var isManualOverscrollActive: () -> Boolean = { false }
     var cancelOverscroll: (() -> Unit)? = null
 
@@ -31,10 +36,10 @@ internal class ArchWebView(
     // Signed fling velocity captured at touch release (converted to scroll direction: -fingerVy).
     private var pendingFlingScrollVelocity = 0f
     private var pendingFlingTimeMs = 0L
-    private var allowRootMomentumBounce = false
+    private var allowMomentumBounce = false
 
-    fun recordTouchReleaseVelocity(fingerVelocityYPxPerSec: Float, knownRoot: Boolean) {
-        allowRootMomentumBounce = knownRoot
+    fun recordTouchReleaseVelocity(fingerVelocityYPxPerSec: Float, verticalRelease: Boolean) {
+        allowMomentumBounce = verticalRelease
         // Finger moving down (+vy) scrolls content upward (-scrollVelocity) toward top edge.
         pendingFlingScrollVelocity = -fingerVelocityYPxPerSec
         pendingFlingTimeMs = SystemClock.uptimeMillis()
@@ -45,7 +50,7 @@ internal class ArchWebView(
         lastScrollTimeMs = 0L
         pendingFlingScrollVelocity = 0f
         pendingFlingTimeMs = 0L
-        allowRootMomentumBounce = false
+        allowMomentumBounce = false
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
@@ -91,29 +96,35 @@ internal class ArchWebView(
             deltaX, deltaY, scrollX, scrollY,
             scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent
         )
-        // Fire a soft critically-damped bounce when momentum scrolling hits top/bottom edge.
-        if (!isTouchEvent && allowRootMomentumBounce && !isManualOverscrollActive() && deltaY != 0) {
-            val hitTop = deltaY < 0 && scrollY <= 0
-            val hitBottom = deltaY > 0 && scrollY >= scrollRangeY && scrollRangeY > 0
-            if (hitTop || hitBottom) {
-                val now = SystemClock.uptimeMillis()
-                val trackedSpeed = if (now - lastScrollTimeMs <= 160L && scrollVelocityPxPerSec * deltaY > 0f) {
+        // Chromium calls overScrollBy for in-range scrolls as well. Use only
+        // the actually out-of-range portion, including a zero-range root after
+        // an inner scroll chain has exhausted its movement.
+        val residual = unconsumedScrollDelta(scrollY, deltaY, scrollRangeY)
+        if (residual != 0) {
+            onResidualOverscroll?.invoke(residual)
+        }
+        // A recent released vertical gesture may create a native edge impact
+        // even when its scroll owner was an inner or opaque frame.
+        if (!isTouchEvent && allowMomentumBounce && !isManualOverscrollActive() &&
+            residual != 0 && pendingFlingScrollVelocity * residual > 0f) {
+            val now = SystemClock.uptimeMillis()
+            if (now - pendingFlingTimeMs <= 1_800L) {
+                val trackedSpeed = if (now - lastScrollTimeMs <= 160L && scrollVelocityPxPerSec * residual > 0f) {
                     abs(scrollVelocityPxPerSec)
                 } else {
                     0f
                 }
-                val flingSpeed = if (now - pendingFlingTimeMs <= 220L && pendingFlingScrollVelocity * deltaY > 0f) {
+                val flingSpeed = if (now - pendingFlingTimeMs <= 220L) {
                     abs(pendingFlingScrollVelocity) * 0.85f
                 } else {
                     0f
                 }
-                val frameEstSpeed = abs(deltaY) * 60f
+                val frameEstSpeed = abs(residual.toFloat()) * 60f
                 val impactSpeed = maxOf(trackedSpeed, flingSpeed, frameEstSpeed)
-                // Consume tracked momentum so subsequent decaying frames of the same fling don't re-fire.
                 scrollVelocityPxPerSec = 0f
                 pendingFlingScrollVelocity = 0f
-                allowRootMomentumBounce = false
-                onEdgeOverscroll?.invoke(impactSpeed, hitBottom)
+                allowMomentumBounce = false
+                onEdgeOverscroll?.invoke(impactSpeed, residual > 0)
             }
         }
         return result

@@ -92,10 +92,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 任务 | 说明 |
 | :--- | :--- |
-| `build` | 使用 `./gradlew assembleDebug` 构建 APK（使用共享 debug 密钥签名） |
-| `smoke` | 在模拟器上安装并启动 APK，验证启动阶段无崩溃 |
-| `gestures` | 运行 UiAutomator 端到端手势测试（滑动、拖放、历史记录、Stock 栏操作） |
-| `release` | 在 `build` 与 `smoke` 通过后自动上传 APK 到 GitHub Releases（PR 不触发） |
+| `build` | 启动 API 34 模拟器的同时运行单元测试并构建两个 APK。检查已安装包的 SHA-256、应用启动、所有仪器测试的 ID 和 JUnit 结果 |
+| `release` | 所有验证通过后才发布同一个签名 APK。PR 不触发发布，过时的 main 构建不会覆盖 latest |
 
 > [!TIP]
 > 对于无法启动 Gradle 守护进程的环境，仓库内还保留了备用手动构建脚本 [manual-build.sh](manual-build.sh)（`aapt2 → kotlinc → d8 → zipalign → apksigner`），详见脚本顶部注释。
