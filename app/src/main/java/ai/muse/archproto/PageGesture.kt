@@ -37,6 +37,7 @@ internal class PageGesture(
     private var refreshThreshold = trigger + if (wasHolding) 32 * density else 0f
 
     val hasPendingProbe get() = probePending
+    val hasKnownInnerOwner get() = PageScrollProbe.hasInnerRange(snapshot?.mask)
     val overscrolling get() = mode == PageSwipeMode.PULL_TO_REFRESH ||
         mode == PageSwipeMode.OVERSCROLL_TOP || mode == PageSwipeMode.OVERSCROLL_BOTTOM
     // Both visual edges are passive. Only actual root pull-to-refresh owns touch.
@@ -152,7 +153,7 @@ internal class PageGesture(
         // not change its scroll owner. Do not give an empty dynamic list or
         // a framed/script-owned touch root-refresh ownership.
         val rootOwner = PageScrollProbe.isKnownRoot(mask) ||
-            (PageScrollProbe.isPotentialWrapperOnly(mask) && !page.atBottom)
+            (PageScrollProbe.isPotentialWrapperOnly(mask) && confirmedFromMove && !page.atBottom)
         return if (page.atTop && refreshEligible && confirmedScrollY == page.scrollY &&
             rootOwner && PageScrollProbe.allowsOverscroll(mask, PageScrollProbe.FLAG_CAN_SCROLL_UP)
         ) PageSwipeMode.PULL_TO_REFRESH else PageSwipeMode.OVERSCROLL_TOP

@@ -877,13 +877,17 @@ class GestureJourneyTest {
         }
         if (residuals.get() > 0) {
             assertTrue("Observed native residual at opaque real edge must visibly bounce: $trace / $minY", minY < -4 * density)
-            android.util.Log.i("ArchEdgeTest", "Opaque fixture: native residual observed, visible bounce proved")
+            instrumentation.sendStatus(100, android.os.Bundle().apply {
+                putString("stream", "Opaque frame: native residual observed, visible bounce proved")
+            })
         } else {
             // No native residual and no DOM access means the browser has not
             // exposed the edge. Do not invent evidence or steal a gesture.
             f.assertNoVisualBounce("opaque edge without native residual", trace)
             assertTrue("No guessed residual animation", minY > -density)
-            android.util.Log.i("ArchEdgeTest", "Opaque fixture: no native residual exposed; true-edge bounce not proven")
+            instrumentation.sendStatus(100, android.os.Bundle().apply {
+                putString("stream", "Opaque frame: no native residual exposed; true-edge bounce not proven")
+            })
         }
         f.awaitSettled("opaque frame")
     }
@@ -910,18 +914,62 @@ class GestureJourneyTest {
         val oldEnd = f.maxScroll(list)
         f.putScrollTop(list, oldEnd)
         var grewDuringBounce = false
+        var resumedBeforeUp = false
         val edge = f.swipe(0.85f, 0.15f, steps = 32, stepDelayMs = 24L, onMove = { y, _ ->
             if (y < -4 * density && !grewDuringBounce) {
                 assertEquals("true", f.js("document.getElementById('rows').style.height='800vh'; " +
                     "$list.scrollHeight > $oldEnd + $list.clientHeight"))
                 grewDuringBounce = true
+            } else if (grewDuringBounce && kotlin.math.abs(y) < density && f.scrollTop(top) > oldEnd + 30.0) {
+                resumedBeforeUp = true
             }
         })
         assertTrue("A genuine edge was reached before growth: $edge", grewDuringBounce && edge.minY < -4 * density)
+        assertTrue("Growth resumed actual scroll and removed visual displacement before UP", resumedBeforeUp)
         awaitCondition("growth released the bounce and continued native scrolling") {
             f.scrollTop(top) > oldEnd + 30.0
         }
         f.awaitSettled("list growth")
+    }
+
+    @Test
+    fun emptyInnerGrowingInsideRoot_doesNotStealTouchForRefresh() {
+        val f = ScrollFixture()
+        val list = "document.getElementById('list')"
+        f.load("growth-inside-root", """
+            <style>html,body{height:auto;overflow:visible}</style>
+            <main id="list" style="height:100vh;overflow-y:auto">
+                <div id="rows" style="height:100%">Rows</div>
+            </main><div style="height:400vh">Root rows</div>
+            <script>
+                var list=document.getElementById('list'), lastY=0;
+                window.fixtureEnds=0; window.fixtureCancels=0;
+                list.addEventListener('touchstart',function(e){lastY=e.touches[0].clientY;});
+                list.addEventListener('touchmove',function(e){
+                    var y=e.touches[0].clientY;
+                    list.scrollTop+=lastY-y;
+                    lastY=y;
+                    e.preventDefault();
+                },{passive:false});
+                list.addEventListener('touchend',function(){window.fixtureEnds++;});
+                list.addEventListener('touchcancel',function(){window.fixtureCancels++;});
+            </script>
+        """.trimIndent(), rootStationary = false)
+        assertEquals("Initially empty potential inner, but root has room",
+            PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN,
+            PageScrollProbe.parseMask(f.js(PageScrollProbe.buildProbeJs(0.5f, 0.2f))))
+        var movedBeforeUp = false
+        val trace = f.swipe(0.2f, 0.75f, steps = 28, stepDelayMs = 24L,
+            onMove = { y, _ ->
+                if (f.scrollTop("$list.scrollTop") in 0.0..480.0 && kotlin.math.abs(y) < density) movedBeforeUp = true
+            }, afterDown = {
+                assertEquals("true", f.js("document.getElementById('rows').style.height='400vh'; $list.scrollTop=600; $list.scrollTop>=590"))
+            })
+        assertTrue("Expanded inner must scroll during the original touch", movedBeforeUp)
+        awaitCondition("Original touch ended normally") { f.js("window.fixtureEnds") == "1" }
+        assertEquals("Growing inner must not be cancelled as root refresh", "0", f.js("window.fixtureCancels"))
+        assertEquals("The underlying root was not reloaded", "true", f.js("document.body.dataset.fixture === 'growth-inside-root'"))
+        f.awaitSettled("growth in root")
     }
 
     @Test
@@ -1041,7 +1089,9 @@ class GestureJourneyTest {
         val atIdle = calls.get()
         SystemClock.sleep(400)
         assertEquals("No additional probe while idle after root gesture", atIdle, calls.get())
-        android.util.Log.i("ArchEdgeTest", "Probe bridge calls for 30 MOVEs: inner=$innerCalls root=$rootCalls; idle=0")
+        instrumentation.sendStatus(100, android.os.Bundle().apply {
+            putString("stream", "Probe bridge calls for 30 MOVEs: inner=$innerCalls root=$rootCalls; idle=0")
+        })
     }
 
     @Test
@@ -1055,12 +1105,21 @@ class GestureJourneyTest {
         """.trimIndent())
         val max = f.maxScroll(list)
         val height = f.scrollTop("$list.clientHeight")
-        // A real fast swipe far from both ends must not trigger a delayed
-        // false momentum bounce. Observe frames, not only the touch callback.
-        val middle = f.swipe(0.75f, 0.55f, steps = 5, stepDelayMs = 8L)
+        val diagnostics = java.util.Collections.synchronizedList(mutableListOf<String>())
+        instrumentation.runOnMainSync {
+            f.view.onScrollEdgeDiagnostic = { diagnostics.add(it) }
+        }
+        // The same real window input is used away from the edge and near it.
+        // Measure normal drag travel and post-UP inertia rather than guessing
+        // a velocity or how far this WebView/emulator will fling.
+        var middleMove = 0
+        var middleReleaseTop = -1.0
+        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
+            if (++middleMove == 6) middleReleaseTop = f.scrollTop("$list.scrollTop")
+        })
         f.assertNoVisualBounce("inner fling in middle during touch", middle)
         var middleDisplacement = 0f
-        val middleDeadline = SystemClock.uptimeMillis() + 550L
+        val middleDeadline = SystemClock.uptimeMillis() + 2_000L
         while (SystemClock.uptimeMillis() < middleDeadline) {
             instrumentation.runOnMainSync { middleDisplacement = maxOf(middleDisplacement, kotlin.math.abs(f.view.translationY)) }
             SystemClock.sleep(16)
@@ -1069,11 +1128,24 @@ class GestureJourneyTest {
         assertTrue("Middle fling really scrolled and did not reach either edge: $middleTop / $max",
             middleTop > 30.0 && middleTop < max - 30.0)
         assertTrue("No delayed middle fling bounce: $middleDisplacement", middleDisplacement < density)
-        f.putScrollTop(list, max - height * 0.36)
-        // This touch travels only 25% of the viewport; inertia has to reach
-        // the edge after UP. CSS containment also exercises the DOM fallback.
-        val drag = f.swipe(0.75f, 0.50f, steps = 5, stepDelayMs = 8L)
+        assertTrue("Control gesture must show actual native post-UP inertia: before=$middleReleaseTop after=$middleTop ($diagnostics)",
+            middleReleaseTop > 30.0 && middleTop > middleReleaseTop + 15.0)
+        // Choose a distance strictly between measured drag and final coast:
+        // the second physical swipe should stop before the true edge during
+        // touch but reach it after UP. No JS scroll writes during the fling.
+        val remaining = middleReleaseTop + (middleTop - middleReleaseTop) * 0.45
+        assertTrue("Adequate calibrated scroll distance: $remaining", remaining < max - height)
+        f.putScrollTop(list, max - remaining)
+        diagnostics.clear()
+        // CSS containment exercises the DOM fallback instead of root range.
+        var lastMove = 0
+        var preReleaseTop = -1.0
+        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
+            if (++lastMove == 6) preReleaseTop = f.scrollTop("$list.scrollTop")
+        })
         f.assertNoVisualBounce("inner fling before release", drag)
+        assertTrue("Still short of the actual edge on last MOVE: $preReleaseTop / $max",
+            preReleaseTop > max - remaining + 30.0 && preReleaseTop < max - 3.0)
         var minY = 0f
         val deadline = SystemClock.uptimeMillis() + 2_100L
         while (SystemClock.uptimeMillis() < deadline) {
@@ -1086,10 +1158,10 @@ class GestureJourneyTest {
             }
             SystemClock.sleep(16)
         }
-        assertTrue("True inner fling edge must visibly bounce: minY=$minY", minY < -4 * density)
-        awaitCondition("inner fling arrived at the real bottom") {
-            f.maxScroll(list) - f.scrollTop("$list.scrollTop") < 3.0
-        }
+        val finalTop = f.scrollTop("$list.scrollTop")
+        val detail = "drag release=$preReleaseTop, final=$finalTop, max=$max, translation=$minY, probe=$diagnostics"
+        assertTrue("Actual native fling must reach the real inner bottom: $detail", finalTop >= 0.0 && max - finalTop in -1.0..3.0)
+        assertTrue("True inner fling edge must visibly bounce: $detail", minY < -4 * density)
         f.awaitSettled("inner momentum")
     }
 
@@ -1112,12 +1184,23 @@ class GestureJourneyTest {
 
     @Test
     fun rootPullRefresh_armedPullReloadsExactlyOnce() {
+        verifyRootRefresh(wrapped = false)
+    }
+
+    @Test
+    fun wrappedRootPullRefresh_armedPullReloadsExactlyOnce() {
+        verifyRootRefresh(wrapped = true)
+    }
+
+    private fun verifyRootRefresh(wrapped: Boolean) {
         val f = ScrollFixture()
         val url = "https://root-refresh-fixture.invalid/visit"
         val starts = java.util.concurrent.atomic.AtomicInteger()
         val requests = java.util.concurrent.atomic.AtomicInteger()
+        val rows = """<div id="root-fixture" style="height:400vh">Rows</div>"""
+        val contents = if (wrapped) """<arch-shell style="display:block"><div style="overflow-x:auto">$rows</div></arch-shell>""" else rows
         val html = """<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
-            <body style="margin:0"><div id="root-fixture" style="height:400vh">Rows</div></body>"""
+            <body style="margin:0">$contents</body>"""
         instrumentation.runOnMainSync {
             f.view.webViewClient = object : android.webkit.WebViewClient() {
                 override fun shouldInterceptRequest(view: android.webkit.WebView,

@@ -25,6 +25,7 @@ internal class ArchWebView(
     var onResidualOverscroll: ((deltaYPx: Int) -> Unit)? = null
     /** Optional instrumentation observer for actual JS bridge calls. */
     var onScrollProbeEvaluation: (() -> Unit)? = null
+    var onScrollEdgeDiagnostic: ((String) -> Unit)? = null
     var isManualOverscrollActive: () -> Boolean = { false }
     var cancelOverscroll: (() -> Unit)? = null
 
