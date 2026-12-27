@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     outputs:
       apk_version: ${{ steps.apk_identity.outputs.version_name }}
       apk_sha256: ${{ steps.apk_identity.outputs.apk_sha256 }}
@@ -48,93 +48,11 @@ jobs:
           else
             echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set; the APK will be signed with the runner's default debug key and will NOT be overwrite-installable over manual builds."
           fi
-      # Build the app and test APK in the same checkout, with the same signing
-      # configuration. Retry only transient Maven HTTP 429 resolution errors;
-      # failed compilation or unit tests are immediate failures.
-      - name: Build debug APKs and run unit tests
+
+      - name: Start Gradle build and unit tests alongside emulator setup
         run: |
-          set -euo pipefail
-          LOG="$RUNNER_TEMP/gradle-build.log"
-          for i in 1 2 3; do
-            if ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace 2>&1 | tee "$LOG"; then
-              exit 0
-            fi
-            if [ "$i" -eq 3 ] || ! grep -Eqi 'Could not (GET|HEAD).*Received status code 429' "$LOG"; then
-              exit 1
-            fi
-            echo "Maven dependency resolution returned HTTP 429; retrying in 30 seconds"
-            sleep 30
-          done
-          exit 1
-
-      # Read the version from the built APK itself, not from Gradle's source.
-      # checkout uses the merge commit on PRs and the pushed commit on main.
-      - name: Verify APK build identity
-        id: apk_identity
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk)"
-          VERSION_NAME="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")"
-          if [[ "$VERSION_NAME" != *" (${GITHUB_SHA::7})" ]]; then
-            echo "::error::APK version '$VERSION_NAME' does not identify commit $GITHUB_SHA"
-            exit 1
-          fi
-          echo "Verified APK version: $VERSION_NAME"
-          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$TEST_APK"
-          APP_SHA="$(sha256sum "$APK" | cut -d ' ' -f1)"
-          TEST_SHA="$(sha256sum "$TEST_APK" | cut -d ' ' -f1)"
-          echo "App APK SHA256: $APP_SHA"
-          echo "Test APK SHA256: $TEST_SHA"
-          echo "apk_sha256=$APP_SHA" >> "$GITHUB_OUTPUT"
-          echo "test_apk_sha256=$TEST_SHA" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: arch-proto-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: arch-proto-debug-androidtest-apk
-          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          if-no-files-found: error
-
-  # Run both the v11 startup crash check and all gesture journeys against
-  # the exact APK produced (and signed) by build, on ONE API 34 emulator.
-  # No Gradle rebuild here. Every gesture keeps the same pm-clear isolation.
-  gestures:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: arch-proto-debug-apk
-          path: apk
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: arch-proto-debug-androidtest-apk
-          path: test-apk
-
-      - name: Verify tested APK identity
-        env:
-          EXPECTED_APP_SHA: ${{ needs.build.outputs.apk_sha256 }}
-          EXPECTED_TEST_SHA: ${{ needs.build.outputs.test_apk_sha256 }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          printf '%s  %s\n' "$EXPECTED_APP_SHA" apk/app-debug.apk | sha256sum --check --strict
-          printf '%s  %s\n' "$EXPECTED_TEST_SHA" test-apk/app-debug-androidTest.apk | sha256sum --check --strict
           mkdir -p /tmp/gt
+          nohup bash scripts/ci-build.sh </dev/null >"$RUNNER_TEMP/ci-build.log" 2>&1 &
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -148,25 +66,35 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run startup smoke and all gesture tests on one emulator
+      - name: Boot emulator, verify APKs and run startup and instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
           disable-animations: true
-          # This action executes each line independently using sh -c.
-          # Keep the v11 launch-survival checks before instrumentation.
-          script: |
-            adb install -r apk/app-debug.apk
-            adb logcat -c
-            adb shell am start -W -n ai.muse.archproto/.MainActivity
-            sleep 10
-            adb logcat -d > /tmp/gt/startup-logcat.txt
-            adb shell pidof ai.muse.archproto
-            ! grep -Fq "Process: ai.muse.archproto" /tmp/gt/startup-logcat.txt
-            adb shell settings put global animator_duration_scale 1.0
-            adb install -r test-apk/app-debug-androidTest.apk
-            bash scripts/run-gesture-tests.sh /tmp/gt
+          script: bash scripts/ci-device.sh
+
+      - name: Show build log
+        if: always()
+        run: cat "$RUNNER_TEMP/ci-build.log"
+
+      - name: Confirm tested APKs before upload
+        id: apk_identity
+        run: |
+          sha256sum --check --strict "$RUNNER_TEMP/apks.sha256"
+          cat "$RUNNER_TEMP/apk.outputs" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch-proto-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch-proto-debug-androidtest-apk
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
 
       - name: Upload test logs and failure diagnostics
         if: always()
@@ -181,7 +109,7 @@ jobs:
   # - Push to main / manual dispatch updates the rolling `latest` prerelease.
   # - Push of a `v*` tag creates or updates a release for that tag.
   release:
-    needs: [build, gestures]
+    needs: build
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
