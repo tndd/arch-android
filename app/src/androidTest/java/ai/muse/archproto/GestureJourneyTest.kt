@@ -1005,8 +1005,14 @@ class GestureJourneyTest {
         awaitCondition("scripted list received touchend") { f.js("window.endCount") == "1" }
         val list = "document.getElementById('list')"
         f.putScrollTop(list, f.maxScroll(list))
+        val observations = mutableListOf<String>()
+        instrumentation.runOnMainSync {
+            f.view.onScrollEdgeDiagnostic = { observations.add(it) }
+        }
         val edge = f.swipe()
-        assertTrue("script-owned real bottom must visibly bounce: $edge", edge.minY < -4 * density)
+        val detail = f.js("[list.scrollTop,list.scrollHeight,list.clientHeight,endCount,cancelCount]")
+        assertTrue("script-owned real bottom must visibly bounce: $edge DOM=$detail $observations",
+            edge.minY < -4 * density)
         awaitCondition("script-owned edge receives touchend") { f.js("window.endCount") == "2" }
         assertEquals("Visual edges never cancel scripted touch", "0", f.js("window.cancelCount"))
         f.awaitSettled("script-owned bottom")
