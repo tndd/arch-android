@@ -43,30 +43,213 @@ class BrowserStateTest {
     }
 
     @Test
-    fun jsonRoundTrip_preservesAutoCloseAndTabs() {
-        val original = BrowserState.defaults().apply {
-            autoCloseHours = 168
-            startupNewTabMinutes = 60
-            lastPausedAt = 1_700_000_123_456L
-            adBlock = false
-            darkMode = true
-            textZoom = 120
-            searchEngine = "kagi"
-            desktopMode = true
-        }
-        val restored = BrowserState.fromJson(original.toJson())
+    fun jsonRoundTrip_preservesFullBrowserStateAndOrderedIdentities() {
+        // Non-default values and deliberately non-sorted IDs make lost fields,
+        // sorting, and accidental URL-based deduplication observable.
+        val work = SpaceData(
+            id = 30L, name = "Research", color = 0xFF234567.toInt(),
+            activeTabId = 205L,
+            folders = mutableListOf(
+                FolderData(119L, "Stock", expanded = false, pinned = true, color = 0xFF789ABC.toInt()),
+                FolderData(110L, "Flow", expanded = true, pinned = false, color = 0xFFABCDEF.toInt())
+            ),
+            tabs = mutableListOf(
+                TabData(
+                    id = 201L, url = "https://research.example/articles/42?mode=full#notes",
+                    title = "Article 42", pinned = true, folderId = 119L,
+                    lastActiveTime = 1_700_000_100_001L, customTitle = "Reading",
+                    pinnedUrl = "https://research.example/", pinnedTitle = "Research home"
+                ),
+                TabData(
+                    id = 205L, url = "https://shared.example/same", title = "First copy",
+                    folderId = 110L, lastActiveTime = 1_700_000_100_002L
+                ),
+                TabData(
+                    id = 204L, url = "https://shared.example/same", title = "Second copy",
+                    lastActiveTime = 1_700_000_100_003L, customTitle = "Keep both"
+                )
+            )
+        )
+        val personal = SpaceData(
+            id = 10L, name = "Personal", color = 0xFF654321.toInt(),
+            activeTabId = 302L,
+            folders = mutableListOf(
+                FolderData(120L, "Later", expanded = false, pinned = false, color = 0xFF567890.toInt())
+            ),
+            tabs = mutableListOf(
+                TabData(301L, "https://personal.example/home", "Home", folderId = 120L),
+                TabData(302L, NEW_TAB_URL, NEW_TAB_TITLE)
+            )
+        )
+        val original = BrowserState(
+            spaces = mutableListOf(work, personal),
+            currentSpaceId = 10L,
+            adBlock = false, darkMode = true, backgroundPlayback = false,
+            rightEdgeForwardGesture = false, autoCloseHours = 168,
+            startupNewTabMinutes = 60, lastPausedAt = 1_700_000_123_456L,
+            textZoom = 120, domainTextZooms = mutableMapOf("research.example" to 140),
+            domainDesktopModes = mutableMapOf("personal.example" to false),
+            searchEngine = "kagi", desktopMode = true,
+            favorites = mutableListOf(
+                FavoriteData("Library", "https://library.example/", 902L,
+                    "https://library.example/entry/7", "Entry 7"),
+                FavoriteData("Mail", "https://mail.example/", 901L)
+            ),
+            activeFavoriteTabId = 902L,
+            history = mutableListOf(
+                HistoryEntry("Recent", "https://history.example/2", 1_700_000_123_000L),
+                HistoryEntry("Earlier", "https://history.example/1", 1_700_000_122_000L)
+            ),
+            archive = mutableListOf(
+                ArchiveEntry("Archived B", "https://archive.example/b", 1_700_000_120_000L),
+                ArchiveEntry("Archived A", "https://archive.example/a", 1_700_000_110_000L)
+            ),
+            idSeq = 1000L
+        )
+
+        // Read a fresh JSON object, as StateStore does on disk. Compare model
+        // fields rather than two outputs of the serializer, which could both
+        // omit the same field and still give a misleading green result.
+        val restored = BrowserState.fromJson(JSONObject(original.toJson().toString()))
         assertNotNull(restored)
         restored!!
         assertEquals(168, restored.autoCloseHours)
         assertEquals(60, restored.startupNewTabMinutes)
         assertEquals(1_700_000_123_456L, restored.lastPausedAt)
-        assertEquals(false, restored.adBlock)
-        assertEquals(true, restored.darkMode)
+        assertFalse(restored.adBlock)
+        assertTrue(restored.darkMode)
+        assertFalse(restored.backgroundPlayback)
+        assertFalse(restored.rightEdgeForwardGesture)
         assertEquals(120, restored.textZoom)
+        assertEquals(mapOf("research.example" to 140), restored.domainTextZooms)
+        assertEquals(mapOf("personal.example" to false), restored.domainDesktopModes)
         assertEquals("kagi", restored.searchEngine)
-        assertEquals(true, restored.desktopMode)
-        assertEquals(original.spaces.size, restored.spaces.size)
-        assertEquals(original.favorites.size, restored.favorites.size)
+        assertTrue(restored.desktopMode)
+        assertEquals(10L, restored.currentSpaceId)
+        assertEquals(302L, restored.currentSpace().activeTab()?.id)
+        assertEquals(902L, restored.activeFavoriteTabId)
+        assertEquals("https://library.example/entry/7", restored.activeDisplayUrl())
+        assertEquals("Entry 7", restored.activeDisplayTitle())
+
+        assertEquals("spaces and order", listOf(30L, 10L), restored.spaces.map { it.id })
+        original.spaces.zip(restored.spaces).forEach { (expected, actual) ->
+            val spaceLabel = "space ${expected.id}"
+            assertEquals("$spaceLabel name", expected.name, actual.name)
+            assertEquals("$spaceLabel color", expected.color, actual.color)
+            assertEquals("$spaceLabel active tab", expected.activeTabId, actual.activeTabId)
+            assertEquals("$spaceLabel ordered folders",
+                expected.folders.map { it.id }, actual.folders.map { it.id })
+            expected.folders.zip(actual.folders).forEach { (e, a) ->
+                val label = "$spaceLabel folder ${e.id}"
+                assertEquals("$label name", e.name, a.name)
+                assertEquals("$label expanded", e.expanded, a.expanded)
+                assertEquals("$label pinned", e.pinned, a.pinned)
+                assertEquals("$label color", e.color, a.color)
+            }
+            assertEquals("$spaceLabel ordered tabs",
+                expected.tabs.map { it.id }, actual.tabs.map { it.id })
+            expected.tabs.zip(actual.tabs).forEach { (e, a) ->
+                val label = "$spaceLabel tab ${e.id}"
+                assertEquals("$label URL", e.url, a.url)
+                assertEquals("$label title", e.title, a.title)
+                assertEquals("$label pinned", e.pinned, a.pinned)
+                assertEquals("$label folder ID", e.folderId, a.folderId)
+                assertEquals("$label last active time", e.lastActiveTime, a.lastActiveTime)
+                assertEquals("$label custom title", e.customTitle, a.customTitle)
+                assertEquals("$label pinned URL", e.pinnedUrl, a.pinnedUrl)
+                assertEquals("$label pinned title", e.pinnedTitle, a.pinnedTitle)
+            }
+        }
+
+        assertEquals("ordered favorite IDs", listOf(902L, 901L), restored.favorites.map { it.tabId })
+        original.favorites.zip(restored.favorites).forEach { (e, a) ->
+            val label = "favorite ${e.tabId}"
+            assertEquals("$label name", e.name, a.name)
+            assertEquals("$label URL", e.url, a.url)
+            assertEquals("$label current URL", e.currentUrl, a.currentUrl)
+            assertEquals("$label current title", e.currentTitle, a.currentTitle)
+        }
+        assertEquals("ordered history records",
+            original.history.map { Triple(it.title, it.url, it.time) },
+            restored.history.map { Triple(it.title, it.url, it.time) })
+        assertEquals("ordered archive records",
+            original.archive.map { Triple(it.title, it.url, it.time) },
+            restored.archive.map { Triple(it.title, it.url, it.time) })
+        assertEquals("new ID sequence survives reload", 1000L, restored.newId())
+        assertEquals(1001L, restored.newId())
+    }
+
+    @Test
+    fun legacyPerSpaceFavoritesAndStock_migrateToGlobalUniqueIds() {
+        // Hand-authored old schema: no global favorites, no favorite tabId,
+        // no pinned home metadata, and an ID counter colliding with old tabs.
+        // Do not manufacture the fixture with today's serializer.
+        val legacy = JSONObject("""
+            {
+              "currentSpaceId": 7,
+              "activeFavoriteTabId": 777,
+              "idSeq": 100,
+              "spaces": [
+                {
+                  "id": 3, "name": "Old stock", "activeTabId": 100,
+                  "tabs": [
+                    {"id": 100, "url": "https://stock.example/home", "title": "Stock home", "pinned": true},
+                    {"id": 102, "url": "https://flow.example/", "title": "Flow"}
+                  ],
+                  "favorites": [
+                    {"name": "Legacy first", "url": "https://legacy.example/first"}
+                  ]
+                },
+                {
+                  "id": 7, "name": "Old flow", "activeTabId": 101,
+                  "tabs": [
+                    {"id": 101, "url": "https://another.example/", "title": "Another"}
+                  ],
+                  "favorites": [
+                    {"name": "Duplicate in another space", "url": "https://legacy.example/first"},
+                    {"name": "Legacy second", "url": "https://legacy.example/second"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent())
+
+        val restored = BrowserState.fromJson(legacy)
+        assertNotNull(restored)
+        restored!!
+        assertEquals(listOf(3L, 7L), restored.spaces.map { it.id })
+        assertEquals(7L, restored.currentSpaceId)
+        assertEquals(listOf(100L, 102L), restored.spaces[0].tabs.map { it.id })
+        assertEquals(listOf(101L), restored.spaces[1].tabs.map { it.id })
+        assertEquals(101L, restored.currentSpace().activeTab()?.id)
+        val stock = restored.spaces[0].tabs.first()
+        assertTrue(stock.pinned)
+        assertEquals("https://stock.example/home", stock.pinnedUrl)
+        assertEquals("Stock home", stock.pinnedTitle)
+        val flow = restored.spaces[0].tabs[1]
+        assertFalse(flow.pinned)
+        assertNull(flow.pinnedUrl)
+        assertNull(flow.pinnedTitle)
+
+        val favorites = restored.favorites
+        assertEquals(listOf("Legacy first", "Legacy second"), favorites.map { it.name })
+        assertEquals(listOf("https://legacy.example/first", "https://legacy.example/second"),
+            favorites.map { it.url })
+        assertEquals(favorites.map { it.url }, favorites.map { it.currentUrl })
+        assertEquals(favorites.map { it.name }, favorites.map { it.currentTitle })
+        val favoriteIds = favorites.map { it.tabId }
+        assertEquals(listOf(103L, 104L), favoriteIds)
+        assertTrue(favoriteIds.none { it in listOf(100L, 101L, 102L) })
+        assertEquals(-1L, restored.activeFavoriteTabId)
+        assertNull(restored.activeFavorite())
+
+        val reloaded = BrowserState.fromJson(JSONObject(restored.toJson().toString()))
+        assertNotNull(reloaded)
+        reloaded!!
+        assertEquals("migration keeps the allocated IDs on the next load",
+            favoriteIds, reloaded.favorites.map { it.tabId })
+        assertEquals(105L, reloaded.newId())
+        assertEquals("https://stock.example/home", reloaded.spaces[0].tabs.first().pinnedUrl)
     }
 
     @Test
@@ -222,7 +405,7 @@ class BrowserStateTest {
     }
 
     @Test
-    fun persistentFavoritesAndStockPinnedUrl_roundTripAndMigrate() {
+    fun persistentFavoritesAndStockPinnedUrl_roundTrip() {
         val state = BrowserState.seedForTest()
         // Every default favorite gets a unique persistent tabId distinct from space tabs
         val spaceTabIds = state.spaces.flatMap { it.tabs }.map { it.id }.toSet()
