@@ -460,14 +460,17 @@ class GestureJourneyTest {
         }
 
         fun checkScrollable(name: String, top: String, expectedMask: Int?) {
-            val mask = PageScrollProbe.parseMask(js(PageScrollProbe.buildProbeJs(0.5f, 0.75f)))
-            assertEquals("$name starts unscrolled", 0.0, js(top)?.toDoubleOrNull() ?: -1.0, 0.0)
+            val mask = PageScrollProbe.parseMask(js(PageScrollProbe.buildProbeJs(0.5f, 0.8f)))
+            var nativeUrl: String? = null
+            instrumentation.runOnMainSync { nativeUrl = view.url }
+            val diagnostic = "$name native URL=$nativeUrl hit mask=$mask"
+            assertEquals("$diagnostic starts unscrolled", 0.0, js(top)?.toDoubleOrNull() ?: -1.0, 0.0)
+            assertEquals("$diagnostic DOM hit-test", expectedMask, mask)
             val bounced = swipe()
             awaitCondition("$name actual scrollTop increased") {
                 (js(top)?.toDoubleOrNull() ?: -1.0) > 30.0
             }
-            assertFalse("$name scrolled yet Arch applied an edge bounce", bounced)
-            assertEquals("$name DOM hit-test", expectedMask, mask)
+            assertFalse("$diagnostic scrolled yet Arch applied an edge bounce", bounced)
         }
 
         fixture("nested", """<main class="list" id="list"><div style="height:400vh">Rows</div></main>""")
@@ -699,13 +702,24 @@ class GestureJourneyTest {
         resetAndLaunch()
         openSidebar()
 
+        val before = awaitState("seed favorite") { URL_CLAUDE in favoriteUrls(it) }
+        val beforeIds = tabsOf(before).map { it.getLong("id") }.toSet()
+        val origin = java.net.URI(URL_CLAUDE)
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
         val rv = tabRecycler().visibleBounds
         pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
         val after = awaitState("favorite moved to a tab") { s ->
-            URL_CLAUDE !in favoriteUrls(s) && URL_CLAUDE in tabUrls(s)
+            // The loaded page may legitimately redirect to /login. Prove that
+            // the exact favorite was consumed and opened as the one new active
+            // tab at its original origin, rather than requiring a remote path.
+            val newTab = tabsOf(s).singleOrNull { it.getLong("id") !in beforeIds }
+            val uri = newTab?.let { runCatching { java.net.URI(it.getString("url")) }.getOrNull() }
+            URL_CLAUDE !in favoriteUrls(s) && newTab != null &&
+                newTab.getLong("id") == space(s).getLong("activeTabId") && uri != null &&
+                uri.scheme.equals(origin.scheme, ignoreCase = true) &&
+                uri.host.equals(origin.host, ignoreCase = true) && uri.port == origin.port
         }
         assertEquals(3, favoriteUrls(after).size)
         assertEquals(6, tabUrls(after).size)

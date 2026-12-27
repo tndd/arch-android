@@ -25,13 +25,15 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         val scrollY = page.scrollY
         val sequence = current.beginScrollProbe(scrollY) ?: return
         val url = targetWebView.url
-        if (isNewTabUrl(url) || url == "about:blank") {
+        // about:blank can contain real HTML (e.g. a script-written document
+        // or a WebView data load); its URL alone is not proof of an edge.
+        if (isNewTabUrl(url)) {
             current.acceptScrollProbe(sequence, 0)
             return
         }
         val w = targetWebView.width.toFloat()
         val h = targetWebView.height.toFloat()
-        if (url.isNullOrBlank() || w <= 0f || h <= 0f) return
+        if (w <= 0f || h <= 0f) return
         val js = PageScrollProbe.buildProbeJs(ev.x / w, ev.y / h)
         targetWebView.evaluateJavascript(js) { raw ->
             if (gesture === current && targetWebView.url == url) {
