@@ -21,3 +21,7 @@ app/libs-manual/
 
 # The build report lives in the author's workspace only.
 BUILD-REPORT.md
+
+# uv instrumentation tools
+.venv/
+__pycache__/

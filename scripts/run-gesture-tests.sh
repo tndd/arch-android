@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run @Test methods in GestureJourneyTest in isolated am instrument invocations.
+# Run the complete installed suite, one pm clear + am instrument per reviewed ID.
 # pm clear must happen outside instrumentation or it kills the test process.
 # Usage: bash scripts/run-gesture-tests.sh [log-dir]
 set -euo pipefail
@@ -7,54 +7,18 @@ set -euo pipefail
 LOG_DIR="${1:-/tmp/gt}"
 PKG="ai.muse.archproto"
 RUNNER="${PKG}.test/androidx.test.runner.AndroidJUnitRunner"
-TEST_CLASS="${PKG}.GestureJourneyTest"
-TEST_FILE="app/src/androidTest/java/ai/muse/archproto/GestureJourneyTest.kt"
-
-# Discover methods from the source instead of silently dropping newly added
-# tests. This driver currently supports one test class. Fail if another
-# annotated class/file or an unsupported annotation shape appears: extend
-# the runner deliberately rather than allowing a partial green result.
-if ! test_files="$(grep -R -l -E '^[[:space:]]*@(org\.junit\.)?Test([[:space:](]|$)' --include='*.kt' --include='*.java' app/src/androidTest)"; then
-  echo "ERROR: no instrumentation tests discovered" >&2
-  exit 1
-fi
-if [[ "$test_files" != "$TEST_FILE" ]]; then
-  echo "ERROR: unexpected instrumentation test files; extend the driver: $test_files" >&2
-  exit 1
-fi
-
-if ! declared="$(awk '
-  /^[[:space:]]*@(org\.junit\.)?Test([[:space:](]|$)/ {
-    if (pending || $0 !~ /^[[:space:]]*@Test[[:space:]]*$/) {
-      invalid=1
-    }
-    pending=1
-    annotations++
-    next
-  }
-  pending && /^[[:space:]]*fun[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(/ {
-    sub(/^[[:space:]]*fun[[:space:]]+/, "")
-    sub(/[[:space:]]*\(.*/, "")
-    print
-    methods++
-    pending=0
-    next
-  }
-  pending && /^[[:space:]]*$/ { next }
-  pending { invalid=1; pending=0 }
-  END { if (invalid || pending || methods == 0 || methods != annotations) exit 1 }
-' "$TEST_FILE")"; then
-  echo "ERROR: unsupported or empty @Test declarations in $TEST_FILE" >&2
-  exit 1
-fi
-if [[ -n "$(printf '%s\n' "$declared" | sort | uniq -d)" ]]; then
-  echo "ERROR: duplicate test names in $TEST_FILE" >&2
-  exit 1
-fi
-mapfile -t TESTS <<< "$declared"
-
 mkdir -p "$LOG_DIR"
-rm -f "$LOG_DIR"/t[0-9]*.log
+rm -f "$LOG_DIR"/t[0-9]*.log "$LOG_DIR"/t[0-9]*.xml
+
+# AndroidJUnitRunner enumerates the actual APK, including aliased annotations.
+# A missing or new ID requires an explicit inventory review, never silent omission.
+verify() {
+  uv run --project scripts --locked python scripts/instrumentation.py "$@"
+}
+adb shell am instrument -w -r -e log true "$RUNNER" | tr -d '\r' > "$LOG_DIR/discovery.log"
+verify "$LOG_DIR/discovery.log"
+TESTS=()
+while IFS= read -r id; do TESTS+=("$id"); done < scripts/instrumentation.txt
 
 # Keep diagnostic failures from masking the original test verdict. All data
 # is from the isolated CI emulator and the deterministic seed state.
@@ -72,7 +36,7 @@ failed_logs=()
 idx=0
 for test_name in "${TESTS[@]}"; do
   idx=$((idx + 1))
-  prefix="$LOG_DIR/t${idx}_${test_name}"
+  prefix="$LOG_DIR/t${idx}_${test_name##*.}"
   log_file="$prefix.log"
   echo "=== [$idx/${#TESTS[@]}] $test_name ==="
 
@@ -86,13 +50,9 @@ for test_name in "${TESTS[@]}"; do
   # am instrument may exit 0 on assertion failure, skipped/empty selections,
   # or other runner failures. Check that exactly the requested test ran and
   # passed, not merely that stdout happens to contain an OK marker.
-  if adb shell am instrument -w -r -e class "${TEST_CLASS}#${test_name}" "$RUNNER" | tr -d '\r' | tee "$log_file" &&
-     grep -Fxq "INSTRUMENTATION_STATUS: class=$TEST_CLASS" "$log_file" &&
-     grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$log_file" &&
-     grep -Fxq "INSTRUMENTATION_STATUS: numtests=1" "$log_file" &&
-     grep -Fxq "INSTRUMENTATION_STATUS_CODE: 0" "$log_file" &&
-     grep -Fxq "INSTRUMENTATION_CODE: -1" "$log_file" &&
-     [[ "$(grep -Fxc 'OK (1 test)' "$log_file")" == "1" ]]; then
+  if adb shell am instrument -w -r -e class "$test_name" -e listener "$PKG.ResultListener" "$RUNNER" | tr -d '\r' | tee "$log_file" &&
+     adb exec-out run-as "$PKG" cat files/junit.xml > "$prefix.xml" &&
+     verify "$log_file" "$prefix.xml" "$test_name"; then
     continue
   fi
   failed_logs+=("$log_file")
@@ -108,4 +68,4 @@ if [ "${#failed_logs[@]}" -gt 0 ]; then
   exit 1
 fi
 
-echo "ALL ${#TESTS[@]} GESTURE TESTS PASSED"
+echo "ALL ${#TESTS[@]} INSTRUMENTATION TESTS PASSED"

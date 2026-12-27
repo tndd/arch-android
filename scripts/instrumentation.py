@@ -1,0 +1,71 @@
+"""Validate AndroidJUnitRunner's raw event stream against JUnit and the reviewed test inventory."""
+from pathlib import Path
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+
+def verify_log(log: str, expected: list[str]) -> None:
+    count = len(expected)
+    if not count or count != len(set(expected)):
+        raise ValueError("empty or duplicate inventory")
+    fields = {}
+    started, finished = [], []
+    summary, result = [], []
+    for line in log.splitlines():
+        if line.startswith("INSTRUMENTATION_STATUS: "):
+            key, _, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+            if key in fields:
+                raise ValueError(f"duplicate field {key}")
+            fields[key] = value
+        elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+            status = line.split()[-1]
+            # sendStatus(100) is reserved for stream-only diagnostics.
+            if status == "100" and set(fields) == {"stream"}:
+                fields.clear()
+                continue
+            if status not in ("1", "0") or fields.get("numtests") != str(count):
+                raise ValueError(f"failure, skip or unexpected count: {status} {fields}")
+            identity = f"{fields.get('class')}#{fields.get('test')}"
+            if status == "1" and len(started) == len(finished):
+                started.append(identity)
+            elif status == "0" and len(started) == len(finished) + 1 and started[-1] == identity:
+                finished.append(identity)
+            else:
+                raise ValueError(f"unpaired events: {identity}")
+            fields.clear()
+        elif line.startswith("INSTRUMENTATION_CODE:"):
+            result.append(line)
+        elif line.startswith("OK ("):
+            summary.append(line)
+        elif line.startswith(("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!",
+                              "INSTRUMENTATION_RESULT: shortMsg=")):
+            raise ValueError(line)
+    if fields or sorted(finished) != sorted(expected) or started != finished:
+        raise ValueError(f"test IDs differ: expected {expected}, started {started}, finished {finished}")
+    if result != ["INSTRUMENTATION_CODE: -1"] or summary != [f"OK ({count} test{'s' if count != 1 else ''})"]:
+        raise ValueError(f"bad instrumentation result {result} {summary}")
+
+
+def verify_xml(xml: str, expected: str) -> None:
+    root = ET.fromstring(xml)
+    cases = root.findall("testcase")
+    if (root.tag != "testsuite" or root.get("tests") != "1" or root.get("failures") != "0"
+            or root.get("skipped") != "0" or root.get("errors", "0") != "0"
+            or len(cases) != 1 or len(cases[0])
+            or f"{cases[0].get('classname')}#{cases[0].get('name')}" != expected):
+        raise ValueError(f"unexpected JUnit result for {expected}: {xml}")
+
+
+if __name__ == "__main__":
+    inventory = Path(__file__).with_name("instrumentation.txt").read_text().splitlines()
+    if any(not re.fullmatch(r"ai\.muse\.archproto\.\w+#\w+", name) for name in inventory):
+        raise ValueError("invalid test ID")
+    if len(sys.argv) == 2:
+        verify_log(Path(sys.argv[1]).read_text(), inventory)
+    else:
+        _, log_file, xml_file, test_id = sys.argv
+        if test_id not in inventory:
+            raise ValueError(f"unknown test {test_id}")
+        verify_log(Path(log_file).read_text(), [test_id])
+        verify_xml(Path(xml_file).read_text(), test_id)
