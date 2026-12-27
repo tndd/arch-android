@@ -20,14 +20,39 @@ class PageGestureTest {
             if (mask != null) confirmProbe(mask)
         }
 
-    private fun PageGesture.confirmProbe(mask: Int?) {
-        val sequence = requireNotNull(beginScrollProbe(page.scrollY))
-        acceptScrollProbe(sequence, mask)
+    private val inner = PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_HAS_INNER_RANGE
+
+    private fun PageGesture.confirmProbe(mask: Int?, nowMs: Long = 0L) {
+        val sequence = requireNotNull(beginScrollProbe(page.scrollY, nowMs))
+        acceptScrollProbe(sequence, mask?.let { PageScrollProbe.Snapshot(it, 0.0) }, nowMs)
     }
 
-    private fun PageGesture.vertical(dy: Float, step: Float = dy, translation: Float = 0f) {
-        resolve(page, 0f, dy, step, translation, 800f)
-        if (overscrolling) drag(page, step)
+    private fun PageGesture.vertical(dy: Float, step: Float = dy, translation: Float = 0f, nowMs: Long = 0L) {
+        resolve(page, 0f, dy, step, translation, 800f, nowMs)
+        if (overscrolling) drag(page, step, nowMs)
+    }
+
+    @Test
+    fun nativeResidualExcludesOrdinaryInRangeMotionAndIncludesZeroRange() {
+        assertEquals(0, unconsumedScrollDelta(50, 30, 100))
+        assertEquals(0, unconsumedScrollDelta(50, -20, 100))
+        assertEquals(20, unconsumedScrollDelta(90, 30, 100))
+        assertEquals(-25, unconsumedScrollDelta(5, -30, 100))
+        assertEquals(12, unconsumedScrollDelta(0, 12, 0))
+        assertEquals(-12, unconsumedScrollDelta(0, -12, 0))
+    }
+
+    @Test
+    fun initialInnerSnapshotDoesNotAuthorizeBounceBeforeLiveMoveProbe() {
+        page.atBottom = true
+        val gesture = start(mask = null)
+        val sequence = requireNotNull(gesture.beginScrollProbe(0, 0L, capture = true))
+        gesture.acceptScrollProbe(sequence, PageScrollProbe.Snapshot(PageScrollProbe.FLAG_HAS_INNER_SCROLLER, 0.0))
+        gesture.vertical(-40f)
+        assertFalse(gesture.overscrolling)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, nowMs = 80L)
+        gesture.vertical(-60f, -20f, nowMs = 81L)
+        assertFalse(gesture.overscrolling)
     }
 
     @Test
@@ -40,7 +65,7 @@ class PageGestureTest {
         previous.confirmProbe(0)
         current.vertical(-30f)
         assertFalse(current.overscrolling)
-        current.confirmProbe(PageScrollProbe.FLAG_HAS_INNER_SCROLLER)
+        current.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
         current.vertical(-50f, -20f)
         assertFalse(current.overscrolling)
     }
@@ -57,8 +82,8 @@ class PageGestureTest {
         gesture.vertical(250f, 100f)
         assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
         // The initial probe said scrollable. Root movement alone is no longer edge evidence.
-        gesture.confirmProbe(0)
-        gesture.vertical(270f, 20f)
+        gesture.confirmProbe(0, 80L)
+        gesture.vertical(270f, 20f, nowMs = 81L)
         assertEquals(20f, gesture.offset, 0f)
         assertFalse(gesture.armed)
     }
@@ -104,7 +129,7 @@ class PageGestureTest {
         assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
         assertEquals(-40f, gesture.offset, 0f)
         assertFalse(gesture.consumesWebTouch)
-        assertTrue(gesture.allowsRootMomentum)
+        assertTrue(gesture.lastSnapshot(0) != null)
 
         // A new batch of content arrives while the finger is still down.
         page.atBottom = false
@@ -119,34 +144,107 @@ class PageGestureTest {
         page.atBottom = false
         val gesture = start(mask = null)
         val first = requireNotNull(gesture.beginScrollProbe(page.scrollY))
+        assertEquals(null, gesture.beginScrollProbe(page.scrollY, 500L))
+        gesture.acceptScrollProbe(first, null, 0L)
         page.scrollY = 500
         page.atTop = false
         page.atBottom = true
-        val second = requireNotNull(gesture.beginScrollProbe(page.scrollY))
-        gesture.acceptScrollProbe(first, 0)
-        gesture.vertical(-30f)
+        val second = requireNotNull(gesture.beginScrollProbe(page.scrollY, 121L))
+        gesture.acceptScrollProbe(first, PageScrollProbe.Snapshot(0, 0.0), 121L)
+        gesture.vertical(-30f, nowMs = 121L)
         assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
-        assertFalse(gesture.allowsRootMomentum)
-        gesture.acceptScrollProbe(second, PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
-        gesture.vertical(-50f, -20f)
+        assertEquals(null, gesture.lastSnapshot(121L))
+        gesture.acceptScrollProbe(second, PageScrollProbe.Snapshot(PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 500.0), 122L)
+        gesture.vertical(-50f, -20f, nowMs = 123L)
         assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
         assertFalse(gesture.consumesWebTouch)
     }
 
     @Test
-    fun innerAndOpaqueOwnersStayInWebViewAndCannotTriggerRootMomentum() {
+    fun liveInnerScrollFromMiddleToBottomBouncesWithoutOwningTouch() {
+        // Native root never moved. Its lack of range cannot prove the inner edge.
         page.atBottom = true
-        for (mask in listOf(null, PageScrollProbe.FLAG_HAS_INNER_SCROLLER)) {
-            page.scrollY = 0
-            val gesture = start(mask = null)
-            gesture.confirmProbe(mask)
-            gesture.vertical(-40f)
-            assertFalse(gesture.overscrolling)
-            assertFalse(gesture.consumesWebTouch)
-            assertFalse(gesture.allowsRootMomentum)
-            page.scrollY = 10
-            assertEquals(null, gesture.beginScrollProbe(page.scrollY))
-        }
+        val gesture = start(mask = inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
+        gesture.vertical(-40f)
+        assertFalse(gesture.overscrolling)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_UP, nowMs = 80L)
+        gesture.vertical(-65f, -25f, nowMs = 81L)
+        assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
+        assertEquals(-25f, gesture.offset, 0f)
+        assertFalse(gesture.consumesWebTouch)
+        gesture.drag(page, 30f, 82L)
+        assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
+    }
+
+    @Test
+    fun innerTopBounceIsVisualOnlyEvenWhenRootAtTop() {
+        val gesture = start(mask = inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
+        gesture.vertical(150f)
+        assertEquals(PageSwipeMode.OVERSCROLL_TOP, gesture.mode)
+        assertEquals(150f, gesture.offset, 0f)
+        assertFalse(gesture.armed)
+        assertFalse(gesture.consumesWebTouch)
+    }
+
+    @Test
+    fun growingInnerContentReleasesVisualBounceWithoutTouchOwnership() {
+        page.atBottom = true
+        val gesture = start(mask = inner or PageScrollProbe.FLAG_CAN_SCROLL_UP)
+        gesture.vertical(-40f)
+        assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, nowMs = 80L)
+        gesture.drag(page, -20f, 81L)
+        assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
+        assertEquals(0f, gesture.offset, 0f)
+        assertFalse(gesture.consumesWebTouch)
+    }
+
+    @Test
+    fun emptyWrapperDoesNotPermanentlyDisableAConfirmedRootEdge() {
+        page.atBottom = true
+        val gesture = start(mask = PageScrollProbe.FLAG_HAS_INNER_SCROLLER)
+        gesture.vertical(-40f)
+        assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
+        assertFalse(gesture.consumesWebTouch)
+    }
+
+    @Test
+    fun potentialWrapperAroundScrollingRootPreservesRefreshOwnership() {
+        val gesture = start(mask = PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
+        gesture.vertical(150f)
+        assertEquals(PageSwipeMode.PULL_TO_REFRESH, gesture.mode)
+        assertTrue(gesture.armed)
+    }
+
+    @Test
+    fun probeRequestsCoalesceInMiddleAndBecomeMoreFrequentNearAnEdge() {
+        val gesture = start(mask = null)
+        val initial = requireNotNull(gesture.beginScrollProbe(0, 0L, true))
+        assertFalse(gesture.shouldRefreshProbe(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, -100f, 400L))
+        assertEquals(null, gesture.beginScrollProbe(0, 400L))
+        gesture.acceptScrollProbe(initial, PageScrollProbe.Snapshot(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 0.0, 0.0, 3000.0), 10L)
+        assertFalse(gesture.shouldRefreshProbe(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, -100f, 100L))
+        assertTrue(gesture.shouldRefreshProbe(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, -100f, 220L))
+        val next = requireNotNull(gesture.beginScrollProbe(0, 220L))
+        gesture.acceptScrollProbe(next, PageScrollProbe.Snapshot(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 2980.0, 2980.0, 20.0), 221L)
+        assertFalse(gesture.shouldRefreshProbe(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, -10f, 260L))
+        assertTrue(gesture.shouldRefreshProbe(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, -10f, 300L))
+    }
+
+    @Test
+    fun opaqueOwnerRequiresRecentNativeResidualNotAnAssumedEdge() {
+        page.atBottom = true
+        val gesture = start(mask = null)
+        gesture.confirmProbe(null)
+        gesture.vertical(-40f)
+        assertFalse(gesture.overscrolling)
+        gesture.recordNativeResidual(PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 40L)
+        gesture.vertical(-70f, -30f, nowMs = 41L)
+        assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
+        assertFalse(gesture.consumesWebTouch)
+        // The evidence expires if further scroll movement changes the situation.
+        gesture.drag(page, -10f, 250L)
+        assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
     }
 
     @Test
@@ -210,7 +308,9 @@ class PageGestureTest {
         interrupted.ignore()
         for (gesture in listOf(blocked, interrupted)) {
             // Late responses must not re-enable an ignored touch.
-            gesture.beginScrollProbe(page.scrollY)?.let { gesture.acceptScrollProbe(it, 0) }
+            gesture.beginScrollProbe(page.scrollY, 80L)?.let {
+                gesture.acceptScrollProbe(it, PageScrollProbe.Snapshot(0, 0.0), 80L)
+            }
             gesture.vertical(140f)
             assertEquals(PageSwipeMode.IGNORED, gesture.mode)
             assertFalse(gesture.armed)
