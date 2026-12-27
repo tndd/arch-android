@@ -1319,13 +1319,7 @@ class GestureJourneyTest {
         }
 
         // -- Left swipe reveals archive; tapping it archives. --
-        // The tab archived here is Moon (index 1), not the last row:
-        // the sidebar's floating New Tab button overlaps the bottom
-        // row's right end (measured on screen at [116,569][250,618]
-        // against the last row's [16,570][252,620]), so a tap aimed
-        // at the last row's archive button lands on New Tab instead —
-        // which is exactly what the state showed (a fresh
-        // example.com tab) in three consecutive CI runs.
+        // Keep the middle-row regression alongside the last-row journey below.
         assertTrue("sidebar still open after pinning", onScreen(addressField()))
         val now = awaitState("post-pin state") { true }
         val moonIndex = unpinnedUrls(now).indexOf(URL_MOON)
@@ -1335,6 +1329,31 @@ class GestureJourneyTest {
             URL_MOON in archiveUrls(s) && URL_MOON !in tabUrls(s)
         }
         assertEquals(listOf(URL_MOON), archiveUrls(after))
+    }
+
+    @Test
+    fun lastFlowRow_pinThenArchiveNewLastRow() {
+        launchOfflineSidebarFixture()
+        val before = awaitState("four flow rows") { unpinnedUrls(it).size == 4 }
+        assertEquals(listOf(URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG), unpinnedUrls(before))
+        val last = tabsOf(before).single { it.getString("url") == URL_ZIGZAG }.getLong("id")
+        val previous = tabsOf(before).single { it.getString("url") == URL_GOOGLE }.getLong("id")
+        revealAndTap(unpinnedUrls(before).lastIndex, rightward = true)
+        val pinned = awaitState("last row stocked") { s ->
+            tabsOf(s).any { it.getLong("id") == last && it.getBoolean("pinned") &&
+                it.getString("pinnedUrl") == URL_ZIGZAG }
+        }
+        assertEquals(listOf(URL_ORION, URL_MOON, URL_GOOGLE), unpinnedUrls(pinned))
+        assertEquals(tabsOf(before).map { it.getLong("id") }.sorted(), tabsOf(pinned).map { it.getLong("id") }.sorted())
+        awaitSidebarReady()
+        revealAndTap(unpinnedUrls(pinned).lastIndex, rightward = false)
+        val after = awaitState("new last row archived") { s ->
+            tabsOf(s).none { it.getLong("id") == previous } && archiveUrls(s) == listOf(URL_GOOGLE)
+        }
+        assertEquals(listOf(URL_ORION, URL_MOON), unpinnedUrls(after))
+        assertEquals(tabsOf(pinned).filterNot { it.getLong("id") == previous }.map { it.getLong("id") },
+            tabsOf(after).map { it.getLong("id") })
+        assertTrue(tabsOf(after).single { it.getLong("id") == last }.getBoolean("pinned"))
     }
 
     /**
