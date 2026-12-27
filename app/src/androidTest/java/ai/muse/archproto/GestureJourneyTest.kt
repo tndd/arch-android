@@ -934,39 +934,78 @@ class GestureJourneyTest {
 
     @Test
     fun pillSwipe_opensHistoryPage() {
-        resetAndLaunch()
-        openSidebar()
+        val activity = launchOfflineSidebarFixture()
+        val fixtureHost = "history-fixture.invalid"
+        val fixtureUrl = "https://$fixtureHost/visit"
+        val fixtureTitle = "Offline history visit fixture"
+        val requests = java.util.concurrent.atomic.AtomicInteger(0)
 
-        // Make one real visit so the history has a row to show: tap
-        // the YouTube favorite (loads in the active tab and records).
-        val youtube = awaitObject("YouTube tile") { device.findObject(By.desc("YouTube")) }
-        youtube.click()
-        val visited = awaitState("visit recorded in history", 30_000) { s ->
-            s.optJSONArray("history")?.length()?.let { it >= 1 } == true
+        // Exercise real app navigation and the production history callbacks.
+        // Only the test's local HTML response replaces network I/O; no history
+        // is put in BrowserState by hand and no live YouTube setup is required.
+        instrumentation.runOnMainSync {
+            val view = activity.webView
+            val delegate = view.webViewClient
+            view.webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: android.webkit.WebView, request: android.webkit.WebResourceRequest
+                ): android.webkit.WebResourceResponse? {
+                    if (request.url.toString() == fixtureUrl && request.isForMainFrame) {
+                        requests.incrementAndGet()
+                        val html = "<!doctype html><title>$fixtureTitle</title><body>Local visit</body>"
+                        return android.webkit.WebResourceResponse("text/html", "UTF-8",
+                            java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
+                    }
+                    if (request.url.host == fixtureHost) {
+                        return android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                            java.io.ByteArrayInputStream(ByteArray(0)))
+                    }
+                    return delegate.shouldInterceptRequest(view, request)
+                }
+
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
+                                                       request: android.webkit.WebResourceRequest): Boolean =
+                    delegate.shouldOverrideUrlLoading(view, request)
+
+                override fun onPageStarted(view: android.webkit.WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    delegate.onPageStarted(view, url, favicon)
+                }
+
+                override fun doUpdateVisitedHistory(view: android.webkit.WebView, url: String, isReload: Boolean) {
+                    delegate.doUpdateVisitedHistory(view, url, isReload)
+                }
+
+                override fun onPageFinished(view: android.webkit.WebView, url: String) {
+                    delegate.onPageFinished(view, url)
+                }
+            }
+            activity.addressEdit.setText(fixtureUrl)
+            activity.navigateFromAddress()
         }
-        val visitedHost = android.net.Uri.parse(
-            visited.getJSONArray("history").getJSONObject(0).getString("url")
-        ).host ?: ""
 
-        openSidebar()
+        val visited = awaitState("specific offline visit recorded in history", 30_000) { s ->
+            val history = s.getJSONArray("history")
+            val mostRecent = history.optJSONObject(0)
+            activeTabUrl(s) == fixtureUrl && mostRecent != null &&
+                mostRecent.optString("url") == fixtureUrl && mostRecent.optString("title") == fixtureTitle
+        }
+        assertTrue("fixture document was actually requested", requests.get() > 0)
+        assertEquals(fixtureUrl, visited.getJSONArray("history").getJSONObject(0).getString("url"))
 
-        // Rightward swipe across the address pill, finger-tracked like
-        // the new-page drag: past ~35% of the width it commits.
+        // Prepare the sidebar after the visit; opening it by swipe has its own
+        // dedicated test. The action under test here is the actual pill swipe.
+        instrumentation.runOnMainSync { activity.openSidebar() }
+        awaitSidebarReady()
         val pill = awaitObject("address pill") { addressField() }
         val pb = pill.visibleBounds
         device.swipe(
-            pb.left + 40, pb.centerY(),
-            (device.displayWidth * 0.62).toInt(), pb.centerY(), 25
+            pb.left + (pb.width() * 0.15).toInt(), pb.centerY(),
+            pb.right - 4, pb.centerY(), 25
         )
 
-        // The history page is up: its archive toggle exists only there.
         awaitObject("history page open") { device.findObject(By.text("アーカイブ")) }
-        // And the recorded visit is listed (its URL line carries the host).
-        if (visitedHost.isNotEmpty()) {
-            awaitObject("history row for the visit") {
-                device.findObject(By.textContains(visitedHost))
-            }
-        }
+        awaitObject("history row for exact visited title") { device.findObject(By.text(fixtureTitle)) }
+        awaitObject("history row for exact visited host") { device.findObject(By.text(fixtureHost)) }
     }
 
     // ---- 7. Tab dragged onto the shelf stocks it (v16) ----------------------
@@ -1116,7 +1155,7 @@ class GestureJourneyTest {
 
     @Test
     fun folderTabDrag_intoFolder_reorderWithin_and_pullOut() {
-        launchFolderJourney("Work")
+        launchOfflineSidebarFixture("Work")
 
         // Creation is covered by folderCreation_fromSpaceMenu_persists.
         // The drag journey begins with an empty, expanded Stock folder.
@@ -1223,7 +1262,7 @@ class GestureJourneyTest {
 
     @Test
     fun folderDrag_reorderDownward_and_moveAcrossSections() {
-        launchFolderJourney("Alpha", "Beta")
+        launchOfflineSidebarFixture("Alpha", "Beta")
 
         val afterBoth = awaitState("Stock folder fixture [Alpha, Beta]") { s ->
             foldersOf(s).map { it.getString("name") } == listOf("Alpha", "Beta") &&
@@ -1268,13 +1307,13 @@ class GestureJourneyTest {
     }
 
     /**
-     * Folder drag tests need empty folders and a settled sidebar, not a prior
-     * test of creation or a gesture against a changing external webpage.
+     * Sidebar journeys need deterministic state and a settled sidebar, not
+     * unrelated setup gestures against a changing external webpage.
      * Persist the normal seed with explicit folders before starting the app.
      * Keep the flow tabs (Moon, Google, etc.) and their order untouched; only
      * the active pinned placeholder uses an offline page.
      */
-    private fun launchFolderJourney(vararg folderNames: String) {
+    private fun launchOfflineSidebarFixture(vararg folderNames: String): MainActivity {
         val context = instrumentation.targetContext
         val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
         val space = seed.currentSpace()
@@ -1306,11 +1345,12 @@ class GestureJourneyTest {
         for (name in folderNames) {
             awaitObject("seeded folder header $name") { device.findObject(By.text(name)) }
         }
+        return activity
     }
 
     @Test
     fun folderCreation_fromSpaceMenu_persists() {
-        launchFolderJourney()
+        launchOfflineSidebarFixture()
         val name = "Created in UI"
         // Exercise exactly one real menu opening, dialog, name input and
         // confirmation. A missing menu is a creation failure, not a drag failure.
