@@ -312,6 +312,55 @@ class GestureJourneyTest {
         inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
     }
 
+    @Test
+    fun nestedScroll_waitsForHitTest_evenDuringBounce() {
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        awaitState("seed state written", 30_000) { true }
+        lateinit var view: ArchWebView
+        instrumentation.runOnMainSync {
+            view = ArchWebView(activity) { false }
+            activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
+            activity.installPageGestures(view)
+            view.settings.javaScriptEnabled = true
+            view.loadData("""
+                <!doctype html><meta name="viewport" content="width=device-width">
+                <style>body{margin:0} main{position:fixed;inset:0;overflow:auto}</style>
+                <main><div style="height:400vh">Scrollable list</div></main>
+            """.trimIndent(), "text/html", "UTF-8")
+        }
+        awaitCondition("nested list displayed with stationary root") {
+            var ready = false
+            instrumentation.runOnMainSync {
+                ready = view.url?.startsWith("data:") == true && view.progress == 100 &&
+                    view.height > 0 && !view.canScrollVertically(1) && !activity.commandBarVisible
+            }
+            ready
+        }
+        instrumentation.runOnMainSync {
+            // Dispatch in one UI turn so the asynchronous JS callback cannot run
+            // before MOVE, even on a fast device.
+            for (offset in listOf(0f, -20f * density)) {
+                view.translationY = offset
+                val start = SystemClock.uptimeMillis() - 100
+                fun touch(action: Int, elapsed: Long, y: Float) {
+                    val event = MotionEvent.obtain(start, start + elapsed, action,
+                        view.width / 2f, view.height * y, 0)
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                touch(MotionEvent.ACTION_DOWN, 0, 0.75f)
+                touch(MotionEvent.ACTION_MOVE, 80, 0.5f)
+                val intercepted = view.isManualOverscrollActive()
+                touch(MotionEvent.ACTION_CANCEL, 100, 0.5f)
+                assertFalse("Intercepted before hit test, offset=$offset", intercepted)
+            }
+        }
+    }
+
     // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------
 
     @Test

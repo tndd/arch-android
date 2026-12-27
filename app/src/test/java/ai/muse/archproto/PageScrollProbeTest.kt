@@ -8,15 +8,31 @@ class PageScrollProbeTest {
 
     @Test
     fun parseMask_handlesValidAndInvalidResults() {
-        assertEquals(0, PageScrollProbe.parseMask(null))
-        assertEquals(0, PageScrollProbe.parseMask("null"))
-        assertEquals(0, PageScrollProbe.parseMask(""))
-        assertEquals(0, PageScrollProbe.parseMask("undefined"))
+        assertEquals(null, PageScrollProbe.parseMask(null))
+        assertEquals(null, PageScrollProbe.parseMask("null"))
+        assertEquals(null, PageScrollProbe.parseMask(""))
+        assertEquals(null, PageScrollProbe.parseMask("undefined"))
         assertEquals(
             PageScrollProbe.FLAG_CAN_SCROLL_DOWN or PageScrollProbe.FLAG_HAS_INNER_SCROLLER,
             PageScrollProbe.parseMask("6")
         )
+        assertEquals(null, PageScrollProbe.parseMask("8"))
+        assertEquals(0, PageScrollProbe.parseMask("0"))
         assertEquals(7, PageScrollProbe.parseMask("\"7\""))
+    }
+
+    @Test
+    fun onlyConfirmedEdgesCanTakeOver() {
+        with(PageScrollProbe) {
+            for (direction in listOf(FLAG_CAN_SCROLL_UP, FLAG_CAN_SCROLL_DOWN)) {
+                for (moved in listOf(false, true)) {
+                    assertEquals(false, allowsOverscroll(null, direction, moved))
+                    assertEquals(false, allowsOverscroll(FLAG_HAS_INNER_SCROLLER, direction, moved))
+                    assertEquals(true, allowsOverscroll(0, direction, moved))
+                    assertEquals(moved, allowsOverscroll(direction, direction, moved))
+                }
+            }
+        }
     }
 
     @Test
