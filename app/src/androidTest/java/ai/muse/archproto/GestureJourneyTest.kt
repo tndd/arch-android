@@ -253,7 +253,7 @@ class GestureJourneyTest {
     /** Centre of the stocked (shelf) row, found by its title text. */
     private fun stockRowCenter(): Point {
         val obj = awaitObject("stocked row") {
-            device.findObject(By.textContains("tndd/arch"))
+            findSidebarText("tndd/arch")
         }
         val b = obj.visibleBounds
         return Point(b.centerX(), b.centerY())
@@ -1722,8 +1722,8 @@ class GestureJourneyTest {
             tabsOf(s).count { it.optBoolean("pinned", false) } == 2
         }
 
-        val archObj = awaitObject("arch stocked row") { device.findObject(By.textContains("tndd/arch")) }
-        val moonObj = awaitObject("moon stocked row") { device.findObject(By.textContains("Moon")) }
+        val archObj = awaitObject("arch stocked row") { findSidebarText("tndd/arch") }
+        val moonObj = awaitObject("moon stocked row") { findSidebarText("Moon") }
         val archPt = Point(archObj.visibleBounds.centerX(), archObj.visibleBounds.centerY())
         val moonPt = Point(moonObj.visibleBounds.centerX(), moonObj.visibleBounds.centerY())
         // Drag the top stocked row down past the second row.
@@ -1747,7 +1747,7 @@ class GestureJourneyTest {
 
     private fun findSidebarText(substring: String): UiObject2? {
         val maxRight = (device.displayWidth * 0.85f).toInt()
-        return device.findObjects(By.textContains(substring)).firstOrNull { obj ->
+        return device.findObjects(By.clazz("android.widget.TextView").textContains(substring)).firstOrNull { obj ->
             val b = obj.visibleBounds
             b.width() > 0 && b.height() > 0 && b.right <= maxRight && b.top > (device.displayHeight * 0.25f).toInt()
         }
