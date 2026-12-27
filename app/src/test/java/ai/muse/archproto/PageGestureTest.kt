@@ -130,6 +130,37 @@ class PageGestureTest {
     }
 
     @Test
+    fun delayedProbePreservesPullButCannotStartOneOrOverrideNewScrollRoom() {
+        val gesture = start()
+        gesture.vertical(90f)
+        val pending = requireNotNull(gesture.beginScrollProbe(0, 350))
+        gesture.drag(page, 20f, 350)
+        assertEquals(110f, gesture.offset, 0f)
+        assertTrue(gesture.armed)
+        gesture.drag(page, -15f, 360)
+        assertFalse(gesture.armed)
+        assertEquals(95f, gesture.offset, 0f)
+        gesture.acceptScrollProbe(pending, PageScrollProbe.Snapshot(inner or PageScrollProbe.FLAG_CAN_SCROLL_UP, 60.0), 370)
+        gesture.drag(page, 5f, 371)
+        assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
+        assertEquals(0f, gesture.offset, 0f)
+
+        val freshTouch = start()
+        freshTouch.vertical(130f, nowMs = 350)
+        assertFalse(freshTouch.overscrolling)
+    }
+
+    @Test
+    fun heldInnerTopKeepsItsOffsetWithoutAcquiringRefresh() {
+        val gesture = start(mask = inner)
+        gesture.vertical(60f)
+        gesture.drag(page, 70f, 350)
+        assertEquals(130f, gesture.offset, 0f)
+        assertFalse(gesture.consumesWebTouch)
+        assertFalse(gesture.armed)
+    }
+
+    @Test
     fun catchingRefreshHoldRequiresAdditionalPull() {
         val gesture = start(holding = true)
         val translation = SpringMotion.rubberBand(120f, 800f)

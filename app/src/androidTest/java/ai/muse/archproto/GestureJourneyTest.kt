@@ -181,7 +181,11 @@ class GestureJourneyTest {
         )
         // The seed page's first finish persists the state file; its
         // presence is the "app is really up" signal the tests build on.
-        awaitState("seed state written", 30_000) { true }
+        val seed = awaitState("seed state written", 30_000) { true }
+        val offline = ctx.applicationContext as OfflineApplication
+        awaitCondition("active seed page requested locally") {
+            offline.requested(space(seed).getLong("activeTabId"), URL_MOON)
+        }
     }
 
     private fun onScreen(obj: UiObject2?): Boolean =
@@ -253,7 +257,7 @@ class GestureJourneyTest {
     /** Centre of the stocked (shelf) row, found by its title text. */
     private fun stockRowCenter(): Point {
         val obj = awaitObject("stocked row") {
-            device.findObject(By.textContains("tndd/arch"))
+            findSidebarText("tndd/arch")
         }
         val b = obj.visibleBounds
         return Point(b.centerX(), b.centerY())
@@ -327,6 +331,7 @@ class GestureJourneyTest {
         lateinit var view: ArchWebView
         instrumentation.runOnMainSync {
             view = ArchWebView(activity) { false }
+            view.settings.blockNetworkLoads = true
             activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
             activity.installPageGestures(view)
             view.settings.javaScriptEnabled = true
@@ -388,6 +393,7 @@ class GestureJourneyTest {
             awaitState("seed state written", 30_000) { true }
             instrumentation.runOnMainSync {
                 view = ArchWebView(activity) { false }
+                view.settings.blockNetworkLoads = true
                 activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
                 activity.installPageGestures(view)
                 view.settings.javaScriptEnabled = true
@@ -509,8 +515,21 @@ class GestureJourneyTest {
                     }
                 }
             }
-            event(MotionEvent.ACTION_DOWN, startY)
+            // Injection can report success even when InputDispatcher cancels
+            // the stream on competing input and drops subsequent MOVE/UP.
+            val window = activity.window
+            val boundaries = mutableListOf<Int>()
+            val original = window.callback
+            if (viaWindow) instrumentation.runOnMainSync {
+                window.callback = object : android.view.Window.Callback by original {
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                        if (event.actionMasked != MotionEvent.ACTION_MOVE) boundaries.add(event.actionMasked)
+                        return original.dispatchTouchEvent(event)
+                    }
+                }
+            }
             try {
+                event(MotionEvent.ACTION_DOWN, startY)
                 // Renderer evaluation requests are ordered, so the next MOVE is
                 // not protected merely by the probe still being pending.
                 js("true")
@@ -528,8 +547,14 @@ class GestureJourneyTest {
                     }
                 }
             } finally {
-                event(MotionEvent.ACTION_UP, reverseTo ?: endY)
+                try {
+                    event(MotionEvent.ACTION_UP, reverseTo ?: endY)
+                } finally {
+                    if (viaWindow) instrumentation.runOnMainSync { window.callback = original }
+                }
             }
+            if (viaWindow) assertEquals("Window input interrupted: ${boundaries.map(MotionEvent::actionToString)}",
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), boundaries)
             return trace
         }
 
@@ -1006,7 +1031,9 @@ class GestureJourneyTest {
         val list = "document.getElementById('list')"
         f.putScrollTop(list, f.maxScroll(list))
         val edge = f.swipe()
-        assertTrue("script-owned real bottom must visibly bounce: $edge", edge.minY < -4 * density)
+        val detail = f.js("[list.scrollTop,list.scrollHeight,list.clientHeight,endCount,cancelCount]")
+        assertTrue("script-owned real bottom must visibly bounce: $edge DOM=$detail",
+            edge.minY < -4 * density)
         awaitCondition("script-owned edge receives touchend") { f.js("window.endCount") == "2" }
         assertEquals("Visual edges never cancel scripted touch", "0", f.js("window.cancelCount"))
         f.awaitSettled("script-owned bottom")
@@ -1200,7 +1227,12 @@ class GestureJourneyTest {
         verifyRootRefresh(wrapped = true)
     }
 
-    private fun verifyRootRefresh(wrapped: Boolean) {
+    @Test
+    fun rootPullRefresh_pauseDoesNotResetHeldPull() {
+        verifyRootRefresh(wrapped = false, pause = true)
+    }
+
+    private fun verifyRootRefresh(wrapped: Boolean, pause: Boolean = false) {
         val f = ScrollFixture()
         val url = "https://root-refresh-fixture.invalid/visit"
         val starts = java.util.concurrent.atomic.AtomicInteger()
@@ -1219,14 +1251,14 @@ class GestureJourneyTest {
                             mapOf("Cache-Control" to "no-store"),
                             java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
                     }
-                    if (request.url.host == "root-refresh-fixture.invalid") return android.webkit.WebResourceResponse(
+                    return android.webkit.WebResourceResponse(
                         "text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                    return null
                 }
                 override fun onPageStarted(view: android.webkit.WebView, loadedUrl: String, icon: android.graphics.Bitmap?) {
                     if (loadedUrl == url) starts.incrementAndGet()
                 }
             }
+            f.view.settings.blockNetworkLoads = false
             f.view.loadUrl(url)
         }
         awaitCondition("offline root refresh fixture loaded") {
@@ -1235,7 +1267,16 @@ class GestureJourneyTest {
         }
         f.awaitVisualState()
         val before = starts.get()
-        val pull = f.swipe(0.15f, 0.85f, steps = 30, stepDelayMs = 24L)
+        val offsets = mutableListOf<Float>()
+        val pull = f.swipe(0.15f, 0.85f, steps = 30, stepDelayMs = 24L, onMove = { y, _ ->
+            offsets.add(y)
+            // Keep the pointer down beyond the lifetime of the last DOM sample.
+            if (pause && offsets.size == 12) SystemClock.sleep(350)
+        })
+        if (pause) assertTrue("Held pull must keep advancing until UP: $offsets",
+            offsets[11] > 4 * density && offsets.last() > offsets[11] &&
+                offsets.zipWithNext().all { (a, b) -> b >= a })
+
         assertTrue("Root refresh must visibly pull: $pull", pull.maxY > 4 * density)
         awaitCondition("armed root refresh triggered a reload") {
             starts.get() == before + 1 && requests.get() > 1
@@ -1495,46 +1536,8 @@ class GestureJourneyTest {
 
     // ---- 6. Address-pill swipe opens the history page ------------------------
 
-    // Only replace the HTTP response. Keep the app's navigation and history callbacks.
-    private fun servePage(activity: MainActivity, tabId: Long, fixtureUrl: String, fixtureTitle: String):
-        java.util.concurrent.atomic.AtomicInteger {
-        val requests = java.util.concurrent.atomic.AtomicInteger()
-        instrumentation.runOnMainSync {
-            val view = activity.acquireWebViewForTab(tabId)
-            val delegate = view.webViewClient
-            view.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: android.webkit.WebView, request: android.webkit.WebResourceRequest
-                ): android.webkit.WebResourceResponse? {
-                    if (request.url.toString() == fixtureUrl && request.isForMainFrame) {
-                        requests.incrementAndGet()
-                        val html = "<!doctype html><title>$fixtureTitle</title><body>Local visit</body>"
-                        return android.webkit.WebResourceResponse("text/html", "UTF-8",
-                            java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
-                    }
-                    return android.webkit.WebResourceResponse("text/plain", "UTF-8",
-                        java.io.ByteArrayInputStream(ByteArray(0)))
-                }
-
-                override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
-                                                       request: android.webkit.WebResourceRequest): Boolean =
-                    delegate.shouldOverrideUrlLoading(view, request)
-
-                override fun onPageStarted(view: android.webkit.WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    delegate.onPageStarted(view, url, favicon)
-                }
-
-                override fun doUpdateVisitedHistory(view: android.webkit.WebView, url: String, isReload: Boolean) {
-                    delegate.doUpdateVisitedHistory(view, url, isReload)
-                }
-
-                override fun onPageFinished(view: android.webkit.WebView, url: String) {
-                    delegate.onPageFinished(view, url)
-                }
-            }
-        }
-        return requests
-    }
+    private fun servePage(activity: MainActivity, tabId: Long, fixtureUrl: String, fixtureTitle: String) =
+        (activity.application as OfflineApplication).serve(tabId, fixtureUrl, fixtureTitle)
 
     @Test
     fun pillSwipe_opensHistoryPage() = verifyHistory(fromFavorite = false)
@@ -1701,8 +1704,8 @@ class GestureJourneyTest {
             tabsOf(s).count { it.optBoolean("pinned", false) } == 2
         }
 
-        val archObj = awaitObject("arch stocked row") { device.findObject(By.textContains("tndd/arch")) }
-        val moonObj = awaitObject("moon stocked row") { device.findObject(By.textContains("Moon")) }
+        val archObj = awaitObject("arch stocked row") { findSidebarText("tndd/arch") }
+        val moonObj = awaitObject("moon stocked row") { findSidebarText("Moon") }
         val archPt = Point(archObj.visibleBounds.centerX(), archObj.visibleBounds.centerY())
         val moonPt = Point(moonObj.visibleBounds.centerX(), moonObj.visibleBounds.centerY())
         // Drag the top stocked row down past the second row.
@@ -1726,7 +1729,7 @@ class GestureJourneyTest {
 
     private fun findSidebarText(substring: String): UiObject2? {
         val maxRight = (device.displayWidth * 0.85f).toInt()
-        return device.findObjects(By.textContains(substring)).firstOrNull { obj ->
+        return device.findObjects(By.clazz("android.widget.TextView").textContains(substring)).firstOrNull { obj ->
             val b = obj.visibleBounds
             b.width() > 0 && b.height() > 0 && b.right <= maxRight && b.top > (device.displayHeight * 0.25f).toInt()
         }

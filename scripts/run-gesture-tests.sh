@@ -6,7 +6,7 @@ set -euo pipefail
 
 LOG_DIR="${1:-/tmp/gt}"
 PKG="ai.muse.archproto"
-RUNNER="${PKG}.test/androidx.test.runner.AndroidJUnitRunner"
+RUNNER="${PKG}.test/ai.muse.archproto.OfflineRunner"
 mkdir -p "$LOG_DIR"
 rm -f "$LOG_DIR"/t[0-9]*.log "$LOG_DIR"/t[0-9]*.xml
 
