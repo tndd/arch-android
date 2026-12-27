@@ -238,7 +238,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         velocityTracker?.recycle()
         velocityTracker = null
         val released = ev.actionMasked == MotionEvent.ACTION_UP
-        val canFling = released && !webTouchCancelled && abs(velocity) > dpF(100f) &&
+        val canFling = released && !webTouchCancelled && abs(velocity) > dpF(100) &&
             lastVerticalDirection != 0 && current.observingPage
         val releaseDirection = if (velocity > 0) PageScrollProbe.FLAG_CAN_SCROLL_UP
             else PageScrollProbe.FLAG_CAN_SCROLL_DOWN
