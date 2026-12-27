@@ -177,6 +177,37 @@ class PageGestureTest {
     }
 
     @Test
+    fun nativeRootResidualCannotOverrideLiveInnerScrollRoom() {
+        page.atBottom = true
+        val gesture = start(mask = null)
+        val request = requireNotNull(gesture.beginScrollProbe(0, 0L, capture = true))
+        gesture.acceptScrollProbe(request, PageScrollProbe.Snapshot(inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 300.0, 300.0, 1300.0))
+        gesture.recordNativeResidual(PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 20L)
+        gesture.vertical(-100f, nowMs = 21L)
+        assertEquals(PageSwipeMode.PAGE_SCROLLING, gesture.mode)
+        assertFalse(gesture.overscrolling)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_UP, 80L)
+        gesture.vertical(-120f, -20f, nowMs = 81L)
+        assertEquals(PageSwipeMode.OVERSCROLL_BOTTOM, gesture.mode)
+    }
+
+    @Test
+    fun potentialWrapperNeedsLiveMoveBeforeRootRefreshCanOwnTouch() {
+        val gesture = start(mask = null)
+        val request = requireNotNull(gesture.beginScrollProbe(0, 0L, capture = true))
+        gesture.acceptScrollProbe(request, PageScrollProbe.Snapshot(
+            PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN, 0.0))
+        gesture.recordNativeResidual(PageScrollProbe.FLAG_CAN_SCROLL_UP, 20L)
+        gesture.vertical(150f, nowMs = 21L)
+        assertFalse(gesture.consumesWebTouch)
+        assertFalse(gesture.armed)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_UP, 80L)
+        gesture.vertical(170f, 20f, nowMs = 81L)
+        assertFalse(gesture.consumesWebTouch)
+        assertFalse(gesture.armed)
+    }
+
+    @Test
     fun innerTopBounceIsVisualOnlyEvenWhenRootAtTop() {
         val gesture = start(mask = inner or PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
         gesture.vertical(150f)

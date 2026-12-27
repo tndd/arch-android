@@ -37,6 +37,7 @@ internal class PageGesture(
     private var refreshThreshold = trigger + if (wasHolding) 32 * density else 0f
 
     val hasPendingProbe get() = probePending
+    val hasKnownInnerOwner get() = PageScrollProbe.hasInnerRange(snapshot?.mask)
     val overscrolling get() = mode == PageSwipeMode.PULL_TO_REFRESH ||
         mode == PageSwipeMode.OVERSCROLL_TOP || mode == PageSwipeMode.OVERSCROLL_BOTTOM
     // Both visual edges are passive. Only actual root pull-to-refresh owns touch.
@@ -124,9 +125,10 @@ internal class PageGesture(
             nowMs - residualAtMs in 0..PROBE_MAX_AGE_MS &&
             atNativeEdge(page, direction) && residualAtMs >= confirmedAtMs
         val confirmed = lastSnapshot(nowMs)?.takeIf { confirmedScrollY == page.scrollY }
-        // A newer actual residual is stronger than a pre-edge DOM snapshot.
-        // It authorizes only a visual effect, never root refresh ownership.
-        if (nativeEvidence) return true
+        // An excess relative to the native ROOT range must not contradict
+        // a measurable inner chain. Prefer its live geometry. For an opaque
+        // owner or known root, use only actual recent native unconsumed delta.
+        if (nativeEvidence && (snapshot == null || PageScrollProbe.isKnownRoot(snapshot?.mask))) return true
         if (confirmed != null) {
             if (!PageScrollProbe.allowsOverscroll(confirmed.mask, direction)) return false
             // A potential/real inner chain may grow or move immediately after
@@ -152,7 +154,7 @@ internal class PageGesture(
         // not change its scroll owner. Do not give an empty dynamic list or
         // a framed/script-owned touch root-refresh ownership.
         val rootOwner = PageScrollProbe.isKnownRoot(mask) ||
-            (PageScrollProbe.isPotentialWrapperOnly(mask) && !page.atBottom)
+            (PageScrollProbe.isPotentialWrapperOnly(mask) && confirmedFromMove && !page.atBottom)
         return if (page.atTop && refreshEligible && confirmedScrollY == page.scrollY &&
             rootOwner && PageScrollProbe.allowsOverscroll(mask, PageScrollProbe.FLAG_CAN_SCROLL_UP)
         ) PageSwipeMode.PULL_TO_REFRESH else PageSwipeMode.OVERSCROLL_TOP

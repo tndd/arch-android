@@ -27,6 +27,10 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var momentumProbe: Runnable? = null
     var momentumToken: Long? = null
 
+    fun momentumDiagnostic(message: () -> String) {
+        (targetWebView as? ArchWebView)?.onScrollEdgeDiagnostic?.let { it(message()) }
+    }
+
     fun evaluateProbe(js: String, callback: ((String?) -> Unit)? = null) {
         (targetWebView as? ArchWebView)?.onScrollProbeEvaluation?.invoke()
         targetWebView.evaluateJavascript(js, if (callback == null) null else android.webkit.ValueCallback { callback(it) })
@@ -71,7 +75,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         }
     }
 
-    /** Follow a measurable inner fling to a real edge if no native residual is emitted. */
+    /** Follow a measurable inner fling to a real edge; root residual alone is insufficient. */
     fun watchInnerMomentum(current: PageGesture, initial: PageScrollProbe.Snapshot, velocity: Float, direction: Int, id: Long) {
         val url = captureUrl
         val started = SystemClock.uptimeMillis()
@@ -81,6 +85,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         var measuredSpeed = 0f
         var stillSamples = 0
         momentumToken = id
+        momentumDiagnostic { "watch start direction=$direction velocity=$velocity initial=$initial" }
         lateinit var task: Runnable
         fun schedule() {
             momentumProbe = task
@@ -104,6 +109,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                     return@evaluateProbe
                 }
                 val next = PageScrollProbe.parseSnapshot(raw)
+                momentumDiagnostic { "watch sample next=$next last=$last" }
                 if (next == null || !PageScrollProbe.hasInnerRange(next.mask)) {
                     stopMomentumProbe()
                     return@evaluateProbe
@@ -128,6 +134,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                     if (lastMovementTime != 0L && now - lastMovementTime <= 120L) {
                         val speed = minOf(abs(velocity), measuredSpeed)
                         (targetWebView as? ArchWebView)?.resetTrackedScrollVelocity()
+                        momentumDiagnostic { "watch reached real edge: speed=$speed measured=$measuredSpeed" }
                         motion.bounce(speed, down)
                     }
                     stopMomentumProbe()
@@ -243,7 +250,9 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         val releaseDirection = if (velocity > 0) PageScrollProbe.FLAG_CAN_SCROLL_UP
             else PageScrollProbe.FLAG_CAN_SCROLL_DOWN
         val initial = current.lastSnapshot(SystemClock.uptimeMillis(), 300L)
-        if (targetWebView is ArchWebView && canFling && releaseDirection == lastVerticalDirection) {
+        momentumDiagnostic { "release mode=${current.mode} velocity=$velocity direction=$releaseDirection vertical=$lastVerticalDirection canFling=$canFling initial=$initial pending=${current.hasPendingProbe}" }
+        if (targetWebView is ArchWebView && canFling && releaseDirection == lastVerticalDirection &&
+            !current.hasKnownInnerOwner) {
             targetWebView.recordTouchReleaseVelocity(velocity, true)
         }
         if (canFling && current.observingPage && releaseDirection == lastVerticalDirection &&
