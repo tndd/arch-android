@@ -3,6 +3,7 @@ package ai.muse.archproto
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.webkit.WebView
+import kotlin.math.abs
 
 internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     val motion = PageOverscrollMotion(this, targetWebView)
@@ -18,11 +19,14 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var lastRawY = 0f
     var activePointerId = MotionEvent.INVALID_POINTER_ID
     var velocityTracker: VelocityTracker? = null
+    var webTouchCancelled = false
 
     fun probeScrollability(current: PageGesture, ev: MotionEvent) {
+        val scrollY = page.scrollY
+        val sequence = current.beginScrollProbe(scrollY) ?: return
         val url = targetWebView.url
         if (isNewTabUrl(url) || url == "about:blank") {
-            current.scrollMask = 0
+            current.acceptScrollProbe(sequence, 0)
             return
         }
         val w = targetWebView.width.toFloat()
@@ -30,7 +34,11 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         if (url.isNullOrBlank() || w <= 0f || h <= 0f) return
         val js = PageScrollProbe.buildProbeJs(ev.x / w, ev.y / h)
         targetWebView.evaluateJavascript(js) { raw ->
-            current.scrollMask = PageScrollProbe.parseMask(raw)
+            if (gesture === current && targetWebView.url == url) {
+                // The gesture stores the requested offset; a result at an old
+                // offset can identify the scroll owner, but cannot confirm this edge.
+                current.acceptScrollProbe(sequence, PageScrollProbe.parseMask(raw))
+            }
         }
     }
 
@@ -61,11 +69,17 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         current.drag(page, step)
         if (wasPulling && current.offset <= 0f) resetPullRefreshIndicatorImmediate()
         targetWebView.translationY = SpringMotion.rubberBand(current.offset, motion.dimension)
-        if (!current.overscrolling) {
-            // 端で一度キャンセルしたタッチ列を現在位置から再開する。
+        // Never cancel or consume a DOWN/MOVE/UP stream for a bottom bounce.
+        // A false "bottom" from a WebView/DOM snapshot must not stop native scrolling.
+        if (current.consumesWebTouch && !webTouchCancelled) {
+            sendSyntheticActionToWebView(ev, MotionEvent.ACTION_CANCEL)
+            webTouchCancelled = true
+        } else if (!current.consumesWebTouch && webTouchCancelled) {
+            // Only a previously intercepted pull-to-refresh needs a new DOWN.
             sendSyntheticActionToWebView(ev, MotionEvent.ACTION_DOWN)
-            return false
+            webTouchCancelled = false
         }
+        if (!current.overscrolling) return false
         if (current.offset > 0f && current.refreshEligible) {
             if (current.armed && !wasArmed) {
                 hapticTick(targetWebView)
@@ -73,33 +87,39 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             }
             updatePullRefreshIndicator(targetWebView.translationY, current.progress, current.armed)
         }
-        return true
+        return current.consumesWebTouch
     }
 
     fun move(current: PageGesture, ev: MotionEvent): Boolean {
         addRawVelocitySample(ev)
         if (current.mode == PageSwipeMode.IGNORED || sidebarOpen || commandBarVisible) {
             lastRawY = ev.rawY
-            return false
+            return webTouchCancelled
         }
-        if (ev.findPointerIndex(activePointerId) < 0) return current.overscrolling
+        if (ev.findPointerIndex(activePointerId) < 0) return webTouchCancelled
 
         // WebView自体が移動するため、差分は画面座標で計算する。
         val dx = ev.rawX - downRawX
         val step = ev.rawY - lastRawY
         lastRawY = ev.rawY
         if (current.observingPage) {
-            current.resolve(page, dx, ev.rawY - downRawY, step, targetWebView.translationY, motion.dimension)
+            val dy = ev.rawY - downRawY
+            // If the root has moved to an apparent edge, the DOWN hit-test is stale.
+            // Reconfirm the current position asynchronously; meanwhile keep scrolling.
+            if (abs(dy) >= abs(dx) &&
+                ((step > 0.5f && page.atTop) || (step < -0.5f && page.atBottom))) {
+                probeScrollability(current, ev)
+            }
+            current.resolve(page, dx, dy, step, targetWebView.translationY, motion.dimension)
             if (current.overscrolling) {
                 motion.interrupt()
-                sendSyntheticActionToWebView(ev, MotionEvent.ACTION_CANCEL)
             } else if (current.mode != PageSwipeMode.UNDECIDED) {
                 motion.settleIfDisplaced()
                 if (current.mode == PageSwipeMode.NEW_PAGE_DRAG) beginNewPageDrag()
             }
         }
 
-        // 横スワイプは監視のみ。上下端を引っ張る間だけイベントを消費する。
+        // 横スワイプと下端バウンドは監視のみ。更新の引っ張りだけイベントを消費する。
         when (current.mode) {
             PageSwipeMode.OPEN_SIDEBAR -> if (current.shouldOpenSidebar(dx)) openSidebar()
             PageSwipeMode.NEW_PAGE_DRAG -> applyNewPageDrag(dx)
@@ -117,8 +137,10 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         velocityTracker?.recycle()
         velocityTracker = null
         val released = ev.actionMasked == MotionEvent.ACTION_UP
-        if (released && current.observingPage && targetWebView is ArchWebView) {
-            targetWebView.recordTouchReleaseVelocity(velocity)
+        if (released && !webTouchCancelled && targetWebView is ArchWebView &&
+            (current.observingPage || current.mode == PageSwipeMode.OVERSCROLL_BOTTOM)
+        ) {
+            targetWebView.recordTouchReleaseVelocity(velocity, current.allowsRootMomentum)
         }
         when (current.mode) {
             PageSwipeMode.NEW_PAGE_DRAG ->
@@ -134,7 +156,9 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         }
         gesture = null
         activePointerId = MotionEvent.INVALID_POINTER_ID
-        return current.overscrolling
+        val consumed = webTouchCancelled
+        webTouchCancelled = false
+        return consumed
     }
 
     if (targetWebView is ArchWebView) {
@@ -151,6 +175,8 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = ev.getPointerId(0)
+                webTouchCancelled = false
+                (targetWebView as? ArchWebView)?.resetTrackedScrollVelocity()
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain()
                 addRawVelocitySample(ev)
@@ -169,11 +195,11 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 if (current.mode == PageSwipeMode.PULL_TO_REFRESH) hidePullRefreshIndicator(triggerReload = false)
                 if (current.overscrolling) motion.settle()
                 current.ignore()
-                false
+                webTouchCancelled
             }
             MotionEvent.ACTION_MOVE -> gesture?.let { move(it, ev) } ?: false
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> gesture?.let { finish(it, ev) } ?: false
-            else -> false
+            else -> webTouchCancelled
         }
     }
 }

@@ -365,6 +365,214 @@ class GestureJourneyTest {
     }
 
     @Test
+    fun nestedScroll_fullSwipesPreserveWebViewTouch() {
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        awaitState("seed state written", 30_000) { true }
+        lateinit var view: ArchWebView
+        instrumentation.runOnMainSync {
+            view = ArchWebView(activity) { false }
+            activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
+            activity.installPageGestures(view)
+            view.settings.javaScriptEnabled = true
+            view.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        awaitCondition("web view ready") {
+            var ready = false
+            instrumentation.runOnMainSync {
+                ready = view.width > 0 && view.height > 0 && !activity.commandBarVisible
+            }
+            ready
+        }
+        val expected = PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN
+
+        // Unlike the fast pre-callback check, dispatch a full DOWN/MOVE/UP
+        // stream on separate UI turns and measure the actual scroller's scrollTop.
+        // Wait for the production DOWN probe to answer before moving.
+        fun js(script: String): String? {
+            val answer = java.util.concurrent.atomic.AtomicReference<String?>()
+            val done = java.util.concurrent.CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                view.evaluateJavascript(script) { raw ->
+                    answer.set(raw)
+                    done.countDown()
+                }
+            }
+            assertTrue("JS evaluation timed out", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            return answer.get()
+        }
+
+        fun nativeCanScrollDown(): Boolean {
+            var result = false
+            instrumentation.runOnMainSync { result = view.canScrollVertically(1) }
+            return result
+        }
+
+        fun fixture(name: String, body: String, rootStationary: Boolean = true) {
+            instrumentation.runOnMainSync {
+                view.cancelOverscroll?.invoke()
+                view.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                view.loadDataWithBaseURL("https://scroll-fixture.invalid/$name", """
+                    <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+                    <style>
+                        html,body{margin:0;height:100%;overflow:hidden;user-select:none}
+                        .list{height:100%;overflow-y:auto}
+                    </style>
+                    <body data-fixture="$name">$body</body>
+                """.trimIndent(), "text/html", "UTF-8", null)
+            }
+            awaitCondition("$name fixture ready") {
+                js("document.body && document.body.dataset.fixture === '$name'") == "true" &&
+                    nativeCanScrollDown() != rootStationary
+            }
+        }
+
+        fun swipe(startY: Float = 0.8f, endY: Float = 0.3f, afterDown: () -> Unit = {}): Boolean {
+            val downTime = SystemClock.uptimeMillis()
+            var bounced = false
+            fun event(action: Int, y: Float) {
+                instrumentation.runOnMainSync {
+                    val touch = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                        view.width / 2f, view.height * y, 0)
+                    touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    view.dispatchTouchEvent(touch)
+                    touch.recycle()
+                    if (action == MotionEvent.ACTION_MOVE && view.isManualOverscrollActive()) bounced = true
+                }
+            }
+            event(MotionEvent.ACTION_DOWN, startY)
+            try {
+                // Evaluation requests in the renderer are ordered. This barrier
+                // rules out success caused solely by a pending DOWN probe.
+                js("true")
+                afterDown()
+                for (i in 1..20) {
+                    event(MotionEvent.ACTION_MOVE, startY + (endY - startY) * i / 20f)
+                    SystemClock.sleep(20)
+                }
+            } finally {
+                event(MotionEvent.ACTION_UP, endY)
+            }
+            return bounced
+        }
+
+        fun checkScrollable(name: String, top: String, expectedMask: Int?) {
+            val mask = PageScrollProbe.parseMask(js(PageScrollProbe.buildProbeJs(0.5f, 0.75f)))
+            assertEquals("$name starts unscrolled", 0.0, js(top)?.toDoubleOrNull() ?: -1.0, 0.0)
+            val bounced = swipe()
+            awaitCondition("$name actual scrollTop increased") {
+                (js(top)?.toDoubleOrNull() ?: -1.0) > 30.0
+            }
+            assertFalse("$name scrolled yet Arch applied an edge bounce", bounced)
+            assertEquals("$name DOM hit-test", expectedMask, mask)
+        }
+
+        fixture("nested", """<main class="list" id="list"><div style="height:400vh">Rows</div></main>""")
+        checkScrollable("nested", "document.getElementById('list').scrollTop", expected)
+
+        fixture("shadow", """
+            <div id="host" style="height:100%"></div>
+            <script>
+                document.getElementById('host').attachShadow({mode:'open'}).innerHTML=
+                    '<main id="list" style="height:100%;overflow-y:auto"><div style="height:400vh">Rows</div></main>';
+            </script>
+        """.trimIndent())
+        checkScrollable("shadow", "document.getElementById('host').shadowRoot.getElementById('list').scrollTop", expected)
+
+        fixture("iframe", """
+            <iframe id="frame" style="display:block;width:100%;height:100%;border:0"
+                srcdoc="<meta name='viewport' content='width=device-width'><style>html,body{margin:0}</style><div style='height:400vh'>Rows</div>">
+            </iframe>
+        """.trimIndent())
+        awaitCondition("frame content ready") {
+            js("!!document.getElementById('frame').contentDocument?.scrollingElement && " +
+                "document.getElementById('frame').contentDocument.scrollingElement.scrollHeight > " +
+                "document.getElementById('frame').contentDocument.scrollingElement.clientHeight") == "true"
+        }
+        checkScrollable("iframe", "document.getElementById('frame').contentDocument.scrollingElement.scrollTop", null)
+
+        fixture("growing", """<main class="list" id="list"><div id="rows" style="height:100%">Rows</div></main>""")
+        val growingTop = "document.getElementById('list').scrollTop"
+        val emptyListMask = PageScrollProbe.parseMask(js(PageScrollProbe.buildProbeJs(0.5f, 0.75f)))
+        assertFalse("Growing list bounced on stale DOWN state", swipe {
+            assertEquals("true", js("document.getElementById('rows').style.height='400vh'; " +
+                "document.getElementById('list').scrollHeight > document.getElementById('list').clientHeight"))
+        })
+        assertEquals(PageScrollProbe.FLAG_HAS_INNER_SCROLLER, emptyListMask)
+        // Some WebView versions latch the original scroll owner for the first
+        // touch; the newly expanded list must scroll at least on the next full swipe.
+        val before = js(growingTop)?.toDoubleOrNull() ?: -1.0
+        assertFalse("Expanded list bounced", swipe())
+        awaitCondition("expanded list actual scrollTop increased") {
+            (js(growingTop)?.toDoubleOrNull() ?: -1.0) > before + 30.0
+        }
+
+        // Defense in depth: a web app can scroll its own overflow-hidden element
+        // using touch events, without exposing a native root or overflow-auto range.
+        // Even if Arch still classifies it as "bottom", it must deliver the whole
+        // touch stream. Requiring touchend and substantial actual scroll movement
+        // catches the ACTION_CANCEL/MOVE-consumption bug independently of probe fixes.
+        fixture("scripted", """
+            <div id="list" style="height:100%;overflow:hidden;touch-action:none">
+                <div style="height:400vh">Rows</div>
+            </div>
+            <script>
+                var list=document.getElementById('list'), lastY=0;
+                window.endCount=0;
+                list.addEventListener('touchstart',function(e){lastY=e.touches[0].clientY;});
+                list.addEventListener('touchmove',function(e){
+                    var y=e.touches[0].clientY;
+                    list.scrollTop+=lastY-y;
+                    lastY=y;
+                    e.preventDefault();
+                },{passive:false});
+                list.addEventListener('touchend',function(){window.endCount++;});
+            </script>
+        """.trimIndent())
+        assertEquals(0, PageScrollProbe.parseMask(js(PageScrollProbe.buildProbeJs(0.5f, 0.75f))))
+        swipe()
+        awaitCondition("scripted scroll receives MOVE and UP even at a misleading native edge") {
+            (js("document.getElementById('list').scrollTop")?.toDoubleOrNull() ?: -1.0) > 100.0 &&
+                js("window.endCount") == "1"
+        }
+
+        // Normal document scrolling, and an actual edge on that same document,
+        // must still work (do not merely switch off the Arch bounce).
+        fixture("root", """<style>html,body{height:auto;overflow:visible}</style><div style="height:400vh">Rows</div>""",
+            rootStationary = false)
+        // A short downward pull at a genuine top still gives refresh resistance
+        // without reaching the reload threshold.
+        var shortPullFraction = 0f
+        instrumentation.runOnMainSync {
+            shortPullFraction = (60f * density / view.height).coerceAtMost(0.2f)
+        }
+        assertTrue("Real document top should still pull", swipe(0.4f, 0.4f + shortPullFraction))
+        awaitCondition("top spring settled without reloading") {
+            var settled = false
+            instrumentation.runOnMainSync {
+                settled = !view.isManualOverscrollActive() && kotlin.math.abs(view.translationY) < 1f
+            }
+            settled && js("document.body.dataset.fixture === 'root'") == "true"
+        }
+        checkScrollable("root", "document.scrollingElement.scrollTop", PageScrollProbe.FLAG_CAN_SCROLL_DOWN)
+        js("window.scrollTo(0, document.scrollingElement.scrollHeight); true")
+        awaitCondition("real document bottom reached") {
+            !nativeCanScrollDown() && js("document.scrollingElement.scrollTop > 0") == "true"
+        }
+        assertTrue("Real document bottom should still bounce", swipe())
+        awaitCondition("real edge spring settled") {
+            var settled = false
+            instrumentation.runOnMainSync {
+                settled = !view.isManualOverscrollActive() && kotlin.math.abs(view.translationY) < 1f
+            }
+            settled
+        }
+    }
+
+    @Test
     fun settingsShowsInstalledBuildIdentity() {
         val ctx = instrumentation.targetContext
         val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
