@@ -364,6 +364,29 @@ class GestureJourneyTest {
         }
     }
 
+    @Test
+    fun settingsShowsInstalledBuildIdentity() {
+        val ctx = instrumentation.targetContext
+        val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+        val activity = instrumentation.startActivitySync(intent) as MainActivity
+        awaitState("seed state written", 30_000) { true }
+        val installedPackage = ctx.packageManager.getPackageInfo(PKG, 0)
+        val updatedAt = java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
+        ).format(java.util.Date(installedPackage.lastUpdateTime))
+        instrumentation.runOnMainSync {
+            activity.settingsController.showDetailedSettings()
+            val body = activity.settingsController.detailBody
+            val footer = body.getChildAt(body.childCount - 1) as android.widget.TextView
+            assertEquals(
+                "arch ${installedPackage.versionName}\n端末での更新: $updatedAt",
+                footer.text.toString()
+            )
+        }
+    }
+
     // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------
 
     @Test

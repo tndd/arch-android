@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      apk_version: ${{ steps.apk_identity.outputs.version_name }}
     steps:
       - uses: actions/checkout@v7
 
@@ -50,6 +52,21 @@ jobs:
             sleep 30
           done
           [ "$ok" = 1 ]
+
+      # Read the version from the built APK itself, not from Gradle's source.
+      # checkout uses the merge commit on PRs and the pushed commit on main.
+      - name: Verify APK build identity
+        id: apk_identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk)"
+          VERSION_NAME="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")"
+          if [[ "$VERSION_NAME" != *" (${GITHUB_SHA::7})" ]]; then
+            echo "::error::APK version '$VERSION_NAME' does not identify commit $GITHUB_SHA"
+            exit 1
+          fi
+          echo "Verified APK version: $VERSION_NAME"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -198,10 +215,11 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           SHA: ${{ github.sha }}
+          APK_VERSION: ${{ needs.build.outputs.apk_version }}
         run: |
           cp apk/app-debug.apk apk/arch-proto-debug.apk
           SHORT_SHA="${SHA::7}"
-          NOTES="Automated debug build from commit \`${SHORT_SHA}\`."
+          NOTES="$(printf 'Automated debug build from commit `%s`.\n\nAPK version: `%s`\n\nRelease update (UTC): %s\n' "$SHORT_SHA" "$APK_VERSION" "$(date -u +'%Y-%m-%d %H:%M:%S')")"
           if [ "$REF_TYPE" = "tag" ]; then
             TAG="$REF_NAME"
             TITLE="Arch Proto ${TAG}"
