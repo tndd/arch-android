@@ -1227,7 +1227,12 @@ class GestureJourneyTest {
         verifyRootRefresh(wrapped = true)
     }
 
-    private fun verifyRootRefresh(wrapped: Boolean) {
+    @Test
+    fun rootPullRefresh_pauseDoesNotResetHeldPull() {
+        verifyRootRefresh(wrapped = false, pause = true)
+    }
+
+    private fun verifyRootRefresh(wrapped: Boolean, pause: Boolean = false) {
         val f = ScrollFixture()
         val url = "https://root-refresh-fixture.invalid/visit"
         val starts = java.util.concurrent.atomic.AtomicInteger()
@@ -1262,7 +1267,16 @@ class GestureJourneyTest {
         }
         f.awaitVisualState()
         val before = starts.get()
-        val pull = f.swipe(0.15f, 0.85f, steps = 30, stepDelayMs = 24L)
+        val offsets = mutableListOf<Float>()
+        val pull = f.swipe(0.15f, 0.85f, steps = 30, stepDelayMs = 24L, onMove = { y, _ ->
+            offsets.add(y)
+            // Keep the pointer down beyond the lifetime of the last DOM sample.
+            if (pause && offsets.size == 12) SystemClock.sleep(350)
+        })
+        if (pause) assertTrue("Held pull must keep advancing until UP: $offsets",
+            offsets[11] > 4 * density && offsets.last() > offsets[11] &&
+                offsets.zipWithNext().all { (a, b) -> b >= a })
+
         assertTrue("Root refresh must visibly pull: $pull", pull.maxY > 4 * density)
         awaitCondition("armed root refresh triggered a reload") {
             starts.get() == before + 1 && requests.get() > 1
