@@ -328,21 +328,24 @@ class GestureJourneyTest {
             view.settings.javaScriptEnabled = true
             view.loadData("""
                 <!doctype html><meta name="viewport" content="width=device-width">
-                <style>body{margin:0} main{position:fixed;inset:0;overflow:auto}</style>
+                <style>html,body{margin:0;height:100%;overflow:hidden} main{height:100%;overflow:auto}</style>
                 <main><div style="height:400vh">Scrollable list</div></main>
             """.trimIndent(), "text/html", "UTF-8")
         }
+        val expected = PageScrollProbe.FLAG_HAS_INNER_SCROLLER or PageScrollProbe.FLAG_CAN_SCROLL_DOWN
+        val loaded = java.util.concurrent.CountDownLatch(1)
         awaitCondition("nested list displayed with stationary root") {
-            var ready = false
             instrumentation.runOnMainSync {
-                ready = view.url?.startsWith("data:") == true && view.progress == 100 &&
-                    view.height > 0 && !view.canScrollVertically(1) && !activity.commandBarVisible
+                if (view.height > 0 && !view.canScrollVertically(1) && !activity.commandBarVisible) {
+                    view.evaluateJavascript(PageScrollProbe.buildProbeJs(0.5f, 0.75f)) { raw ->
+                        if (raw == expected.toString()) loaded.countDown()
+                    }
+                }
             }
-            ready
+            loaded.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
         instrumentation.runOnMainSync {
-            // Dispatch in one UI turn so the asynchronous JS callback cannot run
-            // before MOVE, even on a fast device.
+            // 同じUI処理内で送信し、高速な端末でもMOVEの前にJSの応答が届かないようにする。
             for (offset in listOf(0f, -20f * density)) {
                 view.translationY = offset
                 val start = SystemClock.uptimeMillis() - 100

@@ -60,8 +60,7 @@ internal object PageScrollProbe {
     fun parseMask(rawResult: String?): Int? =
         rawResult?.trim()?.trim('"')?.toIntOrNull()?.takeIf { it in 0..7 }
 
-    // A busy renderer can answer after the first MOVE. Sending CANCEL before
-    // the hit test completes would irreversibly interrupt the inner scroll.
+    // 判定前にACTION_CANCELを送ると、応答が遅いページで一覧のスクロールを中断してしまう。
     fun allowsOverscroll(mask: Int?, direction: Int, rootMoved: Boolean): Boolean =
         mask != null && (mask and FLAG_HAS_INNER_SCROLLER) == 0 &&
             (rootMoved || (mask and direction) == 0)
