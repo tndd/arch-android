@@ -120,11 +120,19 @@ internal class PageGesture(
     private fun atNativeEdge(page: Page, direction: Int) =
         if (direction == PageScrollProbe.FLAG_CAN_SCROLL_UP) page.atTop else page.atBottom
 
+    private val pullingTop get() = consumesWebTouch || mode == PageSwipeMode.OVERSCROLL_TOP
+
+    // A pause between MOVEs can outlive the probe. Keep an established pull
+    // while waiting for the next sample. New gestures and reversals still
+    // need fresh evidence, and any new result replaces the old one.
+    private fun edgeSnapshot(direction: Int, nowMs: Long) =
+        if (pullingTop && direction == PageScrollProbe.FLAG_CAN_SCROLL_UP) snapshot else lastSnapshot(nowMs)
+
     private fun canEdge(page: Page, direction: Int, nowMs: Long): Boolean {
         val nativeEvidence = residualDirection == direction &&
             nowMs - residualAtMs in 0..PROBE_MAX_AGE_MS &&
             atNativeEdge(page, direction) && residualAtMs >= confirmedAtMs
-        val confirmed = lastSnapshot(nowMs)?.takeIf { confirmedScrollY == page.scrollY }
+        val confirmed = edgeSnapshot(direction, nowMs)?.takeIf { confirmedScrollY == page.scrollY }
         // Chromium can latch a stationary root before an empty inner list grows.
         // Its residual cannot override a measurable (or pending) DOM chain.
         if (snapshot == null) return !probePending && confirmedScrollY != null && nativeEvidence
@@ -148,7 +156,7 @@ internal class PageGesture(
         canEdge(page, PageScrollProbe.FLAG_CAN_SCROLL_DOWN, nowMs)
 
     private fun topMode(page: Page, nowMs: Long): PageSwipeMode {
-        val mask = lastSnapshot(nowMs)?.mask
+        val mask = edgeSnapshot(PageScrollProbe.FLAG_CAN_SCROLL_UP, nowMs)?.mask
         // A vertically empty wrapper around a real scrolling document does
         // not change its scroll owner. Do not give an empty dynamic list or
         // a framed/script-owned touch root-refresh ownership.
@@ -213,7 +221,7 @@ internal class PageGesture(
         check(overscrolling)
         // A dynamic page may gain scrollable content after an edge was confirmed.
         // Let the native scrolling path continue instead of keeping a latched bounce.
-        val atUpperVisual = mode == PageSwipeMode.PULL_TO_REFRESH || mode == PageSwipeMode.OVERSCROLL_TOP
+        val atUpperVisual = pullingTop
         if ((mode == PageSwipeMode.OVERSCROLL_BOTTOM && !canBounce(page, nowMs)) ||
             (atUpperVisual && !canPull(page, nowMs)) ||
             (consumesWebTouch && topMode(page, nowMs) != PageSwipeMode.PULL_TO_REFRESH)) {
