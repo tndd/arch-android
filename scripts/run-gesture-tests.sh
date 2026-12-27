@@ -22,13 +22,23 @@ while IFS= read -r id; do TESTS+=("$id"); done < scripts/instrumentation.txt
 
 # Keep diagnostic failures from masking the original test verdict. All data
 # is from the isolated CI emulator and the deterministic seed state.
+diagnostic() {
+  uv run --project scripts --locked python -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(["adb", *sys.argv[1:]], timeout=10).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "$@"
+}
+
 capture_failure() {
   local prefix="$1"
-  timeout 10s adb exec-out screencap -p > "$prefix.png" 2>/dev/null || true
-  timeout 10s adb logcat -d > "$prefix.logcat.txt" 2>&1 || true
-  timeout 10s adb shell run-as "$PKG" cat files/arch-state.json > "$prefix.state.json" 2>/dev/null || true
-  if timeout 10s adb shell uiautomator dump /sdcard/arch-ci-window.xml >/dev/null 2>&1; then
-    timeout 10s adb pull /sdcard/arch-ci-window.xml "$prefix.ui.xml" >/dev/null 2>&1 || true
+  diagnostic exec-out screencap -p > "$prefix.png" 2>/dev/null || true
+  diagnostic logcat -d > "$prefix.logcat.txt" 2>&1 || true
+  diagnostic shell run-as "$PKG" cat files/arch-state.json > "$prefix.state.json" 2>/dev/null || true
+  if diagnostic shell uiautomator dump /sdcard/arch-ci-window.xml >/dev/null 2>&1; then
+    diagnostic pull /sdcard/arch-ci-window.xml "$prefix.ui.xml" >/dev/null 2>&1 || true
   fi
 }
 
