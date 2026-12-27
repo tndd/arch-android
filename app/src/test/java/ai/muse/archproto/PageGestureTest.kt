@@ -56,6 +56,29 @@ class PageGestureTest {
     }
 
     @Test
+    fun rootResidualCannotOverrideGrowingInnerRange() {
+        page.atBottom = true
+        val gesture = start(mask = null)
+        val down = requireNotNull(gesture.beginScrollProbe(0, 0, capture = true))
+        val direction = PageScrollProbe.FLAG_CAN_SCROLL_DOWN
+        gesture.recordNativeResidual(direction, 1)
+        gesture.vertical(-30f, nowMs = 2)
+        assertFalse(gesture.overscrolling)
+        gesture.acceptScrollProbe(down, PageScrollProbe.Snapshot(PageScrollProbe.FLAG_HAS_INNER_SCROLLER, 0.0), 3)
+        gesture.recordNativeResidual(direction, 20)
+        gesture.vertical(-50f, -20f, nowMs = 21)
+        assertFalse(gesture.overscrolling)
+        gesture.confirmProbe(inner or direction, 80)
+        gesture.recordNativeResidual(direction, 90)
+        gesture.vertical(-70f, -20f, nowMs = 91)
+        assertFalse(gesture.overscrolling)
+        gesture.confirmProbe(inner or PageScrollProbe.FLAG_CAN_SCROLL_UP, 160)
+        gesture.vertical(-90f, -20f, nowMs = 161)
+        assertEquals(-20f, gesture.offset, 0f)
+        assertFalse(gesture.consumesWebTouch)
+    }
+
+    @Test
     fun delayedHitTestCannotStealNestedScrollOrAffectNextTouch() {
         page.atBottom = true
         val previous = start(mask = null)

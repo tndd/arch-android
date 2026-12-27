@@ -124,9 +124,9 @@ internal class PageGesture(
             nowMs - residualAtMs in 0..PROBE_MAX_AGE_MS &&
             atNativeEdge(page, direction) && residualAtMs >= confirmedAtMs
         val confirmed = lastSnapshot(nowMs)?.takeIf { confirmedScrollY == page.scrollY }
-        // A newer actual residual is stronger than a pre-edge DOM snapshot.
-        // It authorizes only a visual effect, never root refresh ownership.
-        if (nativeEvidence) return true
+        // Chromium can latch a stationary root before an empty inner list grows.
+        // Its residual cannot override a measurable (or pending) DOM chain.
+        if (snapshot == null) return !probePending && confirmedScrollY != null && nativeEvidence
         if (confirmed != null) {
             if (!PageScrollProbe.allowsOverscroll(confirmed.mask, direction)) return false
             // A potential/real inner chain may grow or move immediately after
