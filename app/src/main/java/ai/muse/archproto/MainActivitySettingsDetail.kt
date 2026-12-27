@@ -8,6 +8,8 @@ import android.webkit.WebStorage
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.text.DateFormat
+import java.util.Date
 
 // ---- Stage 2: Full-Screen Detailed Settings --------------------------------
 
@@ -198,6 +200,20 @@ internal fun SettingsController.refreshDetailedSettings() {
             }
         }
     ))
+
+    // Display the installed APK's actual manifest version (works with
+    // both Gradle and the manual pipeline) and the device's update time.
+    val installedPackage = activity.packageManager.getPackageInfo(activity.packageName, 0)
+    val updatedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        .format(Date(installedPackage.lastUpdateTime))
+    detailBody.addView(TextView(activity).apply {
+        text = "arch ${installedPackage.versionName ?: "不明"}\n端末での更新: $updatedAt"
+        textSize = 12f
+        setTextColor(activity.muted)
+        gravity = Gravity.CENTER
+        setTextIsSelectable(true)
+        setPadding(0, activity.dp(20), 0, 0)
+    })
 }
 
 internal fun SettingsController.showDomainZoomManager() {

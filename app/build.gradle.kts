@@ -10,6 +10,28 @@ plugins {
 // (ordinary local builds), Gradle's default debug key is used instead.
 val keystoreFile = System.getenv("KEYSTORE_FILE")
 
+
+/** Identify the checked-out source, not the branch or the last release tag. */
+fun gitOutput(vararg args: String): String? = runCatching {
+    val result = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }
+    if (result.result.get().exitValue == 0) result.standardOutput.asText.get().trim() else null
+}.getOrNull()
+
+val checkoutRoot = gitOutput("rev-parse", "--show-toplevel")?.let { file(it).canonicalFile }
+val commitSha = if (checkoutRoot == rootProject.projectDir.canonicalFile) {
+    gitOutput("rev-parse", "--verify", "HEAD")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
+} else null
+val checkoutStatus = if (commitSha != null) gitOutput("status", "--porcelain", "--untracked-files=normal") else null
+val buildIdentity = when {
+    commitSha == null || checkoutStatus == null -> "local"
+    checkoutStatus.isNotEmpty() -> "${commitSha.take(7)}-dirty"
+    else -> commitSha.take(7)
+}
+
 android {
     namespace = "ai.muse.archproto"
     compileSdk = 34
@@ -19,7 +41,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 30
-        versionName = "0.1-prototype.30"
+        versionName = "0.1-prototype.30 ($buildIdentity)"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

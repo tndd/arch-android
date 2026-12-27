@@ -29,14 +29,28 @@
 # jar must contain real .class files, and every class of every
 # vendored jar must be defined in the finished APK's dex.
 #
-# Usage: ./manual-build.sh <versionCode> <versionName> <output.apk>
+# Usage: ./manual-build.sh <versionCode> <baseVersionName> <output.apk>
+# The checkout's build identity is appended to the provided base version name.
 set -euo pipefail
 
 VC="${1:?versionCode required}"
-VN="${2:?versionName required}"
+VN="${2:?baseVersionName required}"
 OUT="${3:?output apk path required}"
 
-PROJ="$(cd "$(dirname "$0")" && pwd)"
+PROJ="$(cd "$(dirname "$0")" && pwd -P)"
+
+# Match Gradle's build identity without requiring a Gradle daemon. Never
+# label a dirty tree or a source archive as the exact committed build.
+IDENTITY="local"
+if ROOT="$(git -C "$PROJ" rev-parse --show-toplevel 2>/dev/null)" &&
+   [[ "$ROOT" = "$PROJ" ]] &&
+   COMMIT="$(git -C "$PROJ" rev-parse --verify HEAD 2>/dev/null)" &&
+   [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
+   STATUS="$(git -C "$PROJ" status --porcelain --untracked-files=normal 2>/dev/null)"; then
+  IDENTITY="${COMMIT:0:7}"
+  if [[ -n "$STATUS" ]]; then IDENTITY="$IDENTITY-dirty"; fi
+fi
+VN="$VN ($IDENTITY)"
 export JAVA_HOME="$HOME/tools/jdk17"
 export PATH="$JAVA_HOME/bin:$PATH"
 BT="$HOME/android-sdk/build-tools/34.0.0"
@@ -141,6 +155,7 @@ cp "$WORK/base.apk" "$WORK/app.apk"
 # uninstallable on Android 14+ — fail the build instead of shipping it
 # (the v3 regression). set -e makes a failed grep stop the script.
 BADGING="$("$BT/aapt" dump badging "$OUT")"
+grep -Fq "versionName:'$VN'" <<<"$BADGING"
 grep -q "^sdkVersion:'26'$" <<<"$BADGING"
 grep -q "^targetSdkVersion:'34'$" <<<"$BADGING"
 # Gate (v12): the backup opt-out must survive into the finished APK —
