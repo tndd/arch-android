@@ -156,6 +156,7 @@ jobs:
             adb logcat -d > /tmp/gt/startup-logcat.txt
             adb shell pidof ai.muse.archproto
             ! grep -Fq "Process: ai.muse.archproto" /tmp/gt/startup-logcat.txt
+            adb shell settings put global animator_duration_scale 1.0
             adb install -r test-apk/app-debug-androidTest.apk
             bash scripts/run-gesture-tests.sh /tmp/gt
 
