@@ -509,8 +509,21 @@ class GestureJourneyTest {
                     }
                 }
             }
-            event(MotionEvent.ACTION_DOWN, startY)
+            // Injection can report success even when InputDispatcher cancels
+            // the stream on competing input and drops subsequent MOVE/UP.
+            val window = activity.window
+            val boundaries = mutableListOf<Int>()
+            val original = window.callback
+            if (viaWindow) instrumentation.runOnMainSync {
+                window.callback = object : android.view.Window.Callback by original {
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                        if (event.actionMasked != MotionEvent.ACTION_MOVE) boundaries.add(event.actionMasked)
+                        return original.dispatchTouchEvent(event)
+                    }
+                }
+            }
             try {
+                event(MotionEvent.ACTION_DOWN, startY)
                 // Renderer evaluation requests are ordered, so the next MOVE is
                 // not protected merely by the probe still being pending.
                 js("true")
@@ -528,8 +541,14 @@ class GestureJourneyTest {
                     }
                 }
             } finally {
-                event(MotionEvent.ACTION_UP, reverseTo ?: endY)
+                try {
+                    event(MotionEvent.ACTION_UP, reverseTo ?: endY)
+                } finally {
+                    if (viaWindow) instrumentation.runOnMainSync { window.callback = original }
+                }
             }
+            if (viaWindow) assertEquals("Window input interrupted: ${boundaries.map(MotionEvent::actionToString)}",
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), boundaries)
             return trace
         }
 
@@ -1005,13 +1024,9 @@ class GestureJourneyTest {
         awaitCondition("scripted list received touchend") { f.js("window.endCount") == "1" }
         val list = "document.getElementById('list')"
         f.putScrollTop(list, f.maxScroll(list))
-        val observations = mutableListOf<String>()
-        instrumentation.runOnMainSync {
-            f.view.onScrollEdgeDiagnostic = { observations.add(it) }
-        }
         val edge = f.swipe()
         val detail = f.js("[list.scrollTop,list.scrollHeight,list.clientHeight,endCount,cancelCount]")
-        assertTrue("script-owned real bottom must visibly bounce: $edge DOM=$detail $observations",
+        assertTrue("script-owned real bottom must visibly bounce: $edge DOM=$detail",
             edge.minY < -4 * density)
         awaitCondition("script-owned edge receives touchend") { f.js("window.endCount") == "2" }
         assertEquals("Visual edges never cancel scripted touch", "0", f.js("window.cancelCount"))
