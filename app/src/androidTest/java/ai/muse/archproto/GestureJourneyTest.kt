@@ -383,7 +383,6 @@ class GestureJourneyTest {
         val activity: MainActivity
         lateinit var view: ArchWebView
 
-
         init {
             val ctx = instrumentation.targetContext
             val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
@@ -854,6 +853,7 @@ class GestureJourneyTest {
         awaitCondition("Original touch ended normally") { f.js("window.fixtureEnds") == "1" }
         assertEquals("Growing inner must not be cancelled as root refresh", "0", f.js("window.fixtureCancels"))
         assertEquals("The underlying root was not reloaded", "true", f.js("document.body.dataset.fixture === 'growth-inside-root'"))
+        f.assertNoVisualBounce("dynamic inner owner", trace)
         f.awaitSettled("growth in root")
     }
 
@@ -895,6 +895,23 @@ class GestureJourneyTest {
     }
 
     @Test
+    fun pageGesture_respectsEmbeddedContentAndCss() {
+        val f = ScrollFixture()
+        val style = "<style>html,body{height:auto;overflow:visible}</style>"
+        val rows = "<div style='height:400vh'>Root</div>"
+        f.load("map", style + "<canvas style='width:100%;height:100vh'></canvas>" + rows, false)
+        f.assertNoVisualBounce("map on scrolling document", f.swipe(0.2f, 0.6f))
+        f.load("none", style + "<style>html{overscroll-behavior-y:none}</style>" + rows, false)
+        f.assertNoVisualBounce("CSS suppresses overscroll", f.swipe(0.2f, 0.6f))
+        f.load("contained", style + "<style>html{overscroll-behavior-y:contain}</style>" + rows, false)
+        f.js("window.unchanged=true")
+        val trace = f.swipe(0.2f, 0.6f)
+        assertTrue("Contained root keeps visual bounce", trace.maxY > 4 * density)
+        f.awaitSettled("contained root")
+        assertEquals("Contained root does not reload", "true", f.js("window.unchanged"))
+    }
+
+    @Test
     fun rootScroll_preservesTruePullAndBounce() {
         val f = ScrollFixture()
         f.load("root", """<style>html,body{height:auto;overflow:visible}</style><div style="height:400vh">Rows</div>""",
@@ -908,7 +925,7 @@ class GestureJourneyTest {
         f.awaitSettled("top")
         assertEquals("true", f.js("document.body.dataset.fixture === 'root'"))
         f.checkScrollable("root", "document.scrollingElement.scrollTop")
-        f.js("window.scrollTo(0, document.scrollingElement.scrollHeight); true")
+        f.putScrollTop("document.scrollingElement", f.maxScroll("document.scrollingElement"))
         awaitCondition("real document bottom reached") {
             !f.nativeCanScrollDown() && f.js("document.scrollingElement.scrollTop > 0") == "true"
         }
