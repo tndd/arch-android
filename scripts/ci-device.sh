@@ -3,6 +3,13 @@
 set -euo pipefail
 date -u +"Emulator ready %FT%TZ"
 bash scripts/verify-apks.sh
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  packages="$(adb shell pm list packages ai.muse.archproto | tr -d '\r')"
+  if [[ -n "$packages" ]]; then
+    echo "::error::Emulator must start with neither project APK installed"
+    exit 1
+  fi
+fi
 
 install_verified() {
   local apk="$1" package="$2" path actual
