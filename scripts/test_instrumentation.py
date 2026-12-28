@@ -1,6 +1,8 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from instrumentation import verify_log, verify_xml
+from instrumentation import select_shard, verify_log, verify_shards, verify_xml
 
 ID = "ai.muse.archproto.Journey#works"
 EVENT = """INSTRUMENTATION_STATUS: class=ai.muse.archproto.Journey
@@ -13,6 +15,50 @@ XML = """<testsuite tests="1" skipped="0" failures="0">
 
 
 class RunnerTests(unittest.TestCase):
+    def test_shards_cover_every_id_once(self):
+        ids = [f"{ID}{i}" for i in range(38)]
+        shards = [select_shard(ids, index, 3) for index in range(3)]
+        self.assertEqual([len(shard) for shard in shards], [13, 13, 12])
+        self.assertCountEqual([test_id for shard in shards for test_id in shard], ids)
+        self.assertEqual(select_shard(ids, 0, 1), ids)
+
+    def test_invalid_shard_rejected(self):
+        for inventory, index, count in (([ID], 0, 0), ([ID], -1, 1),
+                                        ([ID], 1, 1), ([ID], 0, 2), ([ID, ID], 0, 1)):
+            with self.subTest(inventory=inventory, index=index, count=count), self.assertRaises(ValueError):
+                select_shard(inventory, index, count)
+
+    def test_combined_shard_reports_require_every_expected_test(self):
+        ids = [ID, ID + "Other"]
+        events = EVENT.replace("numtests=1", "numtests=2")
+        discovery = (events + "1\n" + events + "0\n"
+                     + events.replace("works", "worksOther") + "1\n"
+                     + events.replace("works", "worksOther") + "0\n"
+                     + "OK (2 tests)\nINSTRUMENTATION_CODE: -1\n")
+        with TemporaryDirectory() as temporary:
+            reports = Path(temporary)
+            with self.assertRaises(ValueError):
+                verify_shards(reports, ids, 0)
+            for index, test_id in enumerate(ids):
+                directory = reports / f"gesture-test-reports-{index}"
+                directory.mkdir()
+                (directory / "discovery.log").write_text(discovery)
+                name = test_id.split("#")[1]
+                prefix = directory / f"t1_Journey#{name}"
+                prefix.with_suffix(".log").write_text(LOG.replace("works", name))
+                prefix.with_suffix(".xml").write_text(XML.replace("works", name))
+            verify_shards(reports, ids, 2)
+            (directory / "extra.log").touch()
+            with self.assertRaises(ValueError):
+                verify_shards(reports, ids, 2)
+            (directory / "extra.log").unlink()
+            prefix.with_suffix(".xml").write_text(XML)
+            with self.assertRaises(ValueError):
+                verify_shards(reports, ids, 2)
+            prefix.with_suffix(".xml").unlink()
+            with self.assertRaises(FileNotFoundError):
+                verify_shards(reports, ids, 2)
+
     def test_exact_id(self):
         verify_log(LOG, [ID])
         verify_xml(XML, ID)

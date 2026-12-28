@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the complete installed suite, one pm clear + am instrument per reviewed ID.
 # pm clear must happen outside instrumentation or it kills the test process.
-# Usage: bash scripts/run-gesture-tests.sh [log-dir]
+# Usage: bash scripts/run-gesture-tests.sh [log-dir] [shard-index] [shard-count]
+# shard-index は 0 始まり。引数省略時は全件実行。
 set -euo pipefail
 
 LOG_DIR="${1:-/tmp/gt}"
@@ -17,8 +18,12 @@ verify() {
 }
 adb shell am instrument -w -r -e log true "$RUNNER" | tr -d '\r' > "$LOG_DIR/discovery.log"
 verify "$LOG_DIR/discovery.log"
+SHARD_INDEX="${2:-0}"
+SHARD_COUNT="${3:-1}"
+SELECTION="$(verify --shard "$SHARD_INDEX" "$SHARD_COUNT")"
 TESTS=()
-while IFS= read -r id; do TESTS+=("$id"); done < scripts/instrumentation.txt
+while IFS= read -r id; do TESTS+=("$id"); done <<< "$SELECTION"
+echo "Shard $((SHARD_INDEX + 1))/$SHARD_COUNT: ${#TESTS[@]} tests"
 
 # Keep diagnostic failures from masking the original test verdict. All data
 # is from the isolated CI emulator and the deterministic seed state.

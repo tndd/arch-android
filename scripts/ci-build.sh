@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Run concurrently with AVD startup. Only signal success after all checks.
+# Build once and validate both APKs before distributing to the emulators.
 set -euo pipefail
-trap 'echo $? > "$RUNNER_TEMP/build.status.tmp"; mv "$RUNNER_TEMP/build.status.tmp" "$RUNNER_TEMP/build.status"' EXIT
 date -u +"Gradle start %FT%TZ"
 LOG="$RUNNER_TEMP/gradle-build.log"
 for i in 1 2 3; do
@@ -40,4 +39,3 @@ echo "App APK SHA256: $APP_SHA"
 echo "Test APK SHA256: $TEST_SHA"
 echo "apk_sha256=$APP_SHA" >> "$RUNNER_TEMP/apk.outputs"
 echo "test_apk_sha256=$TEST_SHA" >> "$RUNNER_TEMP/apk.outputs"
-sha256sum "$APK" "$TEST_APK" > "$RUNNER_TEMP/apks.sha256"

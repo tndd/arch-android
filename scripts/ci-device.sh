@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# The emulator and Gradle start independently. Require an explicit successful
-# build and a checksum match before installing either APK.
+# Require both exact APKs from the build job before installing either one.
 set -euo pipefail
 date -u +"Emulator ready %FT%TZ"
-for i in {1..600}; do
-  [[ -f "$RUNNER_TEMP/build.status" ]] && break
-  sleep 1
-done
-if [[ ! -f "$RUNNER_TEMP/build.status" || "$(cat "$RUNNER_TEMP/build.status")" != 0 ]]; then
-  echo "::error::Gradle or APK verification failed or timed out"
-  exit 1
-fi
-sha256sum --check --strict "$RUNNER_TEMP/apks.sha256"
+bash scripts/verify-apks.sh
 
 install_verified() {
   local apk="$1" package="$2" path actual
@@ -47,5 +38,5 @@ fi
 adb shell settings put global animator_duration_scale 1.0
 install_verified app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk ai.muse.archproto.test
 date -u +"Instrumentation start %FT%TZ"
-bash scripts/run-gesture-tests.sh /tmp/gt
+bash scripts/run-gesture-tests.sh /tmp/gt "${1:-0}" "${2:-1}"
 date -u +"Instrumentation done %FT%TZ"
