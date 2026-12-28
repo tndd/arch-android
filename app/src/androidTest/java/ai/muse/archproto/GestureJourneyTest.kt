@@ -10,7 +10,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
-import java.io.FileInputStream
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,9 +23,8 @@ import org.junit.Test
  * Gesture journey tests: the gesture paths that kept breaking on
  * the real device, driven black-box through UiAutomator — real input
  * events through the same pipeline a finger uses — with every verdict
- * read back from the app's own persisted state file (via run-as; the
- * debug build is debuggable) plus on-screen checks where the screen
- * itself is the claim.
+ * read back from the app's own persisted state file plus on-screen
+ * checks where the screen itself is the claim.
  *
  * Two gesture instruments:
  * - UiDevice.swipe for the plain swipes (sidebar summon, row reveals,
@@ -74,19 +73,12 @@ class GestureJourneyTest {
         device = UiDevice.getInstance(instrumentation)
     }
 
-    // ---- Shell / state plumbing -------------------------------------------
+    // ---- Persisted state plumbing -------------------------------------------
 
-    private fun shell(cmd: String): String {
-        val pfd = instrumentation.uiAutomation.executeShellCommand(cmd)
-        return try {
-            FileInputStream(pfd.fileDescriptor).bufferedReader().readText()
-        } finally {
-            pfd.close()
-        }
-    }
-
+    // Instrumentation shares the app's UID, so the persisted file can be read
+    // directly without starting a shell and run-as process for every poll.
     private fun readState(): JSONObject? = try {
-        val raw = shell("run-as $PKG cat files/arch-state.json")
+        val raw = File(instrumentation.targetContext.filesDir, "arch-state.json").readText()
         if (raw.isBlank()) null else JSONObject(raw)
     } catch (e: Exception) {
         null
@@ -105,7 +97,7 @@ class GestureJourneyTest {
                 last = s
                 if (cond(s)) return s
             }
-            SystemClock.sleep(300)
+            SystemClock.sleep(100)
         }
         fail("Timed out waiting for state [$desc]. Last state: $last")
         throw AssertionError("unreachable")
@@ -117,7 +109,7 @@ class GestureJourneyTest {
         while (SystemClock.uptimeMillis() < deadline) {
             val s = readState()
             if (s != null && cond(s)) return true
-            SystemClock.sleep(300)
+            SystemClock.sleep(100)
         }
         return false
     }
@@ -175,10 +167,9 @@ class GestureJourneyTest {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         intent.putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
         ctx.startActivity(intent)
-        assertTrue(
-            "app window did not appear",
-            device.wait(Until.hasObject(By.pkg(PKG).depth(0)), 15_000)
-        )
+        awaitCondition("app window appeared") {
+            device.hasObject(By.pkg(PKG).depth(0))
+        }
         // The seed page's first finish persists the state file; its
         // presence is the "app is really up" signal the tests build on.
         val seed = awaitState("seed state written", 30_000) { true }
@@ -189,7 +180,7 @@ class GestureJourneyTest {
     }
 
     private fun onScreen(obj: UiObject2?): Boolean =
-        obj != null && obj.visibleBounds.width() > 0 && obj.visibleBounds.height() > 0
+        obj?.visibleBounds?.isEmpty == false
 
     private fun awaitObject(
         desc: String,
@@ -200,17 +191,22 @@ class GestureJourneyTest {
         while (SystemClock.uptimeMillis() < deadline) {
             val obj = finder()
             if (onScreen(obj)) return obj!!
-            SystemClock.sleep(250)
+            SystemClock.sleep(100)
         }
         fail("Timed out waiting for UI [$desc]")
         throw AssertionError("unreachable")
     }
 
-    private fun awaitCondition(desc: String, timeoutMs: Long = 15_000, cond: () -> Boolean) {
+    private fun awaitCondition(
+        desc: String,
+        timeoutMs: Long = 15_000,
+        pollMs: Long = 100,
+        cond: () -> Boolean
+    ) {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
             if (cond()) return
-            SystemClock.sleep(250)
+            SystemClock.sleep(pollMs)
         }
         fail("Timed out waiting for condition [$desc]")
     }
@@ -229,14 +225,15 @@ class GestureJourneyTest {
         // A generic EditText is also present on live webpages and in system
         // dialogs. Require Arch's actual sidebar marker in the foreground.
         var lastBounds: Pair<Rect, Rect>? = null
-        awaitCondition("Arch sidebar and space menu visible and settled") {
-            val field = addressField()
-            val menu = device.findObject(By.desc("スペースメニュー"))
-            if (device.currentPackageName != PKG || !onScreen(field) || !onScreen(menu)) {
+        awaitCondition("Arch sidebar and space menu visible and settled", pollMs = 250) {
+            val field = addressField()?.visibleBounds
+            val menu = device.findObject(By.desc("スペースメニュー"))?.visibleBounds
+            if (device.currentPackageName != PKG || field == null || field.isEmpty ||
+                menu == null || menu.isEmpty) {
                 lastBounds = null
                 return@awaitCondition false
             }
-            val current = field!!.visibleBounds to menu!!.visibleBounds
+            val current = field to menu
             val settled = lastBounds == current
             lastBounds = current
             settled
@@ -594,7 +591,7 @@ class GestureJourneyTest {
         fun awaitScrollerIdle(list: String) {
             var last = -1.0
             var stable = 0
-            awaitCondition("scroller motion settled") {
+            awaitCondition("scroller motion settled", pollMs = 250) {
                 val value = scrollTop("$list.scrollTop")
                 stable = if (last >= 0 && kotlin.math.abs(value - last) < 1.0) stable + 1 else 0
                 last = value
@@ -617,7 +614,7 @@ class GestureJourneyTest {
         }
 
         fun verifyInnerEdges(name: String, list: String) {
-            awaitScrollerIdle(list)
+            // putScrollTop waits for motion to settle before repositioning.
             val max = maxScroll(list)
             assertTrue("$name has genuine scroll range", max > 200)
             putScrollTop(list, max - 50)
@@ -629,7 +626,6 @@ class GestureJourneyTest {
             })
             assertTrue("$name reached bottom and reversed before UP", reached && returned)
             assertNoVisualBounce("$name bottom and reversal", trace)
-            awaitScrollerIdle(list)
             putScrollTop(list, 50.0)
             js("window.innerVisualOnlyNonce='no-root-refresh'; true")
             assertNoVisualBounce("$name upper edge", swipe(0.25f, 0.75f))
@@ -1285,7 +1281,7 @@ class GestureJourneyTest {
         // The Gmail tile's label sits inside the favorites grid; the
         // dragged row's centre landing there is the drop.
         val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
-        val target = Point(gmail.visibleBounds.centerX(), gmail.visibleBounds.centerY())
+        val target = gmail.visibleBounds.let { Point(it.centerX(), it.centerY()) }
 
         // Drag the Moon row (list index 1) up onto the grid.
         val src = rowCenter(1)
@@ -1309,7 +1305,7 @@ class GestureJourneyTest {
         val beforeIds = tabsOf(before).map { it.getLong("id") }.toSet()
         val requests = servePage(activity, before.getLong("idSeq"), URL_CLAUDE, "Offline Muse")
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
-        val src = Point(claude.visibleBounds.centerX(), claude.visibleBounds.centerY())
+        val src = claude.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val rv = tabRecycler().visibleBounds
         pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
@@ -1396,7 +1392,7 @@ class GestureJourneyTest {
      */
     private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
         val b = tabRecycler().visibleBounds
-        val center = rowCenter(rowIndex)
+        val center = Point(b.centerX(), b.top + ((rowIndex + 0.5f) * rowHPx).toInt())
         // The travel is clamped INSIDE the row's bounds. On the CI
         // emulator's small 320px-wide screen, the unclamped start of
         // the leftward swipe landed past the row's right edge, on the
@@ -1527,7 +1523,7 @@ class GestureJourneyTest {
         openSidebar()
 
         val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }
-        val src = Point(gemini.visibleBounds.centerX(), gemini.visibleBounds.centerY())
+        val src = gemini.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val target = stockRowCenter()
         pressMoveDrag(src.x, src.y, target.x, target.y)
 
@@ -1576,8 +1572,8 @@ class GestureJourneyTest {
 
         val yt = awaitObject("YouTube tile") { device.findObject(By.desc("YouTube")) }
         val muse = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
-        val src = Point(yt.visibleBounds.centerX(), yt.visibleBounds.centerY())
-        val dst = Point(muse.visibleBounds.centerX(), muse.visibleBounds.centerY())
+        val src = yt.visibleBounds.let { Point(it.centerX(), it.centerY()) }
+        val dst = muse.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         pressMoveDrag(src.x, src.y, dst.x, dst.y)
 
         val after = awaitState("grid reordered") { s ->
@@ -1603,8 +1599,8 @@ class GestureJourneyTest {
 
         val archObj = awaitObject("arch stocked row") { findSidebarText("tndd/arch") }
         val moonObj = awaitObject("moon stocked row") { findSidebarText("Moon") }
-        val archPt = Point(archObj.visibleBounds.centerX(), archObj.visibleBounds.centerY())
-        val moonPt = Point(moonObj.visibleBounds.centerX(), moonObj.visibleBounds.centerY())
+        val archPt = archObj.visibleBounds.let { Point(it.centerX(), it.centerY()) }
+        val moonPt = moonObj.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         // Drag the top stocked row down past the second row.
         val topPt = if (archPt.y < moonPt.y) archPt else moonPt
         val botPt = if (archPt.y < moonPt.y) moonPt else archPt
@@ -1679,7 +1675,7 @@ class GestureJourneyTest {
         // 2) Dropping inserts Google at slot 0 ([Google, Moon]), not coarsely appending at the end.
         val moonBefore = awaitObject("Moon inside Work") { findSidebarText("Moon") }.visibleBounds
         val googleObj = awaitObject("Google row") { findSidebarText("google -") }
-        val googlePt = Point(googleObj.visibleBounds.centerX(), googleObj.visibleBounds.centerY())
+        val googlePt = googleObj.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val dropTopY = moonBefore.top + 4
 
         val downTime = SystemClock.uptimeMillis()
@@ -1724,15 +1720,13 @@ class GestureJourneyTest {
         // Wait until Moon's row bounds settle in the top slot after the reorder rebuild
         // so the press never lands on the wrong row or a mid-rebuild detached view.
         var lastMoonBounds: Rect? = null
-        awaitCondition("Moon settled at top of Work") {
-            val moonObj = findSidebarText("Moon")
-            val googleObj2 = findSidebarText("google -")
-            if (!onScreen(moonObj) || !onScreen(googleObj2)) {
+        awaitCondition("Moon settled at top of Work", pollMs = 250) {
+            val mb = findSidebarText("Moon")?.visibleBounds
+            val gb = findSidebarText("google -")?.visibleBounds
+            if (mb == null || mb.isEmpty || gb == null || gb.isEmpty) {
                 lastMoonBounds = null
                 return@awaitCondition false
             }
-            val mb = moonObj!!.visibleBounds
-            val gb = googleObj2!!.visibleBounds
             val ordered = mb.top < gb.top
             val stable = ordered && lastMoonBounds == mb
             lastMoonBounds = mb
