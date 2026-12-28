@@ -22,7 +22,7 @@ internal class GoogleAccountLogin(private val activity: MainActivity) {
         fun script(email: String? = null): String = """
             (() => {
               if (window.location.origin !== '$ORIGIN' || window.top !== window) return false;
-              const field = document.querySelector('input#identifierId[type="email"],input[name="identifier"][type="email"]');
+              const field = document.querySelector('input#identifierId[type="text"][autocomplete~="username"],input#identifierId[type="email"],input[name="identifier"][type="email"]');
               if (!field || field.disabled || field.readOnly || field.value ||
                   !field.getClientRects().length || getComputedStyle(field).visibility !== 'visible') return false;
               ${if (email == null) "" else """
@@ -57,13 +57,22 @@ internal class GoogleAccountLogin(private val activity: MainActivity) {
 
     fun offer(view: WebView, url: String, manual: Boolean = false) {
         if (!current(view, url) || pending != null) return
-        if (!manual && (offered?.source?.get() === view || !activity.hasWindowFocus())) return
+        if (!manual && offered?.source?.get() === view) return
         val page = Page(view, url)
         offered = page
+        checkField(view, page, if (manual) 0 else 4, manual)
+    }
+
+    private fun checkField(view: WebView, page: Page, retries: Int, manual: Boolean) {
+        val url = page.url
+        if (offered !== page || !current(view, url)) return
         view.evaluateJavascript(script()) { available ->
             if (offered !== page || !current(view, url)) return@evaluateJavascript
             if (available != "true") {
-                if (manual) notice("Google の空のメールアドレス欄で使えます")
+                // Google は読み込み完了後にも入力欄を描画する。別のページに移ったら再試行しない。
+                if (retries > 0) {
+                    view.postDelayed({ checkField(view, page, retries - 1, manual) }, 600)
+                } else if (manual) notice("Google の空のメールアドレス欄で使えます")
                 return@evaluateJavascript
             }
             dialog?.dismiss()

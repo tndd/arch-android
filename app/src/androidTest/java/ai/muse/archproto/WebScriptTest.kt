@@ -1,5 +1,11 @@
 package ai.muse.archproto
 
+import android.accounts.AccountManager
+import android.app.Activity
+import android.app.Instrumentation
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import android.content.Intent
 import android.os.SystemClock
 import android.view.ViewGroup
@@ -14,8 +20,61 @@ import org.junit.Test
 class WebScriptTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var view: WebView
+    @Test
+    fun googleAccount_pickerReturnsToOriginalPage() {
+        val url = "https://accounts.google.com/v3/signin/identifier"
+        page("""<input id="identifierId" name="identifier" type="text" autocomplete="username webauthn">""", url)
+        val result = Intent()
+            .putExtra(AccountManager.KEY_ACCOUNT_TYPE, "com.google")
+            .putExtra(AccountManager.KEY_ACCOUNT_NAME, "selected@example.invalid")
+        val chooser = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+        val monitor = instrumentation.addMonitor(chooser.component!!.className,
+            Instrumentation.ActivityResult(Activity.RESULT_OK, result), true)
+        try {
+            instrumentation.runOnMainSync {
+                val activity = view.context as MainActivity
+                activity.webView = view
+                activity.googleAccountLogin.offer(view, url, manual = true)
+            }
+            val device = UiDevice.getInstance(instrumentation)
+            val button = device.wait(Until.findObject(By.text("アカウントを選択")), 5000)
+            assertNotNull("選択ボタンが表示されない", button)
+            button!!.click()
+            await("identifierId.value === 'selected@example.invalid'")
+            assertEquals(1, monitor.hits)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
 
-    private fun page(body: String) {
+    @Test
+    fun googleAccount_onlyFillsEmptyGoogleIdentifier() {
+        val url = "https://accounts.google.com/v3/signin/identifier"
+        val email = "test'quoted@example.invalid"
+        val input = """<input id="identifierId" type="email" oninput="window.updated=true">
+            <input id="password" type="password">"""
+        assertTrue(GoogleAccountLogin.matches(url))
+        for (other in listOf("http://accounts.google.com/", "https://accounts.google.com.example.org/",
+                "https://accounts.google.com@evil.invalid/", "https://accounts.google.com:444/")) {
+            assertFalse(GoogleAccountLogin.matches(other))
+        }
+        page(input)
+        assertEquals("false", js(GoogleAccountLogin.script(email)))
+        assertEquals("\"\"", js("identifierId.value"))
+        page(input, url)
+        assertEquals("true", js(GoogleAccountLogin.script()))
+        assertEquals("true", js(GoogleAccountLogin.script(email)))
+        assertEquals("true", js("window.updated && !password.value"))
+        assertEquals("false", js(GoogleAccountLogin.script("other@example.invalid")))
+        assertEquals("\"$email\"", js("identifierId.value"))
+        js("identifierId.value=''; identifierId.hidden=true")
+        assertEquals("false", js(GoogleAccountLogin.script(email)))
+        js("identifierId.hidden=false; identifierId.type='password'")
+        assertEquals("false", js(GoogleAccountLogin.script(email)))
+    }
+
+
+    private fun page(body: String, url: String = "https://fixture.invalid/") {
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -26,10 +85,10 @@ class WebScriptTest {
             view.settings.blockNetworkLoads = true
             view.settings.mediaPlaybackRequiresUserGesture = false
             activity.addContentView(view, ViewGroup.LayoutParams(-1, -1))
-            view.loadDataWithBaseURL("https://fixture.invalid/", """
+            view.loadDataWithBaseURL(url, """
                 <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
                 <title>Clip - YouTube</title><body>$body<div id="ready">Visible</div></body>
-            """.trimIndent(), "text/html", "UTF-8", null)
+            """.trimIndent(), "text/html", "UTF-8", url)
         }
         await("!!document.getElementById('ready') && !document.hidden")
     }
