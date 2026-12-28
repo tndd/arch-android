@@ -292,3 +292,33 @@ internal object HistoryTimelineBuilder {
         return key to label
     }
 }
+
+// 検索と同じ小文字列を使い、展開された文字（例 İ）の位置を元の UTF-16 範囲に戻す。
+internal fun historyMatchRanges(text: String, query: String): List<IntRange> {
+    if (query.isEmpty()) return emptyList()
+    val folded = text.lowercase(Locale.ROOT)
+    val needle = query.lowercase(Locale.ROOT)
+    var index = folded.indexOf(needle)
+    if (index < 0) return emptyList()
+    val source = if (folded.length == text.length) null else {
+        val offsets = IntArray(folded.length)
+        var i = 0
+        var out = 0
+        while (i < text.length) {
+            val end = i + Character.charCount(text.codePointAt(i))
+            val length = text.substring(i, end).lowercase(Locale.ROOT).length
+            repeat(length) { offsets[out++] = i }
+            i = end
+        }
+        offsets
+    }
+    return buildList {
+        while (index >= 0) {
+            val end = index + needle.length
+            val startOffset = source?.get(index) ?: index
+            val endOffset = if (source == null) end else text.offsetByCodePoints(source[end - 1], 1)
+            add(startOffset until endOffset)
+            index = folded.indexOf(needle, end)
+        }
+    }
+}

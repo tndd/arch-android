@@ -672,18 +672,16 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 
     private fun highlightQuery(text: String, q: String, accent: Int): CharSequence {
         if (q.isEmpty()) return text
-        val lowText = text.lowercase(Locale.ROOT)
-        val lowQ = q.lowercase(Locale.ROOT)
-        var idx = lowText.indexOf(lowQ)
-        if (idx < 0) return text
+        val matches = historyMatchRanges(text, q)
+        if (matches.isEmpty()) return text
         val span = SpannableString(text)
         val bg = ThemePaletteFactory.withAlpha(accent, 0x2E)
-        while (idx >= 0) {
-            val end = (idx + lowQ.length).coerceAtMost(text.length)
+        for (match in matches) {
+            val idx = match.first
+            val end = match.last + 1
             span.setSpan(ForegroundColorSpan(accent), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             span.setSpan(BackgroundColorSpan(bg), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             span.setSpan(StyleSpan(Typeface.BOLD), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            idx = lowText.indexOf(lowQ, end)
         }
         return span
     }
