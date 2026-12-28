@@ -83,7 +83,7 @@ internal class PageGesture(
         if (mode == PageSwipeMode.UNDECIDED) {
             val slop = GestureThresholds.SWIPE_SLOP_DP * density
             val vertical = abs(dy) >= abs(dx)
-            if (canBounceOnFling && vertical && abs(dy) > 4 * density &&
+            if (rootConfirmed && vertical && abs(dy) > 4 * density &&
                 ((translationY > 1f && page.atTop) || (translationY < -1f && page.atBottom))
             ) {
                 // 戻り途中のバウンドを、現在の表示位置から引き継ぐ。
