@@ -4,7 +4,7 @@ set -euo pipefail
 date -u +"Gradle start %FT%TZ"
 LOG="$RUNNER_TEMP/gradle-build.log"
 for i in 1 2 3; do
-  if ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace 2>&1 | tee "$LOG"; then
+  if ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --build-cache --stacktrace 2>&1 | tee "$LOG"; then
     break
   fi
   if [ "$i" -eq 3 ] || ! grep -Eqi 'Could not (GET|HEAD).*Received status code 429' "$LOG"; then

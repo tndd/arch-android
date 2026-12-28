@@ -35,6 +35,9 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          # 同じリポジトリ内の PR でも再実行時にタスク出力を再利用する。
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
       # Restore the project's shared debug keystore from a secret so the
       # CI build is signed with the same key as the manual builds and

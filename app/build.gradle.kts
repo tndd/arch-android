@@ -80,6 +80,11 @@ android {
     }
 }
 
+// CI ではコンパイル結果をキャッシュするが、単体テストは毎回実行する。
+tasks.withType<Test>().configureEach {
+    outputs.doNotCacheIf("Unit tests must execute in CI") { true }
+}
+
 dependencies {
     // The tab list's RecyclerView. Gradle resolves its transitive
     // AndroidX closure (collection, core, customview, ...) from Google
