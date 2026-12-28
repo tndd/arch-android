@@ -3,7 +3,6 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -23,6 +22,9 @@ jobs:
       test_apk_sha256: ${{ steps.apk_identity.outputs.test_apk_sha256 }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # 版番号はコミット数から採番するため全履歴が必要
+          fetch-depth: 0
 
       - uses: actions/setup-java@v6
         with:
@@ -42,7 +44,7 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
-          elif [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ]]; then
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
             echo "::error::Publishing requires DEBUG_KEYSTORE_BASE64"
             exit 1
           else
@@ -104,58 +106,32 @@ jobs:
           path: /tmp/gt/
           if-no-files-found: ignore
 
-  # Publish the verified debug APK directly to GitHub Releases so phones
-  # can download and overwrite-install it without unzipping a CI artifact.
-  # - Push to main / manual dispatch updates the rolling `latest` prerelease.
-  # - Push of a `v*` tag creates or updates a release for that tag.
+  # 検証済みの APK を版ごとの正式リリースとして公開する。
+  # main の先頭コミットだけが対象で、タグ v1.0.<コミット数> をそのコミットに作成する。
+  # 公開処理は直列化し、再実行しても重複しない(冪等)。
   release:
     needs: build
     concurrency:
-      group: release-${{ github.ref }}
+      group: release
       cancel-in-progress: false
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v8
         with:
           name: arch-proto-debug-apk
           path: apk
-
-      - name: Publish APK to GitHub Release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
           SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           APK_VERSION: ${{ needs.build.outputs.apk_version }}
           EXPECTED_APP_SHA: ${{ needs.build.outputs.apk_sha256 }}
-        run: |
-          set -euo pipefail
-          printf '%s  %s\n' "$EXPECTED_APP_SHA" apk/app-debug.apk | sha256sum --check --strict
-          cp apk/app-debug.apk apk/arch-proto-debug.apk
-          SHORT_SHA="${SHA::7}"
-          NOTES="$(printf 'Automated debug build from commit `%s`.\n\nAPK version: `%s`\n\nAPK SHA256: `%s`\n\nRelease update (UTC): %s\n' "$SHORT_SHA" "$APK_VERSION" "$EXPECTED_APP_SHA" "$(date -u +'%Y-%m-%d %H:%M:%S')")"
-          if [ "$REF_TYPE" = "tag" ]; then
-            TAG="$REF_NAME"
-            TITLE="Arch Proto ${TAG}"
-            EXTRA_FLAGS=""
-          else
-            # Check inside the serialized job, after waiting for any older publisher.
-            MAIN_SHA="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
-            if [[ "$MAIN_SHA" != "$SHA" ]]; then
-              echo "Superseded by $MAIN_SHA, leaving latest unchanged."
-              exit 0
-            fi
-            TAG="latest"
-            TITLE="Arch Proto (latest)"
-            EXTRA_FLAGS="--prerelease"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" apk/arch-proto-debug.apk --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" $EXTRA_FLAGS
-          else
-            gh release create "$TAG" apk/arch-proto-debug.apk --title "$TITLE" --notes "$NOTES" $EXTRA_FLAGS
-          fi
+        run: bash scripts/publish-release.sh

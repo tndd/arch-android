@@ -26,6 +26,10 @@ val commitSha = if (checkoutRoot == rootProject.projectDir.canonicalFile) {
     gitOutput("rev-parse", "--verify", "HEAD")?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
 } else null
 val checkoutStatus = if (commitSha != null) gitOutput("status", "--porcelain", "--untracked-files=normal") else null
+// 版番号: main の履歴にあるコミット数。main では一意かつ単調増加で、同じコミットから常に同じ値になる。
+// CI は全履歴を取得する(shallow clone だと数が狂うため)。Git 外のビルドは 1 とする。
+val versionBase = "1.0"
+val commitCount = if (commitSha != null) gitOutput("rev-list", "--count", "HEAD")?.toIntOrNull() else null
 val buildIdentity = when {
     commitSha == null || checkoutStatus == null -> "local"
     checkoutStatus.isNotEmpty() -> "${commitSha.take(7)}-dirty"
@@ -40,8 +44,8 @@ android {
         applicationId = "ai.muse.archproto"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.0 ($buildIdentity)"
+        versionCode = commitCount ?: 1
+        versionName = "$versionBase.${commitCount ?: 0} ($buildIdentity)"
         testInstrumentationRunner = "ai.muse.archproto.OfflineRunner"
     }
 

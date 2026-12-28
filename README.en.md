@@ -52,11 +52,11 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
 
 ## Installation & Updates
 
-On every push to `main`, CI publishes the smoke-tested APK directly to the rolling `latest` prerelease on GitHub Releases as `arch-proto-debug.apk` (pushing a `v*` tag creates a tagged release).
+On every push to `main`, CI creates tag `v1.0.N` and an official GitHub Release (version `1.0.<commit count on main>`, with the same number as versionCode) and publishes the smoke-tested APK as `arch-proto-1.0.N.apk`. Every version's APK is kept, and each release records the changes, the APK SHA256 and the source commit.
 
 ### Option 1: Direct Download
-1. Open the **`latest`** release on the [Releases page](https://github.com/tndd/arch-android/releases) from your phone
-2. Download and tap `arch-proto-debug.apk` to install (no unzipping required)
+1. Open the latest release on the [Releases page](https://github.com/tndd/arch-android/releases) from your phone
+2. Download and tap `arch-proto-<version>.apk` to install (no unzipping required)
 
 ### Option 2: Auto-Update with Obtainium (Recommended)
 Register this repository (`https://github.com/tndd/arch-android`) in [Obtainium](https://github.com/ImranR98/Obtainium) to receive update notifications and install new builds in one tap.  
@@ -93,7 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | Job | Description |
 | :--- | :--- |
 | `build` | Runs unit tests and builds both APKs while the API 34 emulator boots. Verifies installed SHA-256 digests, startup, instrumentation IDs and JUnit results |
-| `release` | Publishes the same signed APK after all checks pass. PRs never publish and superseded main runs leave latest untouched |
+| `release` | Publishes the same signed APK after all checks pass. PRs never publish and superseded main runs do not publish and re-runs never duplicate a release |
 
 > [!TIP]
 > A fallback manual pipeline (`aapt2 → kotlinc → d8 → zipalign → apksigner`) is provided in [manual-build.sh](manual-build.sh) for environments where the Gradle daemon cannot start. See the script header for setup details.
