@@ -5,6 +5,13 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+def select_shard(inventory: list[str], index: int, count: int) -> list[str]:
+    if (not 1 <= count <= len(inventory) or not 0 <= index < count
+            or len(inventory) != len(set(inventory))):
+        raise ValueError("invalid shard or inventory")
+    return inventory[index::count]
+
+
 def verify_log(log: str, expected: list[str]) -> None:
     count = len(expected)
     if not count or count != len(set(expected)):
@@ -61,7 +68,9 @@ if __name__ == "__main__":
     inventory = Path(__file__).with_name("instrumentation.txt").read_text().splitlines()
     if any(not re.fullmatch(r"ai\.muse\.archproto\.\w+#\w+", name) for name in inventory):
         raise ValueError("invalid test ID")
-    if len(sys.argv) == 2:
+    if len(sys.argv) == 4 and sys.argv[1] == "--shard":
+        print("\n".join(select_shard(inventory, int(sys.argv[2]), int(sys.argv[3]))))
+    elif len(sys.argv) == 2:
         verify_log(Path(sys.argv[1]).read_text(), inventory)
     else:
         _, log_file, xml_file, test_id = sys.argv
