@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
@@ -28,6 +29,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.util.concurrent.ForkJoinPool
 
 internal fun interface WebResourceProvider {
     fun intercept(tabId: Long, request: WebResourceRequest): WebResourceResponse?
@@ -262,6 +264,11 @@ internal class WebViewPoolManager(
     }
 
     fun onActivityPause() {
+        // 更新やプロセス終了に備え、全タブ共通の Cookie を UI スレッド外で保存する。
+        if (pool.isNotEmpty()) {
+            val cookies = CookieManager.getInstance()
+            ForkJoinPool.commonPool().execute { cookies.flush() }
+        }
         val inPip = activity.isInPictureInPictureMode
         val keepBgMedia = isBackgroundMediaPlaying() || inPip
         if (keepBgMedia && activeMediaTabId != -1L) {
@@ -414,7 +421,6 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            activity.googleAccountLogin.navigating(view)
             if (activity.isNavGestureControllerInitialized()) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
             }
@@ -508,7 +514,6 @@ internal class WebViewPoolManager(
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            if (GoogleAccountLogin.matches(url)) activity.googleAccountLogin.offer(view, url)
             if (isNewTabUrl(url)) return
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)

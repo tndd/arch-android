@@ -238,21 +238,6 @@ internal fun SettingsController.refreshQuickSheet() {
         refreshQuickSheet()
     }, quickLp(true))
     heroCard.addView(quickRow)
-    if (activity.isWebViewInitialized() && GoogleAccountLogin.matches(activity.webView.url)) {
-        heroCard.addView(TextView(activity).apply {
-            text = "端末の Google アカウントを使う"
-            textSize = 14f
-            setTextColor(activity.textMain)
-            gravity = Gravity.CENTER
-            background = activity.rounded(cardSurfaceColor(0x6E), 12)
-            layoutParams = LinearLayout.LayoutParams(-1, activity.dp(48)).apply { topMargin = activity.dp(10) }
-            setOnClickListener {
-                hideQuickSheet()
-                val view = activity.webView
-                activity.googleAccountLogin.offer(view, view.url.orEmpty(), manual = true)
-            }
-        })
-    }
 
     val findBtn = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
