@@ -92,7 +92,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Job | Description |
 | :--- | :--- |
-| `build` | Runs unit tests and builds both APKs while the API 34 emulator boots. Verifies installed SHA-256 digests, startup, instrumentation IDs and JUnit results |
+| `assemble` | Runs unit tests and builds both APKs once, verifying version, signatures and SHA-256 digests |
+| `instrumentation` | Splits the full instrumentation suite across three independent API 34 emulators, verifying installed APK digests, startup, test IDs and JUnit results |
+| `build` | Verifies the combined results cover every test and uploads the verified APKs |
 | `release` | Publishes the same signed APK after all checks pass. PRs never publish and superseded main runs do not publish and re-runs never duplicate a release |
 
 > [!TIP]

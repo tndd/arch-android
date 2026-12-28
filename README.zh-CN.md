@@ -92,7 +92,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 任务 | 说明 |
 | :--- | :--- |
-| `build` | 启动 API 34 模拟器的同时运行单元测试并构建两个 APK。检查已安装包的 SHA-256、应用启动、所有仪器测试的 ID 和 JUnit 结果 |
+| `assemble` | 运行单元测试并一次性构建两个 APK，检查版本、签名和 SHA-256 |
+| `instrumentation` | 在三个独立的 API 34 模拟器上分担全部仪器测试，检查安装包摘要、启动、测试 ID 和 JUnit 结果 |
+| `build` | 汇总确认全部测试通过后上传已验证的 APK |
 | `release` | 所有验证通过后才发布同一个签名 APK。PR 不触发发布，过时的 main 构建不会发布，重复运行也不会产生重复发布 |
 
 > [!TIP]

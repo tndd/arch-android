@@ -12,8 +12,11 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('build-pr-{0}', github.event.pull_request.number) || format('build-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  SHARD_COUNT: 3
+
 jobs:
-  build:
+  assemble:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -51,16 +54,45 @@ jobs:
             echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set; the APK will be signed with the runner's default debug key and will NOT be overwrite-installable over manual builds."
           fi
 
-      - name: Start Gradle build and unit tests alongside emulator setup
+      - name: Build and verify both APKs and run unit tests
+        id: apk_identity
         run: |
-          mkdir -p /tmp/gt
-          nohup bash scripts/ci-build.sh </dev/null >"$RUNNER_TEMP/ci-build.log" 2>&1 &
+          bash scripts/ci-build.sh
+          cat "$RUNNER_TEMP/apk.outputs" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  instrumentation:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      EXPECTED_APP_SHA: ${{ needs.assemble.outputs.apk_sha256 }}
+      EXPECTED_TEST_SHA: ${{ needs.assemble.outputs.test_apk_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-apks
+          path: app/build/outputs/apk
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
-      - name: Check instrumentation verdicts
-        run: uv run --project scripts --locked python scripts/test_instrumentation.py
+      - name: Verify APKs before emulator setup
+        run: |
+          bash scripts/verify-apks.sh
+          mkdir -p /tmp/gt
 
       - name: Enable KVM
         run: |
@@ -74,17 +106,47 @@ jobs:
           api-level: 34
           arch: x86_64
           disable-animations: true
-          script: bash scripts/ci-device.sh
+          script: bash scripts/ci-device.sh "${{ matrix.shard }}" "$SHARD_COUNT"
 
-      - name: Show build log
+      - name: Upload test logs and failure diagnostics
         if: always()
-        run: cat "$RUNNER_TEMP/ci-build.log"
+        uses: actions/upload-artifact@v7
+        with:
+          name: gesture-test-reports-${{ matrix.shard }}
+          path: /tmp/gt/
+          if-no-files-found: ignore
 
-      - name: Confirm tested APKs before upload
-        id: apk_identity
+  # 3 台の実行結果すべてと APK の同一性を確認してから通常の成果物を公開する。
+  build:
+    needs: [assemble, instrumentation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      apk_version: ${{ needs.assemble.outputs.apk_version }}
+      apk_sha256: ${{ needs.assemble.outputs.apk_sha256 }}
+      test_apk_sha256: ${{ needs.assemble.outputs.test_apk_sha256 }}
+    env:
+      EXPECTED_APP_SHA: ${{ needs.assemble.outputs.apk_sha256 }}
+      EXPECTED_TEST_SHA: ${{ needs.assemble.outputs.test_apk_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: gesture-test-reports-*
+          path: reports
+      - name: Confirm exact full-suite coverage
         run: |
-          sha256sum --check --strict "$RUNNER_TEMP/apks.sha256"
-          cat "$RUNNER_TEMP/apk.outputs" >> "$GITHUB_OUTPUT"
+          uv run --project scripts --locked python scripts/test_instrumentation.py
+          uv run --project scripts --locked python scripts/instrumentation.py --verify-shards reports "$SHARD_COUNT"
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-apks
+          path: app/build/outputs/apk
+      - name: Confirm tested APKs before upload
+        run: bash scripts/verify-apks.sh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -97,14 +159,6 @@ jobs:
           name: arch-proto-debug-androidtest-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
-
-      - name: Upload test logs and failure diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: gesture-test-reports
-          path: /tmp/gt/
-          if-no-files-found: ignore
 
   # 検証済みの APK を版ごとの正式リリースとして公開する。
   # main の先頭コミットだけが対象で、タグ v1.0.<コミット数> をそのコミットに作成する。
