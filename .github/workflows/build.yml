@@ -35,6 +35,9 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          # 同じリポジトリ内の PR でも再実行時にタスク出力を再利用する。
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
       # Restore the project's shared debug keystore from a secret so the
       # CI build is signed with the same key as the manual builds and
@@ -100,11 +103,83 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Identify compatible emulator cache
+        id: avd-environment
+        run: |
+          echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+          echo "sdk=$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+
+      # 同じ環境の3台で、SDKとアプリ未インストールのスナップショットを共有する。
+      - name: Restore emulator and clean AVD cache
+        id: avd-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            ${{ steps.avd-environment.outputs.sdk }}/emulator
+            ${{ steps.avd-environment.outputs.sdk }}/system-images/android-34/default/x86_64
+          key: avd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.avd-environment.outputs.image }}-34-default-x86_64
+
+      # キャッシュが存在しない場合だけ、1台目でテスト前の状態を保存する。
+      - name: Generate clean emulator snapshot
+        if: matrix.shard == 0 && steps.avd-cache.outputs.cache-hit != 'true'
+        id: create-snapshot
+        uses: reactivecircus/android-emulator-runner@v2
+        continue-on-error: true
+        with:
+          api-level: 34
+          arch: x86_64
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: false
+          script: |
+            test -z "$(adb shell pm list packages ai.muse.archproto | tr -d '\r')"
+            echo "Clean AVD ready for snapshot"
+
+      - name: Check clean snapshot was generated
+        if: steps.create-snapshot.outcome == 'success'
+        id: snapshot-ready
+        run: |
+          if [[ -s "$HOME/.android/avd/test.avd/snapshots/default_boot/snapshot.pb" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+            du -sh "$HOME/.android/avd/test.avd" "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-34/default/x86_64"
+          else
+            echo '::warning::No usable snapshot was generated; testing from a fresh AVD'
+          fi
+
+      - name: Save clean emulator cache before APK installation
+        if: steps.snapshot-ready.outputs.ready == 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            ${{ steps.avd-environment.outputs.sdk }}/emulator
+            ${{ steps.avd-environment.outputs.sdk }}/system-images/android-34/default/x86_64
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
+
+      # SDK の完全一致キャッシュがある場合は SDK Manager を再実行せず起動する。
+      - name: Run instrumentation on restored emulator
+        id: cached-emulator
+        if: steps.avd-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        run: bash scripts/ci-cached-emulator.sh "${{ matrix.shard }}" "$SHARD_COUNT"
+
+      # 起動失敗時は通常のランナーにフォールバックするが、テスト失敗は再試行で隠さない。
+      - name: Require cached emulator test success
+        if: steps.cached-emulator.outputs.booted == 'true' && steps.cached-emulator.outcome != 'success'
+        run: exit 1
+
       - name: Boot emulator, verify APKs and run startup and instrumentation
+        if: steps.cached-emulator.outputs.booted != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
+          force-avd-creation: ${{ steps.snapshot-ready.outputs.ready != 'true' }}
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: bash scripts/ci-device.sh "${{ matrix.shard }}" "$SHARD_COUNT"
 
