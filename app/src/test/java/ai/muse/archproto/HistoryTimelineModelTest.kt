@@ -83,6 +83,9 @@ class HistoryTimelineModelTest {
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
 
         assertEquals(3, headers.size)
+        assertEquals(entries[0].session, headers[1].session)
+        assertEquals(entries[0].session, entries[1].session)
+        assertTrue(entries[1].session != entries[2].session)
         // First header (Today): nothing above it -> NONE
         assertEquals(TimelineLineStyle.NONE, headers[0].passThroughLine)
         // Second header (Yesterday): 25m cross-midnight session -> SOLID pass-through!

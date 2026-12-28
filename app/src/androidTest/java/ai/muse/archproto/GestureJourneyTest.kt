@@ -1488,7 +1488,10 @@ class GestureJourneyTest {
         awaitObject("archive switch") { device.findObject(By.desc("アーカイブ、表示を切り替え")) }.click()
         awaitObject("history option") { device.findObject(By.text("履歴")) }.click()
         awaitObject("returned to history") { device.findObject(By.text(fixtureTitle)) }
-        awaitObject("history search") { device.findObject(By.clazz("android.widget.EditText")) }.text = "x"
+        val search = awaitObject("history search") { device.findObject(By.clazz("android.widget.EditText")) }
+        search.text = "no-match-98765"
+        awaitObject("empty search") { device.findObject(By.text("一致する項目がありません")) }
+        search.text = "x"
         awaitObject("matching Unicode title") { device.findObject(By.text(fixtureTitle)) }
     }
 

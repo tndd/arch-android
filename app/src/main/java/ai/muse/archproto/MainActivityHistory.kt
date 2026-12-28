@@ -36,6 +36,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val recycler: RecyclerView
     private val adapter: HistoryAdapter
 
+    private val expandedShelves = mutableSetOf<HistoryTabMode>()
     private var query = ""
     private var mode = HistoryTabMode.HISTORY
     var isOpen = false
@@ -318,6 +319,16 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private fun showOrganizeMenu() {
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (query.isEmpty()) {
+            val name = if (isArchive) "最近アーカイブ" else "よく見るサイト"
+            val expanded = mode in expandedShelves
+            val label = if (expanded) "「$name」を隠す" else "「$name」を表示"
+            actions += label to {
+                if (expanded) expandedShelves.remove(mode) else expandedShelves.add(mode)
+                refresh()
+                recycler.scrollToPosition(0)
+            }
+        }
         if (!isArchive) {
             if (query.isNotEmpty()) {
                 actions += "検索結果をすべて削除" to {
@@ -465,6 +476,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
         val built = HistoryTimelineBuilder.build(
             records = rawRecords,
+            showShelf = mode in expandedShelves,
             isArchive = isArchive,
             rawQuery = query,
             nowMillis = System.currentTimeMillis(),

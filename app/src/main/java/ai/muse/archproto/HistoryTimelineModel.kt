@@ -107,7 +107,8 @@ internal object HistoryTimelineBuilder {
         isArchive: Boolean,
         rawQuery: String,
         nowMillis: Long,
-        faviconVersionProvider: (String) -> Int = { 0 }
+        faviconVersionProvider: (String) -> Int = { 0 },
+        showShelf: Boolean = true
     ): List<LibraryItem> {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         val filtered = records.filter { rec ->
@@ -122,7 +123,7 @@ internal object HistoryTimelineBuilder {
         val items = mutableListOf<LibraryItem>()
 
         // Quick-revisit shelf (shown when not filtering by search query)
-        if (q.isEmpty()) {
+        if (showShelf && q.isEmpty()) {
             val cards = if (isArchive) {
                 buildRecentArchiveCards(records, faviconVersionProvider)
             } else {

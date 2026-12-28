@@ -218,9 +218,9 @@ internal class HistoryAdapter(
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         private val pill = TextView(activity).apply {
-            textSize = 12f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         private val countView = TextView(activity).apply {
             textSize = 11.5f
@@ -236,15 +236,13 @@ internal class HistoryAdapter(
         }
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
-            val palette = activity.themePalette
             rail.passThroughLine = item.passThroughLine
             rail.accentColor = sessionColor(item.session)
             // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
             val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
             labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
             pill.text = item.label
-            pill.setTextColor(palette.accentColor)
-            pill.background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x26), 12)
+            pill.setTextColor(activity.textMain)
             countView.text = "${item.count}件"
         }
     }
