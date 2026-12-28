@@ -117,6 +117,7 @@ class MainActivity : Activity() {
     internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     internal var fullscreenView: View? = null
     internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    internal val googleAccountLogin = GoogleAccountLogin(this)
     internal val fileChooserReqCode = 1001
     internal var pendingRuntimePermissionCallback: ((Boolean) -> Unit)? = null
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
@@ -475,6 +476,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            GoogleAccountLogin.REQUEST -> googleAccountLogin.result(resultCode, data)
             fileChooserReqCode -> {
                 val cb = fileChooserCallback
                 fileChooserCallback = null
