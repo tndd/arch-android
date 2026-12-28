@@ -40,8 +40,8 @@ android {
         applicationId = "ai.muse.archproto"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.1-prototype.30 ($buildIdentity)"
+        versionCode = 31
+        versionName = "1.0 ($buildIdentity)"
         testInstrumentationRunner = "ai.muse.archproto.OfflineRunner"
     }
 
