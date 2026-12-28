@@ -52,11 +52,11 @@
 
 ## 安装与更新
 
-每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动发布到 GitHub Releases 的 `latest` 预发布版本中，文件名为 `arch-proto-debug.apk`（推送 `v*` 标签时会创建对应版本发布）。
+每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动创建标签 `v1.0.N` 和正式 GitHub Release（版本号 `1.0.<main 的提交数>`，versionCode 相同），并发布 `arch-proto-1.0.N.apk`。每个版本的 APK 都会保留，发布说明记录变更内容、APK 的 SHA256 和构建来源提交。
 
 ### 方式一：直接下载安装
-1. 在手机上打开 [Releases 页面](https://github.com/tndd/arch-android/releases) 的 **`latest`** 版本
-2. 下载并点击 `arch-proto-debug.apk` 直接安装（无需解压 ZIP）
+1. 在手机上打开 [Releases 页面](https://github.com/tndd/arch-android/releases) 的最新版本（Latest）
+2. 下载并点击 `arch-proto-<版本>.apk` 直接安装（无需解压 ZIP）
 
 ### 方式二：使用 Obtainium 自动更新（推荐）
 在 Android 应用 [Obtainium](https://github.com/ImranR98/Obtainium) 中添加本仓库地址（`https://github.com/tndd/arch-android`），即可接收新版本通知并一键覆盖更新。  
@@ -93,7 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | 任务 | 说明 |
 | :--- | :--- |
 | `build` | 启动 API 34 模拟器的同时运行单元测试并构建两个 APK。检查已安装包的 SHA-256、应用启动、所有仪器测试的 ID 和 JUnit 结果 |
-| `release` | 所有验证通过后才发布同一个签名 APK。PR 不触发发布，过时的 main 构建不会覆盖 latest |
+| `release` | 所有验证通过后才发布同一个签名 APK。PR 不触发发布，过时的 main 构建不会发布，重复运行也不会产生重复发布 |
 
 > [!TIP]
 > 对于无法启动 Gradle 守护进程的环境，仓库内还保留了备用手动构建脚本 [manual-build.sh](manual-build.sh)（`aapt2 → kotlinc → d8 → zipalign → apksigner`），详见脚本顶部注释。

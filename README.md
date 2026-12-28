@@ -52,11 +52,11 @@
 
 ## インストール・更新
 
-起動スモークテストを通過した APK が、`main` への push ごとに GitHub Releases の `latest` プレリリースへ `arch-proto-debug.apk` として自動公開されます（`v*` タグを push した場合はタグ名でリリースを作成）。
+起動スモークテストを通過した APK が、`main` への push ごとに、版 `1.0.<mainのコミット数>`（versionCode も同じ数）のタグ `v1.0.N` と正式リリースを GitHub Releases に自動作成し、`arch-proto-1.0.N.apk` を公開します。版ごとの APK は残り、リリースには変更点・APK の SHA256・ビルド元コミットが記録されます。
 
 ### 方法 1：直接ダウンロード（手軽）
-1. スマートフォンで [Releases ページ](https://github.com/tndd/arch-android/releases) の **`latest`** を開く
-2. `arch-proto-debug.apk` をダウンロードしてタップし、インストール（ZIP 解凍は不要）
+1. スマートフォンで [Releases ページ](https://github.com/tndd/arch-android/releases) の最新リリース（Latest）を開く
+2. `arch-proto-<版>.apk` をダウンロードしてタップし、インストール（ZIP 解凍は不要）
 
 ### 方法 2：Obtainium で自動更新通知（おすすめ）
 Android アプリ [Obtainium](https://github.com/ImranR98/Obtainium) にこのリポジトリ URL（`https://github.com/tndd/arch-android`）を登録すると、新ビルドの通知とワンタップでの上書き更新ができます。  
@@ -93,7 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | ジョブ | 内容 |
 | :--- | :--- |
 | `build` | Gradle で単体テストと両 APK のビルドを実行し、並行して API 34 エミュレーターを起動。インストール済みの SHA-256、起動、全計測テストの ID と JUnit 結果を検証 |
-| `release` | 全検証に合格した同一の署名済み APK だけを公開。PR では実行せず、古い main の実行は latest を上書きしない |
+| `release` | 全検証に合格した同一の署名済み APK だけを公開。PR では実行せず、古い main の実行は公開せず、公開済みの版は再実行しても重複しない |
 
 > [!TIP]
 > Gradle デーモンを起動できない環境向けの予備パイプライン（`aapt2 → kotlinc → d8 → zipalign → apksigner`）として [manual-build.sh](manual-build.sh) も同梱しています。利用手順はスクリプト冒頭のコメントを参照してください。
