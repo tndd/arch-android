@@ -27,7 +27,7 @@
 **Arch for Android** is an Arc-style browser built on Android's system WebView.  
 Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, Stock (pinned tabs), Folders, and the Command Bar** seamlessly on a phone.
 
-> **Status**: Prototype series (`0.1-prototype` / Package ID: `ai.muse.archproto`)  
+> **Status**: Stable release (`1.0` / Package ID: `ai.muse.archproto`)\
 > **Requirements**: Android 8.0 (API 26)+ (physically verified on Galaxy Z Fold)
 
 ## Features

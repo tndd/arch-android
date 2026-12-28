@@ -27,7 +27,7 @@
 **Arch for Android** 是一款基于 Android 系统 WebView 构建的 Arc 风格浏览器。  
 从屏幕边缘向右滑动即可唤出侧边栏，在手机上流畅管理 **空间（Spaces）、收藏夹、暂存/固定标签页（Stock）、文件夹与命令栏**。
 
-> **当前状态**：原型系列（`0.1-prototype` / 包名：`ai.muse.archproto`）  
+> **当前状态**：正式版（`1.0` / 包名：`ai.muse.archproto`）\
 > **运行要求**：Android 8.0 (API 26) 及以上（实机验证设备：Galaxy Z Fold）
 
 ## 主要特性
