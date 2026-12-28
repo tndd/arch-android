@@ -9,7 +9,6 @@ class PageGestureTest {
     private class Page(
         override var atTop: Boolean = true,
         override var atBottom: Boolean = false,
-        override var scrollY: Int = 0,
         override var newTabBlocked: Boolean = false
     ) : PageGesture.Page
 
@@ -60,7 +59,7 @@ class PageGestureTest {
             g.vertical(-150f, -300f)
             assertFalse(g.overscrolling)
             assertFalse(g.armed)
-            assertFalse(g.canBounceOnFling)
+            assertFalse(g.rootConfirmed)
         }
     }
 

@@ -1,6 +1,5 @@
 package ai.muse.archproto
 
-import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.webkit.WebView
@@ -9,8 +8,7 @@ import kotlin.math.abs
 internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     val motion = PageOverscrollMotion(this, targetWebView)
     val page = object : PageGesture.Page {
-        override val scrollY get() = targetWebView.scrollY
-        override val atTop get() = scrollY <= 1 && !targetWebView.canScrollVertically(-1)
+        override val atTop get() = targetWebView.scrollY <= 1 && !targetWebView.canScrollVertically(-1)
         override val atBottom get() = !targetWebView.canScrollVertically(1)
         override val newTabBlocked get() = space.activeTab()?.id == swipeGuardId
     }
@@ -21,131 +19,30 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var activePointerId = MotionEvent.INVALID_POINTER_ID
     var velocityTracker: VelocityTracker? = null
     var webTouchCancelled = false
-    var gestureId = 0L
-    var captureUrl: String? = null
     var lastVerticalDirection = 0
-    var momentumProbe: Runnable? = null
-    var momentumToken: Long? = null
+    var probeUrl: String? = null
+    var probeJs: String? = null
+    var wrapperPending = false
+    var moved = false
 
-    fun momentumDiagnostic(message: () -> String) {
-        (targetWebView as? ArchWebView)?.onScrollEdgeDiagnostic?.let { it(message()) }
-    }
-
-    fun evaluateProbe(js: String, callback: ((String?) -> Unit)? = null) {
+    fun probe(current: PageGesture, recheck: Boolean = false) {
+        val script = probeJs ?: return
+        if (targetWebView.url != probeUrl) return
         (targetWebView as? ArchWebView)?.onScrollProbeEvaluation?.invoke()
-        targetWebView.evaluateJavascript(js, if (callback == null) null else android.webkit.ValueCallback { callback(it) })
-    }
-
-    fun clearProbe(id: Long) {
-        if (!isNewTabUrl(targetWebView.url)) evaluateProbe(PageScrollProbe.buildClearJs(id))
-    }
-
-    fun stopMomentumProbe(clear: Boolean = true) {
-        momentumProbe?.let { targetWebView.removeCallbacks(it) }
-        momentumProbe = null
-        val id = momentumToken
-        momentumToken = null
-        if (clear && id != null) clearProbe(id)
-    }
-
-    fun probeScrollability(current: PageGesture, ev: MotionEvent, capture: Boolean) {
-        val id = gestureId
-        val now = SystemClock.uptimeMillis()
-        val sequence = current.beginScrollProbe(page.scrollY, now, capture) ?: return
-        val url = targetWebView.url
-        if (isNewTabUrl(url)) {
-            current.acceptScrollProbe(sequence, PageScrollProbe.Snapshot(0, 0.0), now)
-            return
-        }
-        val w = targetWebView.width.toFloat()
-        val h = targetWebView.height.toFloat()
-        if (w <= 0f || h <= 0f || url != captureUrl) return
-        val js = if (capture) PageScrollProbe.buildStartJs(ev.x / w, ev.y / h, id)
-            else PageScrollProbe.buildUpdateJs(id)
-        // Evaluate after this event has been delivered to WebView, not before
-        // its DOWN/MOVE, so hit testing never delays or diverts native input.
-        targetWebView.post {
-            if ((gesture === current || momentumToken == id) && gestureId == id && targetWebView.url == url) {
-                evaluateProbe(js) { raw ->
-                    if ((gesture === current || momentumToken == id) && gestureId == id && targetWebView.url == url) {
-                        current.acceptScrollProbe(sequence, PageScrollProbe.parseSnapshot(raw), SystemClock.uptimeMillis())
-                    }
-                }
+        targetWebView.evaluateJavascript(script) { raw ->
+            if (gesture !== current || targetWebView.url != probeUrl) return@evaluateJavascript
+            val owner = PageScrollProbe.parse(raw)
+            if (owner != PageScrollProbe.Owner.WRAPPER) {
+                current.confirmOwner(owner)
+            } else if (recheck) {
+                // An empty wrapper can become a scrollable list after DOWN.
+                if (!page.atTop || !page.atBottom) current.confirmOwner(PageScrollProbe.Owner.ROOT)
+            } else if (moved) {
+                probe(current, recheck = true)
+            } else {
+                wrapperPending = true
             }
         }
-    }
-
-    /** Follow a measurable inner fling to a real edge; root residual alone is insufficient. */
-    fun watchInnerMomentum(current: PageGesture, initial: PageScrollProbe.Snapshot, velocity: Float, direction: Int, id: Long) {
-        val url = captureUrl
-        val started = SystemClock.uptimeMillis()
-        var lastTime = started
-        var last = initial
-        var lastMovementTime = 0L
-        var measuredSpeed = 0f
-        var stillSamples = 0
-        momentumToken = id
-        momentumDiagnostic { "watch start direction=$direction velocity=$velocity initial=$initial" }
-        lateinit var task: Runnable
-        fun schedule() {
-            momentumProbe = task
-            targetWebView.postDelayed(task, 100L)
-        }
-        task = Runnable {
-            momentumProbe = null
-            if (gesture != null || momentumToken != id || gestureId != id ||
-                targetWebView.url != url || SystemClock.uptimeMillis() - started > 1_500L) {
-                if (momentumToken == id) stopMomentumProbe()
-                return@Runnable
-            }
-            if (current.hasPendingProbe) {
-                schedule()
-                return@Runnable
-            }
-            evaluateProbe(PageScrollProbe.buildUpdateJs(id)) { raw ->
-                if (gesture != null || momentumToken != id || gestureId != id || targetWebView.url != url ||
-                    SystemClock.uptimeMillis() - started > 1_500L) {
-                    if (momentumToken == id) stopMomentumProbe()
-                    return@evaluateProbe
-                }
-                val next = PageScrollProbe.parseSnapshot(raw)
-                momentumDiagnostic { "watch sample next=$next last=$last" }
-                if (next == null || !PageScrollProbe.hasInnerRange(next.mask)) {
-                    stopMomentumProbe()
-                    return@evaluateProbe
-                }
-                val now = SystemClock.uptimeMillis()
-                val delta = next.position - last.position
-                val down = direction == PageScrollProbe.FLAG_CAN_SCROLL_DOWN
-                val advanced = if (down) delta > 0.5 else delta < -0.5
-                if (advanced) {
-                    val dt = (now - lastTime).coerceAtLeast(1L)
-                    measuredSpeed = (abs(delta) * dpF(1) * 1000 / dt).toFloat()
-                    lastMovementTime = now
-                    stillSamples = 0
-                } else {
-                    stillSamples++
-                }
-                val reachedEdge = !PageScrollProbe.allowsOverscroll(last.mask, direction) &&
-                    PageScrollProbe.allowsOverscroll(next.mask, direction)
-                if (reachedEdge) {
-                    // Require real scroll movement immediately before reaching
-                    // the edge; a layout change alone is not kinetic impact.
-                    if (lastMovementTime != 0L && now - lastMovementTime <= 120L) {
-                        val speed = minOf(abs(velocity), measuredSpeed)
-                        (targetWebView as? ArchWebView)?.resetTrackedScrollVelocity()
-                        momentumDiagnostic { "watch reached real edge: speed=$speed measured=$measuredSpeed" }
-                        motion.bounce(speed, down)
-                    }
-                    stopMomentumProbe()
-                } else {
-                    last = next
-                    lastTime = now
-                    if (stillSamples >= 2) stopMomentumProbe() else schedule()
-                }
-            }
-        }
-        schedule()
     }
 
     fun sendSyntheticActionToWebView(ev: MotionEvent, action: Int) {
@@ -172,7 +69,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     fun dragEdge(current: PageGesture, ev: MotionEvent, step: Float): Boolean {
         val wasPulling = current.mode == PageSwipeMode.PULL_TO_REFRESH
         val wasArmed = current.armed
-        current.drag(page, step, SystemClock.uptimeMillis())
+        current.drag(page, step)
         if (wasPulling && (!current.consumesWebTouch || current.offset <= 0f)) resetPullRefreshIndicatorImmediate()
         targetWebView.translationY = SpringMotion.rubberBand(current.offset, motion.dimension)
         // Neither visual edge may cancel or consume the native touch stream.
@@ -210,15 +107,16 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         lastRawY = ev.rawY
         val dy = ev.rawY - downRawY
         val vertical = abs(dy) >= abs(dx) && abs(step) > 0.5f
-        if ((current.observingPage || current.overscrolling) && vertical) {
-            lastVerticalDirection = if (step > 0) PageScrollProbe.FLAG_CAN_SCROLL_UP
-                else PageScrollProbe.FLAG_CAN_SCROLL_DOWN
-            if (current.shouldRefreshProbe(page, lastVerticalDirection, step, SystemClock.uptimeMillis())) {
-                probeScrollability(current, ev, capture = false)
+        if (current.observingPage && vertical) {
+            lastVerticalDirection = if (step > 0) 1 else -1
+            moved = true
+            if (wrapperPending) {
+                wrapperPending = false
+                probe(current, recheck = true)
             }
         }
         if (current.observingPage) {
-            current.resolve(page, dx, dy, step, targetWebView.translationY, motion.dimension, SystemClock.uptimeMillis())
+            current.resolve(page, dx, dy, step, targetWebView.translationY, motion.dimension)
             if (current.overscrolling) {
                 motion.interrupt()
             } else if (current.mode != PageSwipeMode.UNDECIDED) {
@@ -247,26 +145,14 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         val released = ev.actionMasked == MotionEvent.ACTION_UP
         val canFling = released && !webTouchCancelled && abs(velocity) > dpF(100) &&
             lastVerticalDirection != 0 && current.observingPage
-        val releaseDirection = if (velocity > 0) PageScrollProbe.FLAG_CAN_SCROLL_UP
-            else PageScrollProbe.FLAG_CAN_SCROLL_DOWN
-        val initial = current.lastSnapshot(SystemClock.uptimeMillis(), 300L)
-        momentumDiagnostic { "release mode=${current.mode} velocity=$velocity direction=$releaseDirection vertical=$lastVerticalDirection canFling=$canFling initial=$initial pending=${current.hasPendingProbe}" }
-        if (targetWebView is ArchWebView && canFling && releaseDirection == lastVerticalDirection &&
-            !current.hasKnownInnerOwner) {
-            targetWebView.recordTouchReleaseVelocity(velocity, true)
-        }
-        if (canFling && current.observingPage && releaseDirection == lastVerticalDirection &&
-            initial != null && PageScrollProbe.hasInnerRange(initial.mask) &&
-            !PageScrollProbe.allowsOverscroll(initial.mask, releaseDirection)
-        ) {
-            watchInnerMomentum(current, initial, velocity, releaseDirection, gestureId)
-        } else {
-            clearProbe(gestureId)
+        if (targetWebView is ArchWebView && canFling && current.rootConfirmed &&
+            velocity * lastVerticalDirection > 0 && targetWebView.url == probeUrl) {
+            targetWebView.recordTouchReleaseVelocity(velocity)
         }
         when (current.mode) {
             PageSwipeMode.NEW_PAGE_DRAG ->
                 if (released) finishNewPageDrag(ev.rawX - downRawX) else cancelNewPageDrag()
-            PageSwipeMode.PULL_TO_REFRESH -> if (released && current.armed) {
+            PageSwipeMode.PULL_TO_REFRESH -> if (released && current.armed && targetWebView.url == probeUrl && page.atTop) {
                 motion.refresh()
             } else {
                 hidePullRefreshIndicator(triggerReload = false)
@@ -285,23 +171,11 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     if (targetWebView is ArchWebView) {
         targetWebView.isManualOverscrollActive = { gesture?.overscrolling == true || motion.holding }
         targetWebView.cancelOverscroll = {
-            stopMomentumProbe()
-            clearProbe(gestureId)
             motion.interrupt()
             targetWebView.translationY = 0f
             targetWebView.resetTrackedScrollVelocity()
         }
-        targetWebView.onResidualOverscroll = { residual ->
-            val direction = if (residual < 0) PageScrollProbe.FLAG_CAN_SCROLL_UP
-                else PageScrollProbe.FLAG_CAN_SCROLL_DOWN
-            gesture?.let { current ->
-                if (direction == lastVerticalDirection && (current.observingPage || current.overscrolling)) {
-                    current.recordNativeResidual(direction, SystemClock.uptimeMillis())
-                }
-            }
-        }
         targetWebView.onEdgeOverscroll = { speed, atBottom ->
-            stopMomentumProbe()
             motion.bounce(speed, atBottom)
         }
     }
@@ -309,9 +183,10 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     targetWebView.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                stopMomentumProbe()
-                gestureId++
-                captureUrl = targetWebView.url
+                probeJs = null
+                probeUrl = targetWebView.url
+                wrapperPending = false
+                moved = false
                 lastVerticalDirection = 0
                 activePointerId = ev.getPointerId(0)
                 webTouchCancelled = false
@@ -322,10 +197,17 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 downRawX = ev.rawX
                 downRawY = ev.rawY
                 lastRawY = ev.rawY
-                val current = PageGesture(dpF(1), page.scrollY, motion.holding, pageAnimBusy)
+                val current = PageGesture(dpF(1), page.atTop, motion.holding, pageAnimBusy)
                 gesture = current
                 motion.interrupt()
-                probeScrollability(current, ev, capture = true)
+                val w = targetWebView.width
+                val h = targetWebView.height
+                if (isNewTabUrl(probeUrl)) {
+                    current.confirmOwner(PageScrollProbe.Owner.ROOT)
+                } else if (w > 0 && h > 0) {
+                    probeJs = PageScrollProbe.buildProbeJs(ev.x / w, ev.y / h)
+                    targetWebView.post { if (gesture === current) probe(current) }
+                }
                 false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -334,7 +216,6 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 if (current.mode == PageSwipeMode.PULL_TO_REFRESH) hidePullRefreshIndicator(triggerReload = false)
                 if (current.overscrolling) motion.settle()
                 current.ignore()
-                clearProbe(gestureId)
                 webTouchCancelled
             }
             MotionEvent.ACTION_MOVE -> gesture?.let { move(it, ev) } ?: false

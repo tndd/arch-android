@@ -21,11 +21,8 @@ internal class ArchWebView(
 ) : WebView(context) {
 
     var onEdgeOverscroll: ((impactSpeedPxPerSec: Float, atBottom: Boolean) -> Unit)? = null
-    /** Only the portion of a native delta outside its scroll range. */
-    var onResidualOverscroll: ((deltaYPx: Int) -> Unit)? = null
     /** Optional instrumentation observer for actual JS bridge calls. */
     var onScrollProbeEvaluation: (() -> Unit)? = null
-    var onScrollEdgeDiagnostic: ((String) -> Unit)? = null
     var isManualOverscrollActive: () -> Boolean = { false }
     var cancelOverscroll: (() -> Unit)? = null
 
@@ -38,8 +35,8 @@ internal class ArchWebView(
     private var pendingFlingTimeMs = 0L
     private var allowMomentumBounce = false
 
-    fun recordTouchReleaseVelocity(fingerVelocityYPxPerSec: Float, verticalRelease: Boolean) {
-        allowMomentumBounce = verticalRelease
+    fun recordTouchReleaseVelocity(fingerVelocityYPxPerSec: Float) {
+        allowMomentumBounce = true
         // Finger moving down (+vy) scrolls content upward (-scrollVelocity) toward top edge.
         pendingFlingScrollVelocity = -fingerVelocityYPxPerSec
         pendingFlingTimeMs = SystemClock.uptimeMillis()
@@ -97,14 +94,9 @@ internal class ArchWebView(
             scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent
         )
         // Chromium calls overScrollBy for in-range scrolls as well. Use only
-        // the actually out-of-range portion, including a zero-range root after
-        // an inner scroll chain has exhausted its movement.
+        // the portion outside the document range.
         val residual = unconsumedScrollDelta(scrollY, deltaY, scrollRangeY)
-        if (residual != 0) {
-            onResidualOverscroll?.invoke(residual)
-        }
-        // A recent released vertical gesture may create a native edge impact
-        // even when its scroll owner was an inner or opaque frame.
+        // Only a confirmed document fling is armed at release.
         if (!isTouchEvent && allowMomentumBounce && !isManualOverscrollActive() &&
             residual != 0 && pendingFlingScrollVelocity * residual > 0f) {
             val now = SystemClock.uptimeMillis()
