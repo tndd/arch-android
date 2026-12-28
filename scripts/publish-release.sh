@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # 検証済み APK を版ごとの正式リリースとして公開する。冪等で、古い実行は何もしない。
-# 必要な環境変数: GH_TOKEN GH_REPO SHA RUN_URL APK_VERSION EXPECTED_APP_SHA
+# 必要な環境変数: GH_TOKEN GH_REPO SHA RUN_URL APK_CODE APK_VERSION EXPECTED_APP_SHA
 set -euo pipefail
 
 SRC=apk/app-debug.apk
 printf '%s  %s\n' "$EXPECTED_APP_SHA" "$SRC" | sha256sum --check --strict
 
-VERSION="${APK_VERSION%% *}"            # 例: 1.0.322
-[[ "$VERSION" =~ ^1\.0\.([0-9]+)$ ]] || { echo "::error::不正な版: $APK_VERSION"; exit 1; }
-COUNT="${BASH_REMATCH[1]}"
+VERSION="${APK_VERSION%% *}"            # 例: 1.1.1
+[[ "$VERSION" =~ ^1\.1\.([1-9][0-9]*)$ ]] || { echo "::error::不正な版: $APK_VERSION"; exit 1; }
+[[ "$APK_CODE" =~ ^[0-9]+$ ]] && (( APK_CODE > 346 )) || exit 1
 [[ "$APK_VERSION" == *" (${SHA::7})" ]] || { echo "::error::APK がコミット $SHA を示していない"; exit 1; }
 TAG="v$VERSION"
-ASSET="arch-proto-$VERSION.apk"
+ASSET="arch-$VERSION.apk"
 cp "$SRC" "apk/$ASSET"
 
 # 直列化された job の中で、main の先頭がこのコミットか確認する(逆順公開の防止)
@@ -31,10 +31,9 @@ if gh release view "$TAG" >/dev/null 2>&1; then
   echo "$TAG は公開済みで内容も一致"
 else
   # より新しい版がすでに最新なら公開しない(単調増加の保証)
-  PREV_TAG="$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '[.[].tagName | select(test("^v1\\.0\\.[0-9]+$"))][0] // ""')"
+  PREV_TAG="$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '[.[].tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))] | max_by(.[1:] | split(".") | map(tonumber)) // ""')"
   if [[ -n "$PREV_TAG" ]]; then
-    PREV_COUNT="${PREV_TAG##*.}"
-    if (( PREV_COUNT >= COUNT )); then
+    if [[ "$(printf '%s\n' "$TAG" "$PREV_TAG" | sort -V | tail -1)" == "$PREV_TAG" ]]; then
       echo "最新版 $PREV_TAG 以上のため公開しない"
       exit 0
     fi
@@ -54,7 +53,7 @@ else
   {
     echo "## ビルド情報"
     echo
-    echo "- 版: \`$APK_VERSION\` (versionCode $COUNT)"
+    echo "- 版: \`$APK_VERSION\` (versionCode $APK_CODE)"
     echo "- ビルド元コミット: $SHA"
     echo "- 実行: $RUN_URL"
     echo "- APK: \`$ASSET\`"
@@ -66,7 +65,7 @@ else
   } > notes.md
 
   gh release create "$TAG" "apk/$ASSET" "${TARGET_ARGS[@]}" \
-    --title "Arch Proto $VERSION" --notes-file notes.md --latest
+    --title "Arch $VERSION" --notes-file notes.md --latest
   echo "$TAG を公開"
 fi
 

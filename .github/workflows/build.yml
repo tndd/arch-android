@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
+      apk_code: ${{ steps.apk_identity.outputs.version_code }}
       apk_version: ${{ steps.apk_identity.outputs.version_name }}
       apk_sha256: ${{ steps.apk_identity.outputs.apk_sha256 }}
       test_apk_sha256: ${{ steps.apk_identity.outputs.test_apk_sha256 }}
@@ -197,6 +198,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      apk_code: ${{ needs.assemble.outputs.apk_code }}
       apk_version: ${{ needs.assemble.outputs.apk_version }}
       apk_sha256: ${{ needs.assemble.outputs.apk_sha256 }}
       test_apk_sha256: ${{ needs.assemble.outputs.test_apk_sha256 }}
@@ -225,18 +227,18 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: arch-proto-debug-apk
+          name: arch-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
-          name: arch-proto-debug-androidtest-apk
+          name: arch-debug-androidtest-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
 
   # 検証済みの APK を版ごとの正式リリースとして公開する。
-  # main の先頭コミットだけが対象で、タグ v1.0.<コミット数> をそのコミットに作成する。
+  # main の先頭コミットだけが対象で、タグ v1.1.<移行後の第一親の件数> をそのコミットに作成する。
   # 公開処理は直列化し、再実行しても重複しない(冪等)。
   release:
     needs: build
@@ -253,7 +255,7 @@ jobs:
           sparse-checkout: scripts
       - uses: actions/download-artifact@v8
         with:
-          name: arch-proto-debug-apk
+          name: arch-debug-apk
           path: apk
       - name: Publish release
         env:
@@ -261,6 +263,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          APK_CODE: ${{ needs.build.outputs.apk_code }}
           APK_VERSION: ${{ needs.build.outputs.apk_version }}
           EXPECTED_APP_SHA: ${{ needs.build.outputs.apk_sha256 }}
         run: bash scripts/publish-release.sh

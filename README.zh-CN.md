@@ -52,11 +52,11 @@
 
 ## 安装与更新
 
-每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动创建标签 `v1.0.N` 和正式 GitHub Release（版本号 `1.0.<main 的提交数>`，versionCode 相同），并发布 `arch-proto-1.0.N.apk`。每个版本的 APK 都会保留，发布说明记录变更内容、APK 的 SHA256 和构建来源提交。
+每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动创建标签 `v1.1.N` 和正式 GitHub Release（1.1.N（N 为 v1.0.346 之后主线的第一父提交数，versionCode 为全部提交数）），并发布 `arch-1.1.N.apk`。每个版本的 APK 都会保留，发布说明记录变更内容、APK 的 SHA256 和构建来源提交。
 
 ### 方式一：直接下载安装
 1. 在手机上打开 [Releases 页面](https://github.com/tndd/arch-android/releases) 的最新版本（Latest）
-2. 下载并点击 `arch-proto-<版本>.apk` 直接安装（无需解压 ZIP）
+2. 下载并点击 `arch-<版本>.apk` 直接安装（无需解压 ZIP）
 
 ### 方式二：使用 Obtainium 自动更新（推荐）
 在 Android 应用 [Obtainium](https://github.com/ImranR98/Obtainium) 中添加本仓库地址（`https://github.com/tndd/arch-android`），即可接收新版本通知并一键覆盖更新。  

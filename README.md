@@ -52,11 +52,11 @@
 
 ## インストール・更新
 
-起動スモークテストを通過した APK が、`main` への push ごとに、版 `1.0.<mainのコミット数>`（versionCode も同じ数）のタグ `v1.0.N` と正式リリースを GitHub Releases に自動作成し、`arch-proto-1.0.N.apk` を公開します。版ごとの APK は残り、リリースには変更点・APK の SHA256・ビルド元コミットが記録されます。
+起動スモークテストを通過した APK が、`main` への push ごとに、版 1.1.N（Nはv1.0.346以降のmainの第一親の件数、versionCodeは全コミット数）のタグ `v1.1.N` と正式リリースを GitHub Releases に自動作成し、`arch-1.1.N.apk` を公開します。版ごとの APK は残り、リリースには変更点・APK の SHA256・ビルド元コミットが記録されます。
 
 ### 方法 1：直接ダウンロード（手軽）
 1. スマートフォンで [Releases ページ](https://github.com/tndd/arch-android/releases) の最新リリース（Latest）を開く
-2. `arch-proto-<版>.apk` をダウンロードしてタップし、インストール（ZIP 解凍は不要）
+2. `arch-<版>.apk` をダウンロードしてタップし、インストール（ZIP 解凍は不要）
 
 ### 方法 2：Obtainium で自動更新通知（おすすめ）
 Android アプリ [Obtainium](https://github.com/ImranR98/Obtainium) にこのリポジトリ URL（`https://github.com/tndd/arch-android`）を登録すると、新ビルドの通知とワンタップでの上書き更新ができます。  
