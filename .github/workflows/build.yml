@@ -160,12 +160,25 @@ jobs:
             ${{ steps.avd-environment.outputs.sdk }}/system-images/android-34/default/x86_64
           key: ${{ steps.avd-cache.outputs.cache-primary-key }}
 
+      # SDK の完全一致キャッシュがある場合は SDK Manager を再実行せず起動する。
+      - name: Run instrumentation on restored emulator
+        id: cached-emulator
+        if: steps.avd-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        run: bash scripts/ci-cached-emulator.sh "${{ matrix.shard }}" "$SHARD_COUNT"
+
+      # 起動失敗時は通常のランナーにフォールバックするが、テスト失敗は再試行で隠さない。
+      - name: Require cached emulator test success
+        if: steps.cached-emulator.outputs.booted == 'true' && steps.cached-emulator.outcome != 'success'
+        run: exit 1
+
       - name: Boot emulator, verify APKs and run startup and instrumentation
+        if: steps.cached-emulator.outputs.booted != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          force-avd-creation: ${{ steps.avd-cache.outputs.cache-hit != 'true' && steps.snapshot-ready.outputs.ready != 'true' }}
+          force-avd-creation: ${{ steps.snapshot-ready.outputs.ready != 'true' }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: bash scripts/ci-device.sh "${{ matrix.shard }}" "$SHARD_COUNT"
