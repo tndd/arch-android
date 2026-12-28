@@ -93,8 +93,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | ジョブ | 内容 |
 | :--- | :--- |
 | `assemble` | Gradle で単体テストと両 APK のビルドを1回実行し、版情報・署名・SHA-256 を検証 |
-| `instrumentation` | 独立した API 34 エミュレーター3台で全計測テストを分担。各 APK の SHA-256、起動、テスト ID と JUnit 結果を検証 |
-| `build` | 3分割の結果を全件照合し、検証済み APK を成果物として公開 |
+| `instrumentation` | 独立した API 34 エミュレーター5台で全計測テストを分担。各 APK の SHA-256、起動、テスト ID と JUnit 結果を検証 |
+| `build` | 5分割の結果を全件照合し、検証済み APK を成果物として公開 |
 | `release` | 全検証に合格した同一の署名済み APK だけを公開。PR では実行せず、古い main の実行は公開せず、公開済みの版は再実行しても重複しない |
 
 > [!TIP]

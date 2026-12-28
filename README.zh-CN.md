@@ -52,7 +52,7 @@
 
 ## 安装与更新
 
-每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动创建标签 `v1.1.N` 和正式 GitHub Release（1.1.N（N 为 v1.0.346 之后主线的第一父提交数，versionCode 为全部提交数）），并发布 `arch-1.1.N.apk`。每个版本的 APK 都会保留，发布说明记录变更内容、APK 的 SHA256 和构建来源提交。
+每次推送至 `main` 分支后，通过启动冒烟测试的 APK 会自动创建标签 `v1.1.N` 和正式 GitHub Release（N 为 v1.0.346 之后主线的第一父提交数，versionCode 为全部提交数），并发布 `arch-1.1.N.apk`。每个版本的 APK 都会保留，发布说明记录变更内容、APK 的 SHA256 和构建来源提交。
 
 ### 方式一：直接下载安装
 1. 在手机上打开 [Releases 页面](https://github.com/tndd/arch-android/releases) 的最新版本（Latest）
@@ -93,7 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | 任务 | 说明 |
 | :--- | :--- |
 | `assemble` | 运行单元测试并一次性构建两个 APK，检查版本、签名和 SHA-256 |
-| `instrumentation` | 在三个独立的 API 34 模拟器上分担全部仪器测试，检查安装包摘要、启动、测试 ID 和 JUnit 结果 |
+| `instrumentation` | 在五个独立的 API 34 模拟器上分担全部仪器测试，检查安装包摘要、启动、测试 ID 和 JUnit 结果 |
 | `build` | 汇总确认全部测试通过后上传已验证的 APK |
 | `release` | 所有验证通过后才发布同一个签名 APK。PR 不触发发布，过时的 main 构建不会发布，重复运行也不会产生重复发布 |
 
