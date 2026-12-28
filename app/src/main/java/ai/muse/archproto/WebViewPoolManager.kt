@@ -414,6 +414,7 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            activity.googleAccountLogin.navigating(view)
             if (activity.isNavGestureControllerInitialized()) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
             }
@@ -507,6 +508,7 @@ internal class WebViewPoolManager(
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            if (GoogleAccountLogin.matches(url)) activity.googleAccountLogin.offer(view, url)
             if (isNewTabUrl(url)) return
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
