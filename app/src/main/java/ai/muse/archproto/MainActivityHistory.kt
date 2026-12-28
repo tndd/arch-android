@@ -31,13 +31,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val searchIcon: SearchIconView
     private val searchEdit: EditText
     private val searchClearBtn: TextView
-    private val switchRow: LinearLayout
-    private val tabHistoryWrap: LinearLayout
-    private val tabHistoryLabel: TextView
-    private val tabHistoryBadge: TextView
-    private val tabArchiveWrap: LinearLayout
-    private val tabArchiveLabel: TextView
-    private val tabArchiveBadge: TextView
+    private val modeButton: TextView
     private val organizeBtn: TextView
     private val recycler: RecyclerView
     private val adapter: HistoryAdapter
@@ -61,13 +55,15 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             gravity = Gravity.CENTER_VERTICAL
             setPadding(activity.dp(4), activity.dp(2), activity.dp(2), activity.dp(12))
         }
-        header.addView(TextView(activity).apply {
-            text = "ライブラリ"
+        modeButton = TextView(activity).apply {
             textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(activity.textMain)
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = activity.dp(48)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
+            setOnClickListener { showModeMenu() }
+        }
+        header.addView(modeButton)
         organizeBtn = TextView(activity).apply {
             text = "整理"
             textSize = 12.5f
@@ -93,7 +89,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             rightMargin = activity.dp(8)
         })
         searchEdit = EditText(activity).apply {
-            hint = "履歴・アーカイブを検索..."
             textSize = 14.5f
             setTextColor(activity.textMain)
             setHintTextColor(activity.muted)
@@ -129,51 +124,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
         searchRow.addView(searchClearBtn)
         page.addView(searchRow)
-
-        switchRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(10) }
-        }
-        fun buildTabPill(label: String, onClick: () -> Unit): Triple<LinearLayout, TextView, TextView> {
-            val pill = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                setOnClickListener { onClick() }
-            }
-            val tv = TextView(activity).apply {
-                text = label
-                textSize = 13.5f
-            }
-            val badge = TextView(activity).apply {
-                textSize = 11f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(activity.dp(6), activity.dp(1), activity.dp(6), activity.dp(1))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = activity.dp(6) }
-            }
-            pill.addView(tv)
-            pill.addView(badge)
-            return Triple(pill, tv, badge)
-        }
-        val (hWrap, hLbl, hBdg) = buildTabPill("履歴") {
-            if (mode != HistoryTabMode.HISTORY) {
-                mode = HistoryTabMode.HISTORY
-                refresh()
-            }
-        }
-        val (aWrap, aLbl, aBdg) = buildTabPill("アーカイブ") {
-            if (mode != HistoryTabMode.ARCHIVE) {
-                mode = HistoryTabMode.ARCHIVE
-                refresh()
-            }
-        }
-        tabHistoryWrap = hWrap; tabHistoryLabel = hLbl; tabHistoryBadge = hBdg
-        tabArchiveWrap = aWrap; tabArchiveLabel = aLbl; tabArchiveBadge = aBdg
-        switchRow.addView(tabHistoryWrap)
-        switchRow.addView(tabArchiveWrap)
-        page.addView(switchRow)
 
         adapter = HistoryAdapter(
             activity, { url, title -> activity.addTabWithUrl(url, title) },
@@ -214,32 +164,35 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             10
         )
         searchRow.background = activity.rounded(palette.commandBarCard, 13, palette.commandBarBorder, 1)
-        switchRow.background = activity.rounded(
-            ThemePaletteFactory.withAlpha(palette.commandBarCard, 0xCC),
-            12
-        )
-        updateTabChrome(palette)
+        updateHeading()
         if (isShown()) {
             adapter.notifyDataSetChanged()
         }
     }
 
-    private fun updateTabChrome(palette: ThemePalette) {
-        val isHistory = mode == HistoryTabMode.HISTORY
-        val selBg = activity.rounded(palette.tileSelectedBg, 9)
-        tabHistoryWrap.background = if (isHistory) selBg else null
-        tabArchiveWrap.background = if (!isHistory) selBg else null
-        tabHistoryLabel.setTextColor(if (isHistory) activity.textMain else activity.muted)
-        tabArchiveLabel.setTextColor(if (!isHistory) activity.textMain else activity.muted)
-        tabHistoryLabel.typeface = if (isHistory) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        tabArchiveLabel.typeface = if (!isHistory) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    private fun updateHeading() {
+        val title = if (mode == HistoryTabMode.HISTORY) "履歴" else "アーカイブ"
+        modeButton.text = "$title ⌄"
+        modeButton.contentDescription = "$title、表示を切り替え"
+        modeButton.setTextColor(activity.textMain)
+        searchEdit.hint = title + "を検索"
+    }
 
-        val activeBadgeBg = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x36), 9)
-        val idleBadgeBg = activity.rounded(ThemePaletteFactory.withAlpha(activity.muted, 0x22), 9)
-        tabHistoryBadge.background = if (isHistory) activeBadgeBg else idleBadgeBg
-        tabHistoryBadge.setTextColor(if (isHistory) palette.accentColor else activity.muted)
-        tabArchiveBadge.background = if (!isHistory) activeBadgeBg else idleBadgeBg
-        tabArchiveBadge.setTextColor(if (!isHistory) palette.accentColor else activity.muted)
+    private fun showModeMenu() {
+        android.widget.PopupMenu(activity, modeButton).apply {
+            menu.add(0, 0, 0, "履歴")
+            menu.add(0, 1, 1, "アーカイブ")
+            setOnMenuItemClickListener {
+                val next = if (it.itemId == 0) HistoryTabMode.HISTORY else HistoryTabMode.ARCHIVE
+                if (next != mode) {
+                    mode = next
+                    refresh()
+                    recycler.scrollToPosition(0)
+                }
+                true
+            }
+            show()
+        }
     }
 
     fun pageWidth(): Float =
@@ -496,11 +449,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     }
 
     fun refresh() {
-        val palette = activity.themePalette
-        tabHistoryBadge.text = activity.state.history.size.toString()
-        tabArchiveBadge.text = activity.state.archive.size.toString()
-        updateTabChrome(palette)
-
+        updateHeading()
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val rawRecords = if (isArchive) {
             activity.state.archive.map {

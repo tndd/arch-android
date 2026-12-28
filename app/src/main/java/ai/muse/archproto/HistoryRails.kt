@@ -8,6 +8,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
 
+// レール本体と日付をまたぐ線で同じ色・太さを使う。
+private val sessionColors = intArrayOf(
+    0xFFAA98FF.toInt(), 0xFF43CCB0.toInt(), 0xFFFFB76B.toInt(),
+    0xFF72B8FF.toInt(), 0xFFFF90B2.toInt()
+)
+internal fun sessionColor(index: Int): Int = sessionColors[index % sessionColors.size]
+private const val SOLID_WIDTH_DP = 3f
+
 /**
  * Draws the vertical timeline rail and session dot for a library row.
  * - [TimelineLineStyle.SOLID]: continuous session (< 1 hour apart, even across midnight)
@@ -47,14 +55,14 @@ internal class TimelineRailView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2f * density
+        strokeWidth = SOLID_WIDTH_DP * density
         strokeCap = Paint.Cap.ROUND
     }
     private val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.8f * density
+        strokeWidth = 1.4f * density
         strokeCap = Paint.Cap.ROUND
-        pathEffect = DashPathEffect(floatArrayOf(3.2f * density, 3.8f * density), 0f)
+        pathEffect = DashPathEffect(floatArrayOf(2f * density, 5f * density), 0f)
     }
     private val linePath = Path()
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -67,11 +75,11 @@ internal class TimelineRailView(context: Context) : View(context) {
         linePath.lineTo(cx, y1)
         when (style) {
             TimelineLineStyle.SOLID -> {
-                solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
+                solidPaint.color = accentColor
                 canvas.drawPath(linePath, solidPaint)
             }
             TimelineLineStyle.DASHED -> {
-                dashedPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x4E)
+                dashedPaint.color = Color.argb(148, 159, 166, 183)
                 canvas.drawPath(linePath, dashedPaint)
             }
             TimelineLineStyle.NONE -> Unit
@@ -84,7 +92,7 @@ internal class TimelineRailView(context: Context) : View(context) {
         val h = height.toFloat()
         // Center the dot vertically on the card body (accounting for extra session-break top spacing).
         val cy = topContentOffsetPx + (h - topContentOffsetPx) / 2f
-        val dotR = 3.8f * density
+        val dotR = 4.5f * density
         val glowR = 7.2f * density
         val gap = 2.8f * density
 
@@ -127,7 +135,7 @@ internal class TimelineDateRailView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2f * density
+        strokeWidth = SOLID_WIDTH_DP * density
         strokeCap = Paint.Cap.BUTT
     }
 
@@ -135,7 +143,7 @@ internal class TimelineDateRailView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (passThroughLine != TimelineLineStyle.SOLID) return
         val cx = width / 2f
-        solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
+        solidPaint.color = accentColor
         canvas.drawLine(cx, 0f, cx, height.toFloat(), solidPaint)
     }
 }

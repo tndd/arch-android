@@ -50,6 +50,7 @@ internal object HistoryTimelineBuilder {
             val bucketKey: String,
             val label: String,
             val count: Int,
+            val session: Int = 0,
             val passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
         ) : LibraryItem()
 
@@ -61,6 +62,7 @@ internal object HistoryTimelineBuilder {
             val time: Long,
             val timeLabel: String,
             val isArchive: Boolean,
+            val session: Int,
             val topLine: TimelineLineStyle,
             val bottomLine: TimelineLineStyle,
             val query: String,
@@ -159,6 +161,7 @@ internal object HistoryTimelineBuilder {
             bucketCounts[b.bucketKey] = (bucketCounts[b.bucketKey] ?: 0) + 1
         }
 
+        var session = 0
         var lastBucketKey: String? = null
         for (i in bucketed.indices) {
             val cur = bucketed[i]
@@ -176,6 +179,7 @@ internal object HistoryTimelineBuilder {
                 TimelineLineStyle.NONE
             }
 
+            if (prev != null && topLine != TimelineLineStyle.SOLID) session++
             if (cur.bucketKey != lastBucketKey) {
                 lastBucketKey = cur.bucketKey
                 // If this date header splits a <1h cross-midnight session, run the solid line right past it.
@@ -188,6 +192,7 @@ internal object HistoryTimelineBuilder {
                     bucketKey = cur.bucketKey,
                     label = cur.bucketLabel,
                     count = bucketCounts[cur.bucketKey] ?: 1,
+                    session = session,
                     passThroughLine = headerPassThrough
                 )
             }
@@ -202,6 +207,7 @@ internal object HistoryTimelineBuilder {
                 time = cur.record.time,
                 timeLabel = timeLabel,
                 isArchive = isArchive,
+                session = session,
                 topLine = topLine,
                 bottomLine = bottomLine,
                 query = rawQuery.trim(),

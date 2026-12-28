@@ -238,7 +238,7 @@ internal class HistoryAdapter(
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
             val palette = activity.themePalette
             rail.passThroughLine = item.passThroughLine
-            rail.accentColor = palette.accentColor
+            rail.accentColor = sessionColor(item.session)
             // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
             val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
             labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
@@ -264,7 +264,7 @@ internal class HistoryAdapter(
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dp(10), activity.dp(9), activity.dp(8), activity.dp(9))
+            setPadding(activity.dp(3), activity.dp(8), 0, activity.dp(8))
         }
         val timeText = TextView(activity).apply {
             textSize = 11.5f
@@ -315,9 +315,9 @@ internal class HistoryAdapter(
             layoutParams = LinearLayout.LayoutParams(activity.dp(28), activity.dp(28))
         }
 
-        card.addView(timeText)
         card.addView(fav)
         card.addView(texts)
+        card.addView(timeText)
         card.addView(restoreBtn)
         card.addView(deleteBtn)
         cardWrap.addView(card, FrameLayout.LayoutParams(-1, -2))
@@ -330,9 +330,9 @@ internal class HistoryAdapter(
         private val rail: TimelineRailView = row.getChildAt(0) as TimelineRailView
         private val cardWrap: FrameLayout = row.getChildAt(1) as FrameLayout
         private val card: LinearLayout = cardWrap.getChildAt(0) as LinearLayout
-        private val timeText: TextView = card.getChildAt(0) as TextView
-        private val fav: FaviconBadgeView = card.getChildAt(1) as FaviconBadgeView
-        private val texts: LinearLayout = card.getChildAt(2) as LinearLayout
+        private val timeText: TextView = card.getChildAt(2) as TextView
+        private val fav: FaviconBadgeView = card.getChildAt(0) as FaviconBadgeView
+        private val texts: LinearLayout = card.getChildAt(1) as LinearLayout
         private val titleText: TextView = texts.getChildAt(0) as TextView
         private val hostText: TextView = texts.getChildAt(1) as TextView
         private val restoreBtn: TextView = card.getChildAt(3) as TextView
@@ -343,27 +343,21 @@ internal class HistoryAdapter(
             // Give extra breathing room on >=1h dashed gaps so the dashed rail segment reads clearly.
             val topPad = when (item.topLine) {
                 TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(9)
+                TimelineLineStyle.DASHED -> activity.dp(15)
                 TimelineLineStyle.NONE -> activity.dp(4)
             }
             val bottomPad = when (item.bottomLine) {
                 TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(5)
+                TimelineLineStyle.DASHED -> activity.dp(10)
                 TimelineLineStyle.NONE -> activity.dp(4)
             }
             cardWrap.setPadding(activity.dp(4), topPad, 0, bottomPad)
 
             rail.topLine = item.topLine
             rail.bottomLine = item.bottomLine
-            rail.accentColor = palette.accentColor
+            rail.accentColor = sessionColor(item.session)
             rail.topContentOffsetPx = (topPad - bottomPad).toFloat()
 
-            card.background = activity.rounded(
-                ThemePaletteFactory.withAlpha(palette.tileBg, 0x46),
-                12,
-                ThemePaletteFactory.withAlpha(palette.tileBorder, 0x26),
-                1
-            )
             timeText.text = item.timeLabel
             fav.bind(item.url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
             titleText.text = highlightQuery(item.title, item.query, palette.accentColor)

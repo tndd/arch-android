@@ -17,7 +17,6 @@ class HistoryTimelineModelTest {
         assertTrue(historyMatchRanges("abc", "").isEmpty())
     }
 
-
     @Test
     fun timelineEntries_useDashedLineWhenSameDayGapIsOneHourOrMore() {
         val baseCal = Calendar.getInstance().apply {
@@ -44,6 +43,7 @@ class HistoryTimelineModelTest {
         )
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
         assertEquals(4, entries.size)
+        assertEquals(listOf(0, 0, 1, 1), entries.map { it.session })
 
         // 17:00 <-> 16:40 (20m, same day): SOLID
         assertEquals(TimelineLineStyle.NONE, entries[0].topLine)
