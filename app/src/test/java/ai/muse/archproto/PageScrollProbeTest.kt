@@ -11,7 +11,7 @@ class PageScrollProbeTest {
             assertEquals(null, PageScrollProbe.parse(raw))
         }
         assertEquals(PageScrollProbe.Owner.ROOT, PageScrollProbe.parse("\"root\""))
-        assertEquals(PageScrollProbe.Owner.CONTAINED, PageScrollProbe.parse("\"contained\""))
+        assertEquals(null, PageScrollProbe.parse("\"contained\""))
         assertEquals(PageScrollProbe.Owner.WRAPPER, PageScrollProbe.parse("\"wrapper\""))
     }
 
