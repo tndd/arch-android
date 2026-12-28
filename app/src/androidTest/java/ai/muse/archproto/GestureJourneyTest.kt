@@ -321,7 +321,7 @@ class GestureJourneyTest {
     }
 
     @Test
-    fun nestedScroll_waitsForHitTest_evenDuringBounce() {
+    fun nestedScroll_neverInterceptsPendingHitTest() {
         val ctx = instrumentation.targetContext
         val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -355,8 +355,7 @@ class GestureJourneyTest {
         }
         instrumentation.runOnMainSync {
             // 同じUI処理内で送信し、高速な端末でもMOVEの前にJSの応答が届かないようにする。
-            for (offset in listOf(0f, -20f * density)) {
-                view.translationY = offset
+            run {
                 val start = SystemClock.uptimeMillis() - 100
                 fun touch(action: Int, elapsed: Long, y: Float) {
                     val event = MotionEvent.obtain(start, start + elapsed, action,
@@ -365,15 +364,15 @@ class GestureJourneyTest {
                     event.recycle()
                 }
                 touch(MotionEvent.ACTION_DOWN, 0, 0.75f)
-                touch(MotionEvent.ACTION_MOVE, 80, 0.5f)
-                val intercepted = view.isManualOverscrollActive()
+                touch(MotionEvent.ACTION_MOVE, 80, 0.95f)
+                val intercepted = activity.pullRefreshBadge.visibility == android.view.View.VISIBLE
                 touch(MotionEvent.ACTION_CANCEL, 100, 0.5f)
-                assertFalse("Intercepted before hit test, offset=$offset", intercepted)
+                assertFalse("Intercepted before hit test", intercepted)
             }
         }
     }
 
-    private data class ScrollTrace(var minY: Float = 0f, var maxY: Float = 0f, var active: Boolean = false) {
+    private data class ScrollTrace(var minY: Float = 0f, var maxY: Float = 0f, var badgeY: Float? = null) {
         val maxAbs get() = maxOf(kotlin.math.abs(minY), kotlin.math.abs(maxY))
     }
 
@@ -396,7 +395,8 @@ class GestureJourneyTest {
                 activity.addContentView(view, android.view.ViewGroup.LayoutParams(-1, -1))
                 activity.installPageGestures(view)
                 view.settings.javaScriptEnabled = true
-                view.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                assertEquals(android.view.View.OVER_SCROLL_NEVER, view.overScrollMode)
+                assertEquals(android.view.View.OVER_SCROLL_NEVER, activity.tabRecycler.overScrollMode)
             }
             awaitCondition("web view ready") {
                 var ready = false
@@ -428,7 +428,6 @@ class GestureJourneyTest {
 
         fun load(name: String, body: String, rootStationary: Boolean = true) {
             instrumentation.runOnMainSync {
-                view.cancelOverscroll?.invoke()
                 view.loadDataWithBaseURL("https://scroll-fixture.invalid/$name", """
                     <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
                     <style>
@@ -488,7 +487,8 @@ class GestureJourneyTest {
                 translation = view.translationY
                 trace.minY = minOf(trace.minY, translation)
                 trace.maxY = maxOf(trace.maxY, translation)
-                trace.active = trace.active || view.isManualOverscrollActive()
+                val badge = activity.pullRefreshBadge
+                if (badge.visibility == android.view.View.VISIBLE) trace.badgeY = badge.translationY
             }
             fun event(action: Int, y: Float) {
                 if (viaWindow) {
@@ -572,8 +572,13 @@ class GestureJourneyTest {
         }
 
         fun assertNoVisualBounce(name: String, trace: ScrollTrace) {
-            assertFalse("$name entered manual bounce: $trace", trace.active)
+            assertEquals("$name unexpectedly showed refresh: $trace", null, trace.badgeY)
             assertTrue("$name visibly moved the whole WebView: $trace", trace.maxAbs < density)
+        }
+
+        fun assertPullOnly(name: String, trace: ScrollTrace) {
+            assertTrue("$name moved the page: $trace", trace.maxAbs < density)
+            assertTrue("$name did not reveal the indicator: $trace", (trace.badgeY ?: -40 * density) > -30 * density)
         }
 
         fun checkScrollable(name: String, top: String, viaWindow: Boolean = true, diagnostics: String? = null) {
@@ -599,7 +604,7 @@ class GestureJourneyTest {
 
         fun putScrollTop(list: String, position: Double) {
             awaitScrollerIdle(list)
-            // A fling may reach an edge after UP. Wait for its spring before repositioning.
+            // 前の更新表示が消えてから次の開始位置を設定する。
             awaitSettled("previous fling before repositioning")
             // CSSOM rounds scrollHeight and clientHeight to integers, while scrollTop
             // can be fractional. Let Chromium clamp to the actual end on high-DPI displays.
@@ -637,7 +642,7 @@ class GestureJourneyTest {
             awaitCondition("$name spring settled") {
                 var settled = false
                 instrumentation.runOnMainSync {
-                    settled = !view.isManualOverscrollActive() && kotlin.math.abs(view.translationY) < 1f
+                    settled = activity.pullRefreshBadge.visibility != android.view.View.VISIBLE && kotlin.math.abs(view.translationY) < 1f
                 }
                 settled
             }
@@ -906,13 +911,13 @@ class GestureJourneyTest {
         f.load("contained", style + "<style>html{overscroll-behavior-y:contain}</style>" + rows, false)
         f.js("window.unchanged=true")
         val trace = f.swipe(0.2f, 0.6f)
-        assertTrue("Contained root keeps visual bounce", trace.maxY > 4 * density)
+        f.assertNoVisualBounce("contained root", trace)
         f.awaitSettled("contained root")
         assertEquals("Contained root does not reload", "true", f.js("window.unchanged"))
     }
 
     @Test
-    fun rootScroll_preservesTruePullAndBounce() {
+    fun rootScroll_staysStillAtBothEdges() {
         val f = ScrollFixture()
         f.load("root", """<style>html,body{height:auto;overflow:visible}</style><div style="height:400vh">Rows</div>""",
             rootStationary = false)
@@ -921,7 +926,7 @@ class GestureJourneyTest {
             shortPullFraction = (60f * density / f.view.height).coerceAtMost(0.2f)
         }
         val pull = f.swipe(0.4f, 0.4f + shortPullFraction)
-        assertTrue("Real document top should still visibly pull: $pull", pull.maxY > 4 * density)
+        f.assertPullOnly("root", pull)
         f.awaitSettled("top")
         assertEquals("true", f.js("document.body.dataset.fixture === 'root'"))
         f.checkScrollable("root", "document.scrollingElement.scrollTop")
@@ -934,14 +939,16 @@ class GestureJourneyTest {
             offsets.add(y)
             if (offsets.size == 10) SystemClock.sleep(350)
         })
-        assertTrue("Held bottom drag reset: $offsets", offsets[9] < -4 * density &&
-            offsets.last() < offsets[9] && offsets.zipWithNext().all { (a, b) -> b <= a })
-        assertTrue("Real document bottom should still visibly bounce: $bottom", bottom.minY < -4 * density)
+        f.assertNoVisualBounce("held bottom", bottom)
+        repeat(30) {
+            instrumentation.runOnMainSync { assertEquals(0f, f.view.translationY, 0.01f) }
+            SystemClock.sleep(16)
+        }
         f.awaitSettled("bottom")
     }
 
     @Test
-    fun emptyOverflowWrapperAndCustomAncestor_preserveRootScrollAndTrueEdges() {
+    fun emptyWrapper_keepsPageStillAndAllowsRefresh() {
         val f = ScrollFixture()
         f.load("wrapped-root", """
             <style>html,body{height:auto;overflow:visible}</style>
@@ -954,18 +961,18 @@ class GestureJourneyTest {
         f.checkScrollable("wrapped root", "document.scrollingElement.scrollTop")
         f.putScrollTop("document.scrollingElement", f.maxScroll("document.scrollingElement"))
         val bottom = f.swipe(0.85f, 0.25f, steps = 28, stepDelayMs = 24L)
-        assertTrue("Wrapped real document bottom must visibly bounce: $bottom", bottom.minY < -4 * density)
+        f.assertNoVisualBounce("wrapped bottom", bottom)
         f.awaitSettled("wrapped root bottom")
         f.putScrollTop("document.scrollingElement", 0.0)
         var pullFraction = 0f
         instrumentation.runOnMainSync { pullFraction = (60f * density / f.view.height).coerceAtMost(0.2f) }
         val top = f.swipe(0.4f, 0.4f + pullFraction)
-        assertTrue("Wrapped real document top must visibly pull: $top", top.maxY > 4 * density)
+        f.assertPullOnly("wrapped root", top)
         f.awaitSettled("wrapped root top")
     }
 
     @Test
-    fun scrollProbeQueries_coalesceDuringMiddleSwipeAndStopWhenIdle() {
+    fun scrollProbeQueries_skipUpwardAndMiddleSwipes() {
         val f = ScrollFixture()
         val list = "document.getElementById('list')"
         val calls = java.util.concurrent.atomic.AtomicInteger()
@@ -978,7 +985,7 @@ class GestureJourneyTest {
         f.awaitSettled("long middle swipe")
 
         val innerCalls = calls.get()
-        assertTrue("Thirty MOVEs must not cause thirty bridge queries: $innerCalls", innerCalls in 1..2)
+        assertEquals("Upward inner swipe", 0, innerCalls)
         SystemClock.sleep(400)
         assertEquals("No additional probe while idle after inner gesture", innerCalls, calls.get())
 
@@ -991,7 +998,11 @@ class GestureJourneyTest {
         f.awaitScrollerIdle("document.scrollingElement")
         f.awaitSettled("long root swipe")
         val rootCalls = calls.get() - before
-        assertTrue("Root middle should need only capture and cleanup: $rootCalls", rootCalls in 1..2)
+        assertEquals("Upward root swipe", 0, rootCalls)
+        val middle = f.scrollTop("document.scrollingElement.scrollTop")
+        assertTrue("Root scrolled before reversing", middle > 0)
+        f.assertNoVisualBounce("middle downward", f.swipe(0.3f, 0.5f))
+        assertEquals("Downward swipe started below the top", before, calls.get())
         val atIdle = calls.get()
         SystemClock.sleep(400)
         assertEquals("No additional probe while idle after root gesture", atIdle, calls.get())
@@ -1142,12 +1153,16 @@ class GestureJourneyTest {
             val offsets = mutableListOf<Float>()
             val trace = f.swipe(0.25f, 0.25f + distance * unit, steps = if (hold) 24 else 8,
                 stepDelayMs = delay, reverseTo = if (reverse) 0.25f + 50 * unit else null,
-                onMove = { y, _ ->
-                    offsets.add(y)
+                onMove = { _, _ ->
+                    instrumentation.runOnMainSync {
+                        val badge = f.activity.pullRefreshBadge
+                        offsets.add(if (badge.visibility == android.view.View.VISIBLE) badge.translationY else -36 * density)
+                    }
                     if (hold && offsets.size == 12) SystemClock.sleep(350)
                 })
-            assertTrue("Visible pull for $distance dp: $trace", trace.maxY > 4 * density)
-            if (hold) assertTrue("Held pull reset: $offsets", offsets[11] > 4 * density &&
+            f.assertPullOnly("pull $distance dp", trace)
+            if (reverse) assertTrue("Indicator must follow reversal: $offsets", offsets.last() < offsets.maxOrNull()!!)
+            if (hold) assertTrue("Held pull reset: $offsets", offsets[11] > -20 * density &&
                 offsets.last() > offsets[11] && offsets.zipWithNext().all { (a, b) -> b >= a })
             val expected = if (distance >= 104 && !reverse) 1 else 0
             if (expected == 1) awaitCondition("reload for $distance dp / $delay ms: $offsets") {
