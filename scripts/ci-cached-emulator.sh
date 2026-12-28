@@ -4,6 +4,12 @@
 set -euo pipefail
 export ANDROID_SERIAL=emulator-5554
 export ANDROID_AVD_HOME="$HOME/.android/avd"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+
+# The emulator action also exposes the SDK platform-tools on PATH.
+command -v adb
+adb version
+timeout 10s adb start-server
 
 mkdir -p /tmp/gt
 "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-snapshot-save \
@@ -21,10 +27,11 @@ deadline=$((SECONDS + 60))
 while true; do
   if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= deadline )); then
     echo "::warning::Cached emulator did not start; falling back to a fresh AVD"
+    timeout 5s adb devices -l || true
     tail -40 /tmp/gt/cached-emulator.txt
     exit 1
   fi
-  if booted="$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null)" && [[ "${booted//$'\r'/}" == 1 ]]; then
+  if booted="$(timeout 5s adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null)" && [[ "${booted//$'\r'/}" == 1 ]]; then
     break
   fi
   sleep 1
