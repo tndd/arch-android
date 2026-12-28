@@ -40,13 +40,13 @@ internal fun MainActivity.pulsePullRefreshArmed() {
                 .scaleY(1.0f)
                 .setStartDelay(0)
                 .setDuration(220)
-                .setInterpolator(SpringMotion.overscrollSettle)
+                .setInterpolator(DecelerateInterpolator())
                 .start()
         }
         .start()
 }
 
-internal fun MainActivity.updatePullRefreshIndicator(pullPx: Float, progress: Float, armed: Boolean) {
+internal fun MainActivity.updatePullRefreshIndicator(progress: Float, armed: Boolean) {
     if (!isPullRefreshInitialized()) return
     val p = themePalette
     pullRefreshGeneration++
@@ -59,8 +59,8 @@ internal fun MainActivity.updatePullRefreshIndicator(pullPx: Float, progress: Fl
         pullRefreshBadge.visibility = View.VISIBLE
         pullRefreshBadge.bringToFront()
     }
-    // Keep the 40dp badge centered inside the rubber-band gap directly below the top inset.
-    pullRefreshBadge.translationY = (pullPx * 0.5f - dpF(20)).coerceAtLeast(-dpF(30))
+    // 更新可能になる位置で止め、ページには変位を加えない。
+    pullRefreshBadge.translationY = dpF(44) * progress - dpF(36)
     pullRefreshBadge.alpha = (progress * 1.4f).coerceIn(0.18f, 1f)
     val scale = if (armed) 1f else 0.72f + 0.28f * progress.coerceIn(0f, 1f)
     pullRefreshBadge.scaleX = scale
@@ -89,7 +89,7 @@ internal fun MainActivity.startPullRefreshSpinning(): Int {
         .scaleY(1f)
         .setStartDelay(0)
         .setDuration(220)
-        .setInterpolator(SpringMotion.overscrollSettle)
+        .setInterpolator(DecelerateInterpolator())
         .start()
     return gen
 }
@@ -99,6 +99,7 @@ internal fun MainActivity.dismissPullRefreshIndicator(expectedGeneration: Int) {
     if (expectedGeneration != pullRefreshGeneration) return
     val gen = ++pullRefreshGeneration
     pullRefreshBadge.animate().cancel()
+    pullRefreshIcon.animate().cancel()
     val spinner = pullRefreshIcon as? IOSRefreshSpinnerView
     pullRefreshBadge.animate()
         .translationY(-dpF(38))
@@ -107,39 +108,7 @@ internal fun MainActivity.dismissPullRefreshIndicator(expectedGeneration: Int) {
         .scaleY(0.65f)
         .setStartDelay(0)
         .setDuration(280)
-        .setInterpolator(SpringMotion.overscrollSettle)
-        .withEndAction {
-            if (gen != pullRefreshGeneration) return@withEndAction
-            spinner?.reset()
-            pullRefreshIcon.scaleX = 1f
-            pullRefreshIcon.scaleY = 1f
-            pullRefreshBadge.visibility = View.GONE
-            pullRefreshBadge.translationY = 0f
-            pullRefreshBadge.scaleX = 1f
-            pullRefreshBadge.scaleY = 1f
-        }
-        .start()
-}
-
-internal fun MainActivity.hidePullRefreshIndicator(triggerReload: Boolean) {
-    if (!isPullRefreshInitialized()) return
-    val gen = ++pullRefreshGeneration
-    pullRefreshBadge.animate().cancel()
-    pullRefreshIcon.animate().cancel()
-    val spinner = pullRefreshIcon as? IOSRefreshSpinnerView
-    if (pullRefreshBadge.visibility != View.VISIBLE) {
-        spinner?.reset()
-        return
-    }
-    spinner?.setSpinning(false)
-    pullRefreshBadge.animate()
-        .translationY(-dpF(38))
-        .alpha(0f)
-        .scaleX(0.65f)
-        .scaleY(0.65f)
-        .setStartDelay(0)
-        .setDuration(if (triggerReload) 220 else 280)
-        .setInterpolator(SpringMotion.overscrollSettle)
+        .setInterpolator(DecelerateInterpolator())
         .withEndAction {
             if (gen != pullRefreshGeneration) return@withEndAction
             spinner?.reset()

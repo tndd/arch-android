@@ -2,13 +2,12 @@ package ai.muse.archproto
 
 import java.util.Locale
 
-/** Only identify the touch owner. WebView supplies the actual document edges. */
+/** ページ本体で引き下げ更新できる場合だけ判定結果を返す。 */
 internal object PageScrollProbe {
-    enum class Owner { ROOT, CONTAINED, WRAPPER }
+    enum class Owner { ROOT, WRAPPER }
 
     fun parse(raw: String?): Owner? = when (raw) {
         "\"root\"" -> Owner.ROOT
-        "\"contained\"" -> Owner.CONTAINED
         "\"wrapper\"" -> Owner.WRAPPER
         else -> null
     }
@@ -39,7 +38,7 @@ internal object PageScrollProbe {
                     return null;
                   if(el===root){
                     if(st.overscrollBehaviorY==='none'||['hidden','clip'].includes(st.overflowY)) return null;
-                    if(st.overscrollBehaviorY==='contain') return 'contained';
+                    if(st.overscrollBehaviorY==='contain') return null;
                     return wrapper?'wrapper':'root';
                   }
                   if(['auto','scroll','overlay'].includes(st.overflowY)){

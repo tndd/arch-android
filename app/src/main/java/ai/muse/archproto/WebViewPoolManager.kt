@@ -304,7 +304,6 @@ internal class WebViewPoolManager(
                 activeMediaTabId == tabId &&
                 (activeMediaPlaying || isWithinMediaGraceWindow())
         }.apply {
-            overScrollMode = View.OVER_SCROLL_NEVER
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
@@ -629,7 +628,6 @@ internal class WebViewPoolManager(
             val childWv = acquire(newTab.id)
             val prev = if (activity.isWebViewInitialized()) activity.webView else null
             if (prev != null && prev !== childWv) {
-                (prev as? ArchWebView)?.cancelOverscroll?.invoke()
                 prev.visibility = View.GONE
                 if (!shouldKeepPlaying(prev)) prev.onPause()
             }
@@ -637,9 +635,7 @@ internal class WebViewPoolManager(
             activity.webView = childWv
             childWv.visibility = View.VISIBLE
             childWv.onResume()
-            (childWv as? ArchWebView)?.cancelOverscroll?.invoke()
             childWv.translationX = 0f
-            childWv.translationY = 0f
             childWv.alpha = 1f
             transport.webView = childWv
             resultMsg.sendToTarget()
@@ -727,7 +723,7 @@ internal class WebViewPoolManager(
 
     /**
      * Unified WebView activation path shared by tab switching, favorite switching,
-     * and direct URL navigation. Cleans transient overlays/overscroll, applies
+     * and direct URL navigation. Cleans transient overlays, applies
      * per-domain zoom & desktop UA, and loads [url] when needed.
      */
     fun activateWebView(
@@ -744,7 +740,6 @@ internal class WebViewPoolManager(
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
         val target = acquire(tabId)
         if (prev != null && prev !== target) {
-            (prev as? ArchWebView)?.cancelOverscroll?.invoke()
             prev.visibility = View.GONE
             if (!shouldKeepPlaying(prev)) {
                 prev.onPause()
@@ -754,9 +749,7 @@ internal class WebViewPoolManager(
         activity.webView = target
         target.visibility = View.VISIBLE
         target.onResume()
-        (target as? ArchWebView)?.cancelOverscroll?.invoke()
         target.translationX = 0f
-        target.translationY = 0f
         target.alpha = 1f
         val activeUrl = if (forceLoadIfUrlDiffers) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
         activity.applyTextZoomForWebView(target, activeUrl)
@@ -790,7 +783,6 @@ internal class WebViewPoolManager(
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()
             if (activity.isWebViewInitialized()) {
-                (activity.webView as? ArchWebView)?.cancelOverscroll?.invoke()
                 activity.webView.visibility = View.GONE
                 if (!shouldKeepPlaying(activity.webView)) {
                     activity.webView.onPause()

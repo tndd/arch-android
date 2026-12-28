@@ -6,8 +6,6 @@ internal enum class PageSwipeMode {
     NEW_PAGE_DRAG,
     PAGE_SCROLLING,
     PULL_TO_REFRESH,
-    OVERSCROLL_TOP,
-    OVERSCROLL_BOTTOM,
     IGNORED
 }
 
