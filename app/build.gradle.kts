@@ -28,7 +28,11 @@ val commitSha = if (checkoutRoot == rootProject.projectDir.canonicalFile) {
 val checkoutStatus = if (commitSha != null) gitOutput("status", "--porcelain", "--untracked-files=normal") else null
 // 版番号: main の履歴にあるコミット数。main では一意かつ単調増加で、同じコミットから常に同じ値になる。
 // CI は全履歴を取得する(shallow clone だと数が狂うため)。Git 外のビルドは 1 とする。
-val versionBase = "1.0"
+// v1.0.346 (82c34f4) まで第一親は84件。PR内のコミット数に依存しない表示版。
+val patchNumber = if (commitSha != null) {
+    gitOutput("rev-list", "--first-parent", "--count", "HEAD")?.toIntOrNull()?.minus(84)?.coerceAtLeast(0)
+} else null
+val versionBase = "1.1"
 val commitCount = if (commitSha != null) gitOutput("rev-list", "--count", "HEAD")?.toIntOrNull() else null
 val buildIdentity = when {
     commitSha == null || checkoutStatus == null -> "local"
@@ -45,7 +49,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = commitCount ?: 1
-        versionName = "$versionBase.${commitCount ?: 0} ($buildIdentity)"
+        versionName = "$versionBase.${patchNumber ?: 0} ($buildIdentity)"
         testInstrumentationRunner = "ai.muse.archproto.OfflineRunner"
     }
 

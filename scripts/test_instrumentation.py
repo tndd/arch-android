@@ -17,8 +17,8 @@ XML = """<testsuite tests="1" skipped="0" failures="0">
 class RunnerTests(unittest.TestCase):
     def test_shards_cover_every_id_once(self):
         ids = [f"{ID}{i}" for i in range(38)]
-        shards = [select_shard(ids, index, 3) for index in range(3)]
-        self.assertEqual([len(shard) for shard in shards], [13, 13, 12])
+        shards = [select_shard(ids, index, 5) for index in range(5)]
+        self.assertEqual([len(shard) for shard in shards], [8, 8, 8, 7, 7])
         self.assertCountEqual([test_id for shard in shards for test_id in shard], ids)
         self.assertEqual(select_shard(ids, 0, 1), ids)
 

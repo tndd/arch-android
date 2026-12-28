@@ -6,6 +6,16 @@ import org.junit.Test
 import java.util.Calendar
 
 class HistoryTimelineModelTest {
+    @Test
+    fun matchesUseOriginalOffsetsAndAdvanceInFoldedText() {
+        assertEquals(listOf(1..1), historyMatchRanges("İx", "x"))
+        assertEquals(listOf(2..2), historyMatchRanges("İİx", "X"))
+        assertEquals(listOf(0..0, 2..2), historyMatchRanges("İxİ", "İ"))
+        assertEquals(listOf(0..1, 3..4), historyMatchRanges("東京と東京", "東京"))
+        assertEquals(listOf(1..2), historyMatchRanges("İ🌏", "🌏"))
+        assertEquals(listOf(0..1, 2..3), historyMatchRanges("AaAA", "aa"))
+        assertTrue(historyMatchRanges("abc", "").isEmpty())
+    }
 
     @Test
     fun timelineEntries_useDashedLineWhenSameDayGapIsOneHourOrMore() {
@@ -33,6 +43,7 @@ class HistoryTimelineModelTest {
         )
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
         assertEquals(4, entries.size)
+        assertEquals(listOf(0, 0, 1, 1), entries.map { it.session })
 
         // 17:00 <-> 16:40 (20m, same day): SOLID
         assertEquals(TimelineLineStyle.NONE, entries[0].topLine)
@@ -72,6 +83,9 @@ class HistoryTimelineModelTest {
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
 
         assertEquals(3, headers.size)
+        assertEquals(entries[0].session, headers[1].session)
+        assertEquals(entries[0].session, entries[1].session)
+        assertTrue(entries[1].session != entries[2].session)
         // First header (Today): nothing above it -> NONE
         assertEquals(TimelineLineStyle.NONE, headers[0].passThroughLine)
         // Second header (Yesterday): 25m cross-midnight session -> SOLID pass-through!

@@ -52,11 +52,11 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
 
 ## Installation & Updates
 
-On every push to `main`, CI creates tag `v1.0.N` and an official GitHub Release (version `1.0.<commit count on main>`, with the same number as versionCode) and publishes the smoke-tested APK as `arch-proto-1.0.N.apk`. Every version's APK is kept, and each release records the changes, the APK SHA256 and the source commit.
+On every push to `main`, CI creates tag `v1.1.N` and an official GitHub Release (N counts first-parent commits since v1.0.346, versionCode counts all commits) and publishes the smoke-tested APK as `arch-1.1.N.apk`. Every version's APK is kept, and each release records the changes, the APK SHA256 and the source commit.
 
 ### Option 1: Direct Download
 1. Open the latest release on the [Releases page](https://github.com/tndd/arch-android/releases) from your phone
-2. Download and tap `arch-proto-<version>.apk` to install (no unzipping required)
+2. Download and tap `arch-<version>.apk` to install (no unzipping required)
 
 ### Option 2: Auto-Update with Obtainium (Recommended)
 Register this repository (`https://github.com/tndd/arch-android`) in [Obtainium](https://github.com/ImranR98/Obtainium) to receive update notifications and install new builds in one tap.  
@@ -93,7 +93,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | Job | Description |
 | :--- | :--- |
 | `assemble` | Runs unit tests and builds both APKs once, verifying version, signatures and SHA-256 digests |
-| `instrumentation` | Splits the full instrumentation suite across three independent API 34 emulators, verifying installed APK digests, startup, test IDs and JUnit results |
+| `instrumentation` | Splits the full instrumentation suite across five independent API 34 emulators, verifying installed APK digests, startup, test IDs and JUnit results |
 | `build` | Verifies the combined results cover every test and uploads the verified APKs |
 | `release` | Publishes the same signed APK after all checks pass. PRs never publish and superseded main runs do not publish and re-runs never duplicate a release |
 

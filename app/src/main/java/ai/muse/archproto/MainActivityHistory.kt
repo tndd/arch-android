@@ -1,31 +1,16 @@
 package ai.muse.archproto
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.DashPathEffect
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.util.Calendar
@@ -37,138 +22,6 @@ internal enum class HistoryTabMode {
     ARCHIVE
 }
 
-/**
- * Draws the vertical timeline rail and session dot for a library row.
- * - [TimelineLineStyle.SOLID]: continuous session (< 1 hour apart, even across midnight)
- * - [TimelineLineStyle.DASHED]: same-day session break (>= 1 hour apart)
- * - [TimelineLineStyle.NONE]: disconnected across days (>= 1 hour apart) or timeline edge
- */
-internal class TimelineRailView(context: Context) : View(context) {
-    var topLine: TimelineLineStyle = TimelineLineStyle.NONE
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-    var bottomLine: TimelineLineStyle = TimelineLineStyle.NONE
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-    var accentColor: Int = Color.rgb(0x5B, 0x8C, 0xFF)
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-    var topContentOffsetPx: Float = 0f
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-
-    private val density = resources.displayMetrics.density
-    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2f * density
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.8f * density
-        strokeCap = Paint.Cap.ROUND
-        pathEffect = DashPathEffect(floatArrayOf(3.2f * density, 3.8f * density), 0f)
-    }
-    private val linePath = Path()
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
-    private fun drawSegment(canvas: Canvas, style: TimelineLineStyle, cx: Float, y0: Float, y1: Float) {
-        if (style == TimelineLineStyle.NONE || y1 <= y0) return
-        linePath.reset()
-        linePath.moveTo(cx, y0)
-        linePath.lineTo(cx, y1)
-        when (style) {
-            TimelineLineStyle.SOLID -> {
-                solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
-                canvas.drawPath(linePath, solidPaint)
-            }
-            TimelineLineStyle.DASHED -> {
-                dashedPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x4E)
-                canvas.drawPath(linePath, dashedPaint)
-            }
-            TimelineLineStyle.NONE -> Unit
-        }
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val h = height.toFloat()
-        // Center the dot vertically on the card body (accounting for extra session-break top spacing).
-        val cy = topContentOffsetPx + (h - topContentOffsetPx) / 2f
-        val dotR = 3.8f * density
-        val glowR = 7.2f * density
-        val gap = 2.8f * density
-
-        drawSegment(canvas, topLine, cx, 0f, cy - dotR - gap)
-        drawSegment(canvas, bottomLine, cx, cy + dotR + gap, h)
-
-        val isolated = topLine == TimelineLineStyle.NONE && bottomLine == TimelineLineStyle.NONE
-        glowPaint.color = ThemePaletteFactory.withAlpha(accentColor, if (isolated) 0x26 else 0x38)
-        dotPaint.color = if (isolated) {
-            ThemePaletteFactory.withAlpha(accentColor, 0xCC)
-        } else {
-            accentColor
-        }
-        canvas.drawCircle(cx, cy, glowR, glowPaint)
-        canvas.drawCircle(cx, cy, dotR, dotPaint)
-    }
-}
-
-/**
- * Left-aligned rail column for a [HistoryTimelineBuilder.LibraryItem.DateHeader].
- * Draws a continuous vertical rail straight past the shifted date pill whenever
- * a browsing session crosses midnight (< 1 hour between entries across days).
- */
-internal class TimelineDateRailView(context: Context) : View(context) {
-    var passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-    var accentColor: Int = Color.rgb(0x5B, 0x8C, 0xFF)
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-
-    private val density = resources.displayMetrics.density
-    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2f * density
-        strokeCap = Paint.Cap.BUTT
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (passThroughLine != TimelineLineStyle.SOLID) return
-        val cx = width / 2f
-        solidPaint.color = ThemePaletteFactory.withAlpha(accentColor, 0x62)
-        canvas.drawLine(cx, 0f, cx, height.toFloat(), solidPaint)
-    }
-}
-
 // ---- History / Archive full-screen Timeline Library controller (#21) -------
 
 internal class HistoryController(private val activity: MainActivity) : OverlayPanel {
@@ -178,17 +31,12 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val searchIcon: SearchIconView
     private val searchEdit: EditText
     private val searchClearBtn: TextView
-    private val switchRow: LinearLayout
-    private val tabHistoryWrap: LinearLayout
-    private val tabHistoryLabel: TextView
-    private val tabHistoryBadge: TextView
-    private val tabArchiveWrap: LinearLayout
-    private val tabArchiveLabel: TextView
-    private val tabArchiveBadge: TextView
+    private val modeButton: TextView
     private val organizeBtn: TextView
     private val recycler: RecyclerView
-    private val adapter: LibraryAdapter
+    private val adapter: HistoryAdapter
 
+    private val expandedShelves = mutableSetOf<HistoryTabMode>()
     private var query = ""
     private var mode = HistoryTabMode.HISTORY
     var isOpen = false
@@ -208,13 +56,15 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             gravity = Gravity.CENTER_VERTICAL
             setPadding(activity.dp(4), activity.dp(2), activity.dp(2), activity.dp(12))
         }
-        header.addView(TextView(activity).apply {
-            text = "ライブラリ"
+        modeButton = TextView(activity).apply {
             textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(activity.textMain)
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = activity.dp(48)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
+            setOnClickListener { showModeMenu() }
+        }
+        header.addView(modeButton)
         organizeBtn = TextView(activity).apply {
             text = "整理"
             textSize = 12.5f
@@ -240,7 +90,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             rightMargin = activity.dp(8)
         })
         searchEdit = EditText(activity).apply {
-            hint = "履歴・アーカイブを検索..."
             textSize = 14.5f
             setTextColor(activity.textMain)
             setHintTextColor(activity.muted)
@@ -277,52 +126,10 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         searchRow.addView(searchClearBtn)
         page.addView(searchRow)
 
-        switchRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(10) }
-        }
-        fun buildTabPill(label: String, onClick: () -> Unit): Triple<LinearLayout, TextView, TextView> {
-            val pill = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                setOnClickListener { onClick() }
-            }
-            val tv = TextView(activity).apply {
-                text = label
-                textSize = 13.5f
-            }
-            val badge = TextView(activity).apply {
-                textSize = 11f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(activity.dp(6), activity.dp(1), activity.dp(6), activity.dp(1))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = activity.dp(6) }
-            }
-            pill.addView(tv)
-            pill.addView(badge)
-            return Triple(pill, tv, badge)
-        }
-        val (hWrap, hLbl, hBdg) = buildTabPill("履歴") {
-            if (mode != HistoryTabMode.HISTORY) {
-                mode = HistoryTabMode.HISTORY
-                refresh()
-            }
-        }
-        val (aWrap, aLbl, aBdg) = buildTabPill("アーカイブ") {
-            if (mode != HistoryTabMode.ARCHIVE) {
-                mode = HistoryTabMode.ARCHIVE
-                refresh()
-            }
-        }
-        tabHistoryWrap = hWrap; tabHistoryLabel = hLbl; tabHistoryBadge = hBdg
-        tabArchiveWrap = aWrap; tabArchiveLabel = aLbl; tabArchiveBadge = aBdg
-        switchRow.addView(tabHistoryWrap)
-        switchRow.addView(tabArchiveWrap)
-        page.addView(switchRow)
-
-        adapter = LibraryAdapter()
+        adapter = HistoryAdapter(
+            activity, { url, title -> activity.addTabWithUrl(url, title) },
+            ::restoreArchiveEntry, ::deleteHistoryEntry, ::deleteArchiveEntry, ::showEntryContextMenu
+        )
         recycler = RecyclerView(activity).apply {
             layoutManager = LinearLayoutManager(activity)
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -358,32 +165,35 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             10
         )
         searchRow.background = activity.rounded(palette.commandBarCard, 13, palette.commandBarBorder, 1)
-        switchRow.background = activity.rounded(
-            ThemePaletteFactory.withAlpha(palette.commandBarCard, 0xCC),
-            12
-        )
-        updateTabChrome(palette)
+        updateHeading()
         if (isShown()) {
             adapter.notifyDataSetChanged()
         }
     }
 
-    private fun updateTabChrome(palette: ThemePalette) {
-        val isHistory = mode == HistoryTabMode.HISTORY
-        val selBg = activity.rounded(palette.tileSelectedBg, 9)
-        tabHistoryWrap.background = if (isHistory) selBg else null
-        tabArchiveWrap.background = if (!isHistory) selBg else null
-        tabHistoryLabel.setTextColor(if (isHistory) activity.textMain else activity.muted)
-        tabArchiveLabel.setTextColor(if (!isHistory) activity.textMain else activity.muted)
-        tabHistoryLabel.typeface = if (isHistory) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        tabArchiveLabel.typeface = if (!isHistory) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    private fun updateHeading() {
+        val title = if (mode == HistoryTabMode.HISTORY) "履歴" else "アーカイブ"
+        modeButton.text = "$title ⌄"
+        modeButton.contentDescription = "$title、表示を切り替え"
+        modeButton.setTextColor(activity.textMain)
+        searchEdit.hint = title + "を検索"
+    }
 
-        val activeBadgeBg = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x36), 9)
-        val idleBadgeBg = activity.rounded(ThemePaletteFactory.withAlpha(activity.muted, 0x22), 9)
-        tabHistoryBadge.background = if (isHistory) activeBadgeBg else idleBadgeBg
-        tabHistoryBadge.setTextColor(if (isHistory) palette.accentColor else activity.muted)
-        tabArchiveBadge.background = if (!isHistory) activeBadgeBg else idleBadgeBg
-        tabArchiveBadge.setTextColor(if (!isHistory) palette.accentColor else activity.muted)
+    private fun showModeMenu() {
+        android.widget.PopupMenu(activity, modeButton).apply {
+            menu.add(0, 0, 0, "履歴")
+            menu.add(0, 1, 1, "アーカイブ")
+            setOnMenuItemClickListener {
+                val next = if (it.itemId == 0) HistoryTabMode.HISTORY else HistoryTabMode.ARCHIVE
+                if (next != mode) {
+                    mode = next
+                    refresh()
+                    recycler.scrollToPosition(0)
+                }
+                true
+            }
+            show()
+        }
     }
 
     fun pageWidth(): Float =
@@ -509,6 +319,16 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private fun showOrganizeMenu() {
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (query.isEmpty()) {
+            val name = if (isArchive) "最近アーカイブ" else "よく見るサイト"
+            val expanded = mode in expandedShelves
+            val label = if (expanded) "「$name」を隠す" else "「$name」を表示"
+            actions += label to {
+                if (expanded) expandedShelves.remove(mode) else expandedShelves.add(mode)
+                refresh()
+                recycler.scrollToPosition(0)
+            }
+        }
         if (!isArchive) {
             if (query.isNotEmpty()) {
                 actions += "検索結果をすべて削除" to {
@@ -640,11 +460,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     }
 
     fun refresh() {
-        val palette = activity.themePalette
-        tabHistoryBadge.text = activity.state.history.size.toString()
-        tabArchiveBadge.text = activity.state.archive.size.toString()
-        updateTabChrome(palette)
-
+        updateHeading()
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val rawRecords = if (isArchive) {
             activity.state.archive.map {
@@ -660,6 +476,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
         val built = HistoryTimelineBuilder.build(
             records = rawRecords,
+            showShelf = mode in expandedShelves,
             isArchive = isArchive,
             rawQuery = query,
             nowMillis = System.currentTimeMillis(),
@@ -668,448 +485,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         adapter.submit(built)
     }
 
-    // ---- Highlight helper --------------------------------------------------
-
-    private fun highlightQuery(text: String, q: String, accent: Int): CharSequence {
-        if (q.isEmpty()) return text
-        val lowText = text.lowercase(Locale.ROOT)
-        val lowQ = q.lowercase(Locale.ROOT)
-        var idx = lowText.indexOf(lowQ)
-        if (idx < 0) return text
-        val span = SpannableString(text)
-        val bg = ThemePaletteFactory.withAlpha(accent, 0x2E)
-        while (idx >= 0) {
-            val end = (idx + lowQ.length).coerceAtMost(text.length)
-            span.setSpan(ForegroundColorSpan(accent), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            span.setSpan(BackgroundColorSpan(bg), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            span.setSpan(StyleSpan(Typeface.BOLD), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            idx = lowText.indexOf(lowQ, end)
-        }
-        return span
-    }
-
-    // ---- RecyclerView Adapter & ViewHolders --------------------------------
-
-    private inner class LibraryAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        private var items: List<HistoryTimelineBuilder.LibraryItem> = emptyList()
-
-        fun submit(next: List<HistoryTimelineBuilder.LibraryItem>) {
-            val old = items
-            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-                override fun getOldListSize(): Int = old.size
-                override fun getNewListSize(): Int = next.size
-                override fun areItemsTheSame(o: Int, n: Int): Boolean {
-                    val a = old[o]
-                    val b = next[n]
-                    return when {
-                        a is HistoryTimelineBuilder.LibraryItem.QuickShelf &&
-                            b is HistoryTimelineBuilder.LibraryItem.QuickShelf -> a.sectionTitle == b.sectionTitle
-                        a is HistoryTimelineBuilder.LibraryItem.DateHeader &&
-                            b is HistoryTimelineBuilder.LibraryItem.DateHeader -> a.bucketKey == b.bucketKey
-                        a is HistoryTimelineBuilder.LibraryItem.TimelineEntry &&
-                            b is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> a.itemKey == b.itemKey
-                        a is HistoryTimelineBuilder.LibraryItem.EmptyState &&
-                            b is HistoryTimelineBuilder.LibraryItem.EmptyState -> true
-                        else -> false
-                    }
-                }
-                override fun areContentsTheSame(o: Int, n: Int): Boolean = old[o] == next[n]
-            })
-            items = next
-            diff.dispatchUpdatesTo(this)
-        }
-
-        override fun getItemCount(): Int = items.size
-
-        override fun getItemViewType(position: Int): Int = when (items[position]) {
-            is HistoryTimelineBuilder.LibraryItem.QuickShelf -> VIEW_SHELF
-            is HistoryTimelineBuilder.LibraryItem.DateHeader -> VIEW_DATE
-            is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> VIEW_ENTRY
-            is HistoryTimelineBuilder.LibraryItem.EmptyState -> VIEW_EMPTY
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
-            when (viewType) {
-                VIEW_SHELF -> ShelfHolder(LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = RecyclerView.LayoutParams(-1, -2).apply {
-                        bottomMargin = activity.dp(10)
-                    }
-                })
-                VIEW_DATE -> DateHeaderHolder(LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = RecyclerView.LayoutParams(-1, -2)
-                })
-                VIEW_ENTRY -> EntryHolder(createTimelineRowView())
-                else -> EmptyHolder(LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(activity.dp(24), activity.dp(56), activity.dp(24), activity.dp(32))
-                    layoutParams = RecyclerView.LayoutParams(-1, -2)
-                })
-            }
-
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            when (val item = items[position]) {
-                is HistoryTimelineBuilder.LibraryItem.QuickShelf -> (holder as ShelfHolder).bind(item)
-                is HistoryTimelineBuilder.LibraryItem.DateHeader -> (holder as DateHeaderHolder).bind(item)
-                is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> (holder as EntryHolder).bind(item)
-                is HistoryTimelineBuilder.LibraryItem.EmptyState -> (holder as EmptyHolder).bind(item)
-            }
-        }
-    }
-
-    private inner class ShelfHolder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
-        private val titleView = TextView(activity).apply {
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(activity.muted)
-            setPadding(activity.dp(4), activity.dp(2), activity.dp(4), activity.dp(8))
-        }
-        private val cardRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        private val scroll = HorizontalScrollView(activity).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            addView(cardRow)
-        }
-
-        init {
-            box.addView(titleView)
-            box.addView(scroll)
-        }
-
-        fun bind(item: HistoryTimelineBuilder.LibraryItem.QuickShelf) {
-            val palette = activity.themePalette
-            val cache = if (activity.isFaviconCacheInitialized()) activity.faviconCache else null
-            titleView.text = item.sectionTitle
-            cardRow.removeAllViews()
-            item.cards.forEachIndexed { idx, card ->
-                val brandTint = ThemePaletteFactory.favoriteBrandTint(card.host)
-                val baseBg = if (brandTint != null) {
-                    ThemePaletteFactory.blendArgb(palette.tileBg, brandTint, 0.16f)
-                } else {
-                    ThemePaletteFactory.withAlpha(palette.tileBg, 0x6E)
-                }
-                val stroke = if (brandTint != null) {
-                    ThemePaletteFactory.withAlpha(brandTint, 0x52)
-                } else {
-                    palette.tileBorder
-                }
-                val tile = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = activity.rounded(baseBg, 15, stroke, 1)
-                    setPadding(activity.dp(11), activity.dp(10), activity.dp(11), activity.dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        activity.dp(if (card.isArchive) 148 else 118),
-                        -2
-                    ).apply {
-                        if (idx < item.cards.lastIndex) rightMargin = activity.dp(9)
-                    }
-                    setOnClickListener {
-                        if (card.isArchive) restoreArchiveEntry(card.url, card.title, card.archiveTime)
-                        else activity.addTabWithUrl(card.url, card.title)
-                    }
-                }
-                val topRow = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val fav = FaviconBadgeView(activity, sizeDp = 26, outerCornerDp = 7, innerCornerDp = 5).apply {
-                    layoutParams = LinearLayout.LayoutParams(activity.dp(26), activity.dp(26))
-                    bind(card.url, cache)
-                }
-                topRow.addView(fav)
-                topRow.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
-                if (card.isArchive) {
-                    topRow.addView(TextView(activity).apply {
-                        text = "復元"
-                        textSize = 11f
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(palette.accentColor)
-                        background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x2E), 7)
-                        setPadding(activity.dp(7), activity.dp(2), activity.dp(7), activity.dp(2))
-                    })
-                }
-                tile.addView(topRow)
-                tile.addView(TextView(activity).apply {
-                    text = card.title
-                    textSize = 12.5f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(activity.textMain)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, activity.dp(7), 0, 0)
-                })
-                tile.addView(TextView(activity).apply {
-                    text = if (card.isArchive) card.host else "${card.visitCount}回訪問"
-                    textSize = 11f
-                    setTextColor(activity.muted)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, activity.dp(2), 0, 0)
-                })
-                cardRow.addView(tile)
-            }
-        }
-    }
-
-    private inner class DateHeaderHolder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
-        private val rail = TimelineDateRailView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(activity.dp(22), ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        private val labelRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dp(4), activity.dp(10), activity.dp(2), activity.dp(6))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        private val pill = TextView(activity).apply {
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
-        }
-        private val countView = TextView(activity).apply {
-            textSize = 11.5f
-            setTextColor(ThemePaletteFactory.withAlpha(activity.muted, 0xB8))
-            setPadding(activity.dp(8), 0, 0, 0)
-        }
-
-        init {
-            labelRow.addView(pill)
-            labelRow.addView(countView)
-            box.addView(rail)
-            box.addView(labelRow)
-        }
-
-        fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
-            val palette = activity.themePalette
-            rail.passThroughLine = item.passThroughLine
-            rail.accentColor = palette.accentColor
-            // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
-            val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
-            labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
-            pill.text = item.label
-            pill.setTextColor(palette.accentColor)
-            pill.background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x26), 12)
-            countView.text = "${item.count}件"
-        }
-    }
-
-    private fun createTimelineRowView(): LinearLayout {
-        val row = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = RecyclerView.LayoutParams(-1, -2)
-        }
-        val rail = TimelineRailView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(activity.dp(22), ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        val cardWrap = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        val card = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dp(10), activity.dp(9), activity.dp(8), activity.dp(9))
-        }
-        val timeText = TextView(activity).apply {
-            textSize = 11.5f
-            typeface = Typeface.MONOSPACE
-            setTextColor(activity.muted)
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(activity.dp(42), -2)
-        }
-        val fav = FaviconBadgeView(activity, sizeDp = 24, outerCornerDp = 6, innerCornerDp = 4).apply {
-            layoutParams = LinearLayout.LayoutParams(activity.dp(24), activity.dp(24)).apply {
-                rightMargin = activity.dp(10)
-            }
-        }
-        val texts = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(6) }
-        }
-        val titleText = TextView(activity).apply {
-            textSize = 14f
-            setTextColor(activity.textMain)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        val hostText = TextView(activity).apply {
-            textSize = 11.5f
-            setTextColor(activity.muted)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, activity.dp(2), 0, 0)
-        }
-        texts.addView(titleText)
-        texts.addView(hostText)
-
-        val restoreBtn = TextView(activity).apply {
-            text = "復元"
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(activity.dp(9), activity.dp(5), activity.dp(9), activity.dp(5))
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = activity.dp(2) }
-            visibility = View.GONE
-        }
-        val deleteBtn = TextView(activity).apply {
-            text = "✕"
-            contentDescription = "履歴項目を削除"
-            textSize = 12f
-            setTextColor(ThemePaletteFactory.withAlpha(activity.muted, 0xB8))
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(28), activity.dp(28))
-        }
-
-        card.addView(timeText)
-        card.addView(fav)
-        card.addView(texts)
-        card.addView(restoreBtn)
-        card.addView(deleteBtn)
-        cardWrap.addView(card, FrameLayout.LayoutParams(-1, -2))
-        row.addView(rail)
-        row.addView(cardWrap)
-        return row
-    }
-
-    private inner class EntryHolder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
-        private val rail: TimelineRailView = row.getChildAt(0) as TimelineRailView
-        private val cardWrap: FrameLayout = row.getChildAt(1) as FrameLayout
-        private val card: LinearLayout = cardWrap.getChildAt(0) as LinearLayout
-        private val timeText: TextView = card.getChildAt(0) as TextView
-        private val fav: FaviconBadgeView = card.getChildAt(1) as FaviconBadgeView
-        private val texts: LinearLayout = card.getChildAt(2) as LinearLayout
-        private val titleText: TextView = texts.getChildAt(0) as TextView
-        private val hostText: TextView = texts.getChildAt(1) as TextView
-        private val restoreBtn: TextView = card.getChildAt(3) as TextView
-        private val deleteBtn: TextView = card.getChildAt(4) as TextView
-
-        fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
-            val palette = activity.themePalette
-            // Give extra breathing room on >=1h dashed gaps so the dashed rail segment reads clearly.
-            val topPad = when (item.topLine) {
-                TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(9)
-                TimelineLineStyle.NONE -> activity.dp(4)
-            }
-            val bottomPad = when (item.bottomLine) {
-                TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(5)
-                TimelineLineStyle.NONE -> activity.dp(4)
-            }
-            cardWrap.setPadding(activity.dp(4), topPad, 0, bottomPad)
-
-            rail.topLine = item.topLine
-            rail.bottomLine = item.bottomLine
-            rail.accentColor = palette.accentColor
-            rail.topContentOffsetPx = (topPad - bottomPad).toFloat()
-
-            card.background = activity.rounded(
-                ThemePaletteFactory.withAlpha(palette.tileBg, 0x46),
-                12,
-                ThemePaletteFactory.withAlpha(palette.tileBorder, 0x26),
-                1
-            )
-            timeText.text = item.timeLabel
-            fav.bind(item.url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
-            titleText.text = highlightQuery(item.title, item.query, palette.accentColor)
-            hostText.text = highlightQuery(item.host, item.query, palette.accentColor)
-
-            if (item.isArchive) {
-                restoreBtn.visibility = View.VISIBLE
-                restoreBtn.setTextColor(palette.accentColor)
-                restoreBtn.background = activity.rounded(
-                    ThemePaletteFactory.withAlpha(palette.accentColor, 0x2B),
-                    8
-                )
-                restoreBtn.setOnClickListener { restoreArchiveEntry(item.url, item.title, item.time) }
-            } else {
-                restoreBtn.visibility = View.GONE
-                restoreBtn.setOnClickListener(null)
-            }
-
-            deleteBtn.setOnClickListener {
-                if (item.isArchive) deleteArchiveEntry(item.url, item.time)
-                else deleteHistoryEntry(item.url, item.time)
-            }
-            card.setOnClickListener {
-                if (item.isArchive) restoreArchiveEntry(item.url, item.title, item.time)
-                else activity.addTabWithUrl(item.url, item.title)
-            }
-            card.setOnLongClickListener {
-                activity.hapticTick(card)
-                showEntryContextMenu(item)
-                true
-            }
-        }
-    }
-
-    private inner class EmptyHolder(val box: LinearLayout) : RecyclerView.ViewHolder(box) {
-        private val iconBox = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(activity.dp(52), activity.dp(52)).apply {
-                bottomMargin = activity.dp(14)
-            }
-        }
-        private val titleView = TextView(activity).apply {
-            textSize = 15.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(activity.textMain)
-            gravity = Gravity.CENTER
-        }
-        private val subView = TextView(activity).apply {
-            textSize = 13f
-            setTextColor(activity.muted)
-            gravity = Gravity.CENTER
-            setPadding(0, activity.dp(6), 0, 0)
-        }
-
-        init {
-            box.addView(iconBox)
-            box.addView(titleView)
-            box.addView(subView)
-        }
-
-        fun bind(item: HistoryTimelineBuilder.LibraryItem.EmptyState) {
-            val palette = activity.themePalette
-            iconBox.removeAllViews()
-            iconBox.background = activity.rounded(
-                ThemePaletteFactory.withAlpha(palette.tileBg, 0x62),
-                16,
-                palette.tileBorder,
-                1
-            )
-            val iconView: View = when {
-                item.hasQuery -> SearchIconView(activity, palette.accentColor)
-                item.isArchive -> ArchiveBoxIconView(activity, palette.accentColor)
-                else -> GlobeIconView(activity, palette.accentColor)
-            }
-            iconBox.addView(iconView, FrameLayout.LayoutParams(activity.dp(24), activity.dp(24), Gravity.CENTER))
-            when {
-                item.hasQuery -> {
-                    titleView.text = "一致する項目がありません"
-                    subView.text = "別のキーワードやドメイン名で試してみてください"
-                }
-                item.isArchive -> {
-                    titleView.text = "アーカイブはまだありません"
-                    subView.text = "サイドバーでタブを左スワイプしてアーカイブするとここに残ります"
-                }
-                else -> {
-                    titleView.text = "閲覧履歴はまだありません"
-                    subView.text = "ページを開くと、時間ごとのタイムラインでここに記録されます"
-                }
-            }
-        }
-    }
-
-    companion object {
-        private const val VIEW_SHELF = 0
-        private const val VIEW_DATE = 1
-        private const val VIEW_ENTRY = 2
-        private const val VIEW_EMPTY = 3
-    }
 }
 
 // ---- MainActivity compatibility entry points -------------------------------

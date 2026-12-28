@@ -1442,7 +1442,7 @@ class GestureJourneyTest {
         val activity = launchOfflineSidebarFixture()
         val fixtureHost = "history-fixture.invalid"
         val fixtureUrl = "https://$fixtureHost/visit"
-        val fixtureTitle = "Offline history visit fixture"
+        val fixtureTitle = "Offline history visit İİx"
         val before = awaitState("offline seed") { true }
         val tabId = if (fromFavorite) before.getJSONArray("favorites").getJSONObject(0).getLong("tabId")
             else space(before).getLong("activeTabId")
@@ -1480,9 +1480,19 @@ class GestureJourneyTest {
             pb.right - 4, pb.centerY(), 25
         )
 
-        awaitObject("history page open") { device.findObject(By.text("アーカイブ")) }
+        awaitObject("history page open") { device.findObject(By.desc("履歴、表示を切り替え")) }
         awaitObject("history row for exact visited title") { device.findObject(By.text(fixtureTitle)) }
         awaitObject("history row for exact visited host") { device.findObject(By.text(fixtureHost)) }
+        awaitObject("history switch") { device.findObject(By.desc("履歴、表示を切り替え")) }.click()
+        awaitObject("archive option") { device.findObject(By.text("アーカイブ")) }.click()
+        awaitObject("archive switch") { device.findObject(By.desc("アーカイブ、表示を切り替え")) }.click()
+        awaitObject("history option") { device.findObject(By.text("履歴")) }.click()
+        awaitObject("returned to history") { device.findObject(By.text(fixtureTitle)) }
+        val search = awaitObject("history search") { device.findObject(By.clazz("android.widget.EditText")) }
+        search.text = "no-match-98765"
+        awaitObject("empty search") { device.findObject(By.text("一致する項目がありません")) }
+        search.text = "x"
+        awaitObject("matching Unicode title") { device.findObject(By.text(fixtureTitle)) }
     }
 
     // ---- 7. Tab dragged onto the shelf stocks it (v16) ----------------------
