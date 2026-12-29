@@ -82,10 +82,12 @@ internal fun MainActivity.toggleFavorite(tab: TabData, source: View) {
         val name = tab.customTitle?.takeIf { it.isNotBlank() } ?: tab.title.ifBlank { host }
         val fav = state.moveTabToFavorite(tab, name) ?: return
         saveState()
+        syncActiveTabPipState(forceReportMedia = false)
         animateSwipeMove(source, tab, fav)
         return
     }
     saveState()
+    syncActiveTabPipState(forceReportMedia = false)
     refreshSidebarDynamic()
 }
 

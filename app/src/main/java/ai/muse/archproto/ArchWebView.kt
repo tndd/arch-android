@@ -21,6 +21,7 @@ internal class ArchWebView(
     private var pageWidth = 0
     private var pageHeight = 0
     private var pipTransform = false
+    internal val isPipTransformed: Boolean get() = pipTransform
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
