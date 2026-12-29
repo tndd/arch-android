@@ -157,9 +157,10 @@ internal object MediaBridge {
           }, true);
 
           function eligibleVideo(el) {
+            // 一時停止中も PiP の縦横比を維持する。再生可否は playing で別に判定する。
+            if (pipActive && el && el === pipTargetEl && el.videoWidth && el.videoHeight) return true;
             if (!el || el.tagName !== 'VIDEO' || el.paused || el.ended || el.readyState < 2 ||
                 !el.videoWidth || !el.videoHeight || el.disablePictureInPicture) return false;
-            if (pipActive && el === pipTargetEl) return true;
             if ((el.muted || el.volume === 0) && userVideo !== el &&
                 !(document.fullscreenElement && document.fullscreenElement.contains(el))) return false;
             var r = el.getBoundingClientRect();
@@ -171,6 +172,17 @@ internal object MediaBridge {
               if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
             }
             return true;
+          }
+
+          // CSS 座標を表示中の領域に対する比率で渡し、ページ拡大時も端末の px と混同しない。
+          function reportVideoBounds(el) {
+            if (pipActive || !el || !window.ArchMediaBridge.onVideoBounds) return;
+            var r = el.getBoundingClientRect();
+            var v = window.visualViewport;
+            var x = v ? v.offsetLeft : 0, y = v ? v.offsetTop : 0;
+            var w = v ? v.width : innerWidth, h = v ? v.height : innerHeight;
+            if (w <= 0 || h <= 0) return;
+            window.ArchMediaBridge.onVideoBounds((r.left-x)/w, (r.top-y)/h, (r.right-x)/w, (r.bottom-y)/h);
           }
 
           var visibilityFrame = null;
@@ -222,6 +234,7 @@ internal object MediaBridge {
               lastSig = sig;
               window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh);
             }
+            reportVideoBounds(pipCandidate);
           }
 
           function safePlay(el) {
@@ -367,6 +380,7 @@ internal object MediaBridge {
                   });
                 }
               } else {
+                if (!pipActive) return;
                 pipActive = false;
                 document.documentElement.classList.remove('arch-pip-active');
                 for (var a = 0; a < pipAncestors.length; a++) {
@@ -383,6 +397,13 @@ internal object MediaBridge {
                 }
                 var existing = document.getElementById('arch-pip-style');
                 if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+                // Shorts は復帰時に古い PiP の高さで動画を中央寄せする場合がある。
+                // 元のスタイルがレイアウトに反映された次のフレームで再計算を促す。
+                requestAnimationFrame(function() {
+                  requestAnimationFrame(function() {
+                    if (!pipActive) window.dispatchEvent(new Event('resize'));
+                  });
+                });
               }
             } catch (e) {}
           };

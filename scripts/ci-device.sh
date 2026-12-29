@@ -25,11 +25,21 @@ install_verified() {
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   adb shell cmd connectivity airplane-mode enable
   adb shell svc wifi disable
+  # 起動直後は回線が一瞬だけ消えて復帰するため、再確認も待機の対象にする。
+  offline_samples=0
   for i in {1..30}; do
-    if adb shell dumpsys connectivity | grep -F 'Active default network: none'; then break; fi
+    if adb shell dumpsys connectivity | tr -d '\r' | grep -Ex '[[:space:]]*Active default network: none[[:space:]]*'; then
+      offline_samples=$((offline_samples + 1))
+      if (( offline_samples >= 2 )); then break; fi
+    else
+      offline_samples=0
+    fi
     sleep 1
   done
-  adb shell dumpsys connectivity | grep -F 'Active default network: none'
+  if (( offline_samples < 2 )); then
+    echo "::error::Could not confirm stable offline state before installing test APKs"
+    exit 1
+  fi
 fi
 
 install_verified app/build/outputs/apk/debug/app-debug.apk ai.muse.archproto

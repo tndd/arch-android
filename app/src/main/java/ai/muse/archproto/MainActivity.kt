@@ -183,6 +183,8 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
+    private var stopped = false
+    private var stopOnPipDismiss = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
     // Lateinit readiness accessors for Kotlin extension files in this package
@@ -225,17 +227,17 @@ class MainActivity : Activity() {
         if (::webViewManager.isInitialized) webViewManager.applyBackgroundPlaybackSetting(enabled)
     }
 
-    private fun buildPipParams(): PictureInPictureParams {
+    internal fun buildPipParams(): PictureInPictureParams {
         val (w, h) = if (::webViewManager.isInitialized) {
             webViewManager.activeVideoAspectRatioPair()
         } else 16 to 9
         val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
         val actions = listOf(
             RemoteAction(
-                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
-                "戻る",
-                "前の動画または10秒戻る",
-                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PREV, 11)
+                Icon.createWithResource(this, R.drawable.ic_pip_audio),
+                "音声のみ",
+                "動画を隠して音声のみ再生",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PIP_AUDIO, 11)
             ),
             RemoteAction(
                 Icon.createWithResource(
@@ -256,6 +258,16 @@ class MainActivity : Activity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
+        if (::webViewManager.isInitialized && fullscreenView == null) {
+            webViewManager.pipSourceRect()?.let { builder.setSourceRectHint(it) }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            builder.setCloseAction(RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                "閉じる", "再生を停止して閉じる",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PIP_CLOSE, 14)
+            ))
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
             builder.setAutoEnterEnabled(canAutoPip)
@@ -281,8 +293,9 @@ class MainActivity : Activity() {
             if (fullscreenView == null) {
                 webViewManager.setPipVideoPresentation(true)
             }
-            enterPictureInPictureMode(buildPipParams())
-            true
+            val entered = enterPictureInPictureMode(buildPipParams())
+            if (!entered) webViewManager.setPipVideoPresentation(false)
+            entered
         } catch (_: Exception) {
             webViewManager.setPipVideoPresentation(false)
             false
@@ -290,7 +303,20 @@ class MainActivity : Activity() {
     }
 
     private fun dispatchMediaCommand(cmd: String) {
-        if (::webViewManager.isInitialized) webViewManager.dispatchMediaCommand(cmd)
+        if (!::webViewManager.isInitialized) return
+        when (cmd) {
+            "pipAudio" -> if (isInPictureInPictureMode) {
+                // タスクを背面に移し、再生中の WebView と通知を維持する。
+                stopOnPipDismiss = false
+                if (!moveTaskToBack(true)) stopOnPipDismiss = true
+            }
+            "pipClose" -> if (isInPictureInPictureMode) {
+                stopOnPipDismiss = false
+                webViewManager.dispatchMediaCommand("stop")
+                finish()
+            }
+            else -> webViewManager.dispatchMediaCommand(cmd)
+        }
     }
 
     // ---- Lifecycle --------------------------------------------------------
@@ -556,8 +582,29 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onStart() {
+        super.onStart()
+        stopped = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stopped = true
+        stopDismissedPip()
+    }
+
+    // システムの × が setCloseAction を経由せず直接小窓を閉じる端末もある。
+    // 停止と PiP 離脱の両方を確認する。画面消灯や最大化だけでは止めない。
+    private fun stopDismissedPip() {
+        if (stopOnPipDismiss && stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
+            stopOnPipDismiss = false
+            dispatchMediaCommand("stop")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        stopOnPipDismiss = false
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         runAutoCloseTabs()
@@ -599,6 +646,7 @@ class MainActivity : Activity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!uiReady) return
         if (isInPictureInPictureMode) {
+            stopOnPipDismiss = true
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
             dismissActiveSheet()
             hideSettingsPage()
@@ -619,6 +667,7 @@ class MainActivity : Activity() {
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
             if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
             applyTwoPaneLayout()
+            stopDismissedPip()
             updatePipParams()
         }
     }

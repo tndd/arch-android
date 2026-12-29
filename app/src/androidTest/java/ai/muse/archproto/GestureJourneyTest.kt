@@ -806,13 +806,16 @@ class GestureJourneyTest {
             if (++moves == 6) {
                 assertEquals("true", f.js("document.getElementById('rows').style.height='800vh'; " +
                     "$list.scrollHeight > $oldEnd + $list.clientHeight"))
+                // scrollHeight の更新だけでは描画側に新しいスクロール範囲が届いたとは限らない。
+                // 指を離さずに反映を待ち、残りの MOVE で進んだかを確認する。
+                f.awaitVisualState()
                 expanded = true
             } else if (expanded && kotlin.math.abs(y) < density && f.scrollTop(top) > oldEnd + 30.0) {
                 resumedBeforeUp = true
             }
         })
         f.assertNoVisualBounce("list growth at bottom", edge)
-        assertTrue("Growth resumed scroll before UP", resumedBeforeUp)
+        assertTrue("Growth did not resume before UP: oldEnd=$oldEnd, top=${f.scrollTop(top)}, moves=$moves", resumedBeforeUp)
         awaitCondition("native scrolling continued after growth") {
             f.scrollTop(top) > oldEnd + 30.0
         }
