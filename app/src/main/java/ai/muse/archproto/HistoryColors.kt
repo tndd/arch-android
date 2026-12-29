@@ -1,27 +1,32 @@
 package ai.muse.archproto
 
-/** 新しい順に最大100標本。境界と同数のものは常に同じ側に含める。 */
+import kotlin.math.abs
+
+/** 同じ件数を分割せず、直近の出現頻度がなるべく均等になるように色を割り当てる。 */
 internal class HistoryScale(counts: Collection<Int>) {
-    private val limits = counts.take(100).sorted().let { sample ->
-        if (sample.size < 12) listOf(2, 4, 6)
-        else (1..3).map { sample[(sample.size * it - 1) / 4] }
-    }
+    private val limits: List<Int>
+    private val levels: List<Int>
 
-    fun level(count: Int) = limits.count { count > it }
-}
-
-internal data class HistoryScales(val runs: HistoryScale, val days: HistoryScale)
-
-/** 検索や削除のたびに色の基準が動かないよう、日付が変わるまで保持する。 */
-internal class DailyHistoryScales {
-    private var date = ""
-    private val cache = mutableMapOf<Boolean, HistoryScales>()
-
-    fun get(today: String, archive: Boolean, runs: Collection<Int>, days: Collection<Int>): HistoryScales {
-        if (today != date) {
-            date = today
-            cache.clear()
+    init {
+        val sample = counts.take(100).sorted()
+        // 各件数の最終位置だけを境界候補にする。最後の件数は常に最上位の色に残す。
+        val ends = (1 until sample.size).filter { sample[it - 1] != sample[it] }
+        levels = when (ends.size) {
+            0 -> listOf(0)
+            1 -> listOf(0, 3)
+            2 -> listOf(0, 1, 3)
+            else -> listOf(0, 1, 2, 3)
         }
-        return cache.getOrPut(archive) { HistoryScales(HistoryScale(runs), HistoryScale(days)) }
+        val groups = levels.size
+        var next = 0
+        limits = (1 until groups).map { group ->
+            // 後続の色にも最低1種類ずつ確保し、目標の累積割合に最も近い位置を選ぶ。
+            val last = ends.size - (groups - group)
+            val cut = (next..last).minBy { abs(ends[it] * groups - sample.size * group) }
+            next = cut + 1
+            sample[ends[cut] - 1]
+        }
     }
+
+    fun level(count: Int): Int = levels[limits.count { count > it }]
 }

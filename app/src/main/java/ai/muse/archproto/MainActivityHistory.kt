@@ -32,7 +32,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val searchEdit: EditText
     private val searchClearBtn: TextView
     private val headings: Map<HistoryTabMode, TextView>
-    private val scales = DailyHistoryScales()
     private val organizeBtn: TextView
     private val recycler: RecyclerView
     private val adapter: HistoryAdapter
@@ -489,7 +488,6 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
         val built = HistoryTimelineBuilder.build(
             records = rawRecords,
-            scales = scales,
             showShelf = mode in expandedShelves,
             isArchive = isArchive,
             rawQuery = query,
