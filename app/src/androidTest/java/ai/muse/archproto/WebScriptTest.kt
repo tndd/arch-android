@@ -243,6 +243,16 @@ class WebScriptTest {
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
     @Test
+    fun pipSystemDismissStopsPlayback() {
+        val activity = videoInPip()
+        // システムが独自アクションを呼ばずに背面へ移した場合。
+        instrumentation.runOnMainSync { assertTrue(activity.moveTaskToBack(true)) }
+        awaitMain { !activity.isInPictureInPictureMode && !activity.webViewManager.isBackgroundMediaPlaying() }
+        await("clip.paused")
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test
     fun pipCloseStopsPlayback() {
         val activity = videoInPip()
         instrumentation.runOnMainSync { activity.buildPipParams().closeAction!!.actionIntent.send() }

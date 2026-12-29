@@ -183,6 +183,8 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
+    private var stopped = false
+    private var stopOnPipDismiss = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
     // Lateinit readiness accessors for Kotlin extension files in this package
@@ -305,9 +307,11 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                moveTaskToBack(true)
+                stopOnPipDismiss = false
+                if (!moveTaskToBack(true)) stopOnPipDismiss = true
             }
             "pipClose" -> if (isInPictureInPictureMode) {
+                stopOnPipDismiss = false
                 webViewManager.dispatchMediaCommand("stop")
                 finish()
             }
@@ -578,8 +582,29 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onStart() {
+        super.onStart()
+        stopped = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stopped = true
+        stopDismissedPip()
+    }
+
+    // システムの × が setCloseAction を経由せず直接小窓を閉じる端末もある。
+    // 停止と PiP 離脱の両方を確認する。画面消灯や最大化だけでは止めない。
+    private fun stopDismissedPip() {
+        if (stopOnPipDismiss && stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
+            stopOnPipDismiss = false
+            dispatchMediaCommand("stop")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        stopOnPipDismiss = false
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         runAutoCloseTabs()
@@ -621,6 +646,7 @@ class MainActivity : Activity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!uiReady) return
         if (isInPictureInPictureMode) {
+            stopOnPipDismiss = true
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
             dismissActiveSheet()
             hideSettingsPage()
@@ -641,6 +667,7 @@ class MainActivity : Activity() {
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
             if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
             applyTwoPaneLayout()
+            stopDismissedPip()
             updatePipParams()
         }
     }
