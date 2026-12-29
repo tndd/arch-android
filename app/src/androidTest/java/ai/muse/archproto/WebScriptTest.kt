@@ -219,10 +219,21 @@ class WebScriptTest {
         awaitMain { activity.webViewManager.canEnterPip() }
         awaitMain { activity.buildPipParams().sourceRectHint?.let { it.width() > 0 && it.height() in 1 until view.height } == true }
         var fullWidth = 0
-        instrumentation.runOnMainSync { fullWidth = view.width }
+        var fullHeight = 0
+        instrumentation.runOnMainSync {
+            fullWidth = view.width
+            fullHeight = view.height
+        }
         instrumentation.runOnMainSync { assertTrue(activity.enterPipModeIfVideoPlaying()) }
         awaitMain { activity.isInPictureInPictureMode && activity.window.decorView.width < fullWidth }
         await("document.documentElement.classList.contains('arch-pip-active')")
+        instrumentation.runOnMainSync {
+            assertEquals("PiP keeps the original viewport width", fullWidth, view.width)
+            assertEquals("PiP keeps the original viewport height", fullHeight, view.height)
+            val parent = view.parent as ViewGroup
+            assertEquals(parent.width / 2f, view.x + view.width * view.scaleX / 2f, 1f)
+            assertEquals(parent.height / 2f, view.y + view.height * view.scaleY / 2f, 1f)
+        }
         return activity
     }
 

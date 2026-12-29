@@ -290,14 +290,9 @@ class MainActivity : Activity() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         if (!webViewManager.canEnterPip()) return false
         return try {
-            if (fullscreenView == null) {
-                webViewManager.setPipVideoPresentation(true)
-            }
-            val entered = enterPictureInPictureMode(buildPipParams())
-            if (!entered) webViewManager.setPipVideoPresentation(false)
-            entered
+            // 縮小中は sourceRectHint の元位置に映像を残す。中央配置は PiP 移行完了時に行う。
+            enterPictureInPictureMode(buildPipParams())
         } catch (_: Exception) {
-            webViewManager.setPipVideoPresentation(false)
             false
         }
     }
