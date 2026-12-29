@@ -1329,6 +1329,41 @@ class GestureJourneyTest {
     // ---- 5. Row swipes reveal the buttons; archive lands in history ---------
 
     @Test
+    fun rowSwipe_unstockMovesBackToFlow() {
+        resetAndLaunch()
+        openSidebar()
+        val before = awaitState("stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
+        val url = tabsOf(before).single { it.optBoolean("pinned") }.getString("url")
+        val center = stockRowCenter()
+        val bounds = tabRecycler().visibleBounds
+        device.swipe(maxOf(bounds.left + 8, center.x - 100), center.y, bounds.right - 8, center.y, 18)
+        tapRevealedAction(center, MainActivity.SWIPE_DESC_UNSTOCK)
+        val after = awaitState("unstocked") { url in unpinnedUrls(it) }
+        assertEquals(tabUrls(before), tabUrls(after))
+        assertEquals(activeTabUrl(before), activeTabUrl(after))
+    }
+
+    @Test
+    fun rowSwipe_gridMovesActiveTabWithoutCopy() {
+        resetAndLaunch()
+        openSidebar()
+        val before = awaitState("active moon") { activeTabUrl(it) == URL_MOON }
+        val id = space(before).getLong("activeTabId")
+        revealAndTap(unpinnedUrls(before).indexOf(URL_MOON), rightward = true, grid = true)
+        val after = awaitState("moved to grid") {
+            URL_MOON in favoriteUrls(it) && URL_MOON !in tabUrls(it)
+        }
+        assertEquals(id, after.getLong("activeFavoriteTabId"))
+        val favorites = after.getJSONArray("favorites")
+        val moved = (0 until favorites.length()).map { favorites.getJSONObject(it) }
+            .single { it.getString("url") == URL_MOON }
+        assertEquals(id, moved.getLong("tabId"))
+        assertEquals(tabUrls(before) - URL_MOON, tabUrls(after))
+        assertEquals(archiveUrls(before), archiveUrls(after))
+        assertTrue(activeTabUrl(after) != null)
+    }
+
+    @Test
     fun rowSwipes_revealButtons_pinAndArchive() {
         resetAndLaunch()
         openSidebar()
@@ -1393,7 +1428,7 @@ class GestureJourneyTest {
      * would land on the face instead and the caller's state wait
      * would time out.
      */
-    private fun revealAndTap(rowIndex: Int, rightward: Boolean) {
+    private fun revealAndTap(rowIndex: Int, rightward: Boolean, grid: Boolean = false) {
         val b = tabRecycler().visibleBounds
         val center = Point(b.centerX(), b.top + ((rowIndex + 0.5f) * rowHPx).toInt())
         // The travel is clamped INSIDE the row's bounds. On the CI
@@ -1416,7 +1451,15 @@ class GestureJourneyTest {
                 maxOf(center.x - 200, b.left + 8), center.y, 18
             )
         }
-        val desc = if (rightward) MainActivity.SWIPE_DESC_STOCK else MainActivity.SWIPE_DESC_ARCHIVE
+        val desc = when {
+            grid -> MainActivity.SWIPE_DESC_GRID
+            rightward -> MainActivity.SWIPE_DESC_STOCK
+            else -> MainActivity.SWIPE_DESC_ARCHIVE
+        }
+        tapRevealedAction(center, desc)
+    }
+
+    private fun tapRevealedAction(center: Point, desc: String) {
         val actionBtn = awaitObject("revealed [$desc] action") {
             device.findObjects(By.desc(desc)).firstOrNull { obj ->
                 val bounds = obj.visibleBounds

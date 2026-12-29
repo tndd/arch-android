@@ -15,30 +15,41 @@ internal class ArchWebView(
 
     var onScrollProbeEvaluation: (() -> Unit)? = null
 
-    // 小窓の実寸にページを縮めると Shorts が再生を止めるため、ページの解像度を
-    // 維持し、PiP の比率に合わせた WebView 全体を同じ比率で縮小表示する。
-    private var pageLongEdge = 0
+    // PiP の実寸にページを縮めると Shorts が停止する。さらに Chromium の
+    // 描画サイズだけが一拍遅れるため、元のビューポートを維持したまま
+    // 中央の映像を小窓に合わせ、余白を親コンテナの外に逃がす。
+    private var pageWidth = 0
+    private var pageHeight = 0
+    private var pipTransform = false
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
-        val edge = maxOf(w, h)
         val pip = (context as? android.app.Activity)?.isInPictureInPictureMode == true
-        if (pip && w > 0 && h > 0 && pageLongEdge > edge && visibility == VISIBLE) {
-            val scale = edge.toFloat() / pageLongEdge
+        if (pip && w > 0 && h > 0 && pageWidth > 0 && pageHeight > 0 && visibility == VISIBLE) {
+            pipTransform = true
+            val scale = maxOf(w.toFloat() / pageWidth, h.toFloat() / pageHeight)
             pivotX = 0f
             pivotY = 0f
             scaleX = scale
             scaleY = scale
+            translationX = (w - pageWidth * scale) / 2f
+            translationY = (h - pageHeight * scale) / 2f
             super.onMeasure(
-                MeasureSpec.makeMeasureSpec((w / scale).toInt(), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec((h / scale).toInt(), MeasureSpec.EXACTLY)
+                MeasureSpec.makeMeasureSpec(pageWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(pageHeight, MeasureSpec.EXACTLY)
             )
         } else {
-            if (!pip && edge > 0) pageLongEdge = edge
-            if (scaleX != 1f) {
+            if (!pip && w > 0 && h > 0) {
+                pageWidth = w
+                pageHeight = h
+            }
+            if (pipTransform) {
+                pipTransform = false
                 scaleX = 1f
                 scaleY = 1f
+                translationX = 0f
+                translationY = 0f
                 if (android.os.Build.VERSION.SDK_INT >= 28) resetPivot()
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)

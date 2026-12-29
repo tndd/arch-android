@@ -56,17 +56,17 @@ internal fun MainActivity.promptNewFolder(
 }
 
 // ---- Tab pin / favorite toggles (long-press menu and swipe buttons) --------
-internal fun MainActivity.togglePin(tab: TabData) {
+internal fun MainActivity.togglePin(tab: TabData, source: View) {
     if (tab.pinned) {
         tab.unpin()
     } else {
         tab.pinTo()
     }
     saveState()
-    refreshSidebarDynamic()
+    animateSwipeMove(source, tab)
 }
 
-internal fun MainActivity.toggleFavorite(tab: TabData) {
+internal fun MainActivity.toggleFavorite(tab: TabData, source: View) {
     val matching = state.favorites.filter { urlMatchesFavorite(tab.url, it.url) || it.url == tab.url }
     if (matching.isNotEmpty()) {
         for (fav in matching) {
@@ -79,7 +79,11 @@ internal fun MainActivity.toggleFavorite(tab: TabData) {
         state.favorites.removeAll(matching.toSet())
     } else {
         val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-        state.favorites += FavoriteData(tab.title.ifBlank { host }, tab.url, tabId = state.newId())
+        val name = tab.customTitle?.takeIf { it.isNotBlank() } ?: tab.title.ifBlank { host }
+        val fav = state.moveTabToFavorite(tab, name) ?: return
+        saveState()
+        animateSwipeMove(source, tab, fav)
+        return
     }
     saveState()
     refreshSidebarDynamic()

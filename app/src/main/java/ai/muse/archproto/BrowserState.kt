@@ -189,6 +189,22 @@ class BrowserState(
 
     fun newId(): Long = idSeq++
 
+    /** WebView と履歴を維持するため、移動元の ID をタイルに引き継ぐ。 */
+    internal fun moveTabToFavorite(tab: TabData, name: String): FavoriteData? {
+        val space = currentSpace()
+        val index = space.tabs.indexOf(tab)
+        if (index < 0) return null
+        val selected = space.activeTab() == tab
+        val displayed = activeDisplayTabId() == tab.id
+        space.tabs.removeAt(index)
+        if (space.tabs.isEmpty()) space.tabs += TabData(newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+        if (selected) space.activeTabId = space.tabs[minOf(index, space.tabs.lastIndex)].id
+        val favorite = FavoriteData(name, tab.url, tabId = tab.id)
+        favorites += favorite
+        if (displayed) activeFavoriteTabId = favorite.tabId
+        return favorite
+    }
+
     /** Guarantees every favorite tile owns a unique persistent tab ID. */
     fun ensureFavoriteTabIds() {
         val used = mutableSetOf<Long>()
