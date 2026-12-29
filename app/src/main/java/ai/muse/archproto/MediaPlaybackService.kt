@@ -10,9 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -25,16 +22,13 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Foreground service hosting a platform [MediaSession], [AudioFocusRequest],
+ * Foreground service hosting a platform [MediaSession],
  * and [Notification.MediaStyle] player in the notification shade / lock screen
  * so YouTube and other web audio/video keep playing reliably in the background (#39).
  */
 class MediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
-    private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var pausedByTransientLoss: Boolean = false
     private var isForegroundActive: Boolean = false
 
     private var currentTitle: String = ""
@@ -49,31 +43,9 @@ class MediaPlaybackService : Service() {
     private val artExecutor = Executors.newSingleThreadExecutor()
     private var detachRunnable: Runnable? = null
 
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedByTransientLoss = false
-                commandListener?.invoke("pause")
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (currentPlaying) {
-                    pausedByTransientLoss = true
-                    commandListener?.invoke("pause")
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByTransientLoss) {
-                    pausedByTransientLoss = false
-                    commandListener?.invoke("play")
-                }
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         serviceRunning = true
-        audioManager = getSystemService(AudioManager::class.java)
         ensureNotificationChannel()
         val session = MediaSession(this, "ArchMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -112,7 +84,7 @@ class MediaPlaybackService : Service() {
                 }
                 if (currentPlaying) {
                     cancelScheduledDetach()
-                    requestAudioFocus()
+                    // 音声フォーカスは実際に音を出すWebViewに任せる。二重に要求すると再生が止まる。
                 } else {
                     scheduleDelayedDetach()
                 }
@@ -135,7 +107,6 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         cancelScheduledDetach()
-        abandonAudioFocus()
         artExecutor.shutdownNow()
         serviceRunning = false
         isForegroundActive = false
@@ -143,35 +114,6 @@ class MediaPlaybackService : Service() {
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
-    }
-
-    private fun requestAudioFocus() {
-        val am = audioManager ?: return
-        val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build()
-            )
-            .setAcceptsDelayedFocusGain(true)
-            .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
-            .build()
-            .also { audioFocusRequest = it }
-        try {
-            am.requestAudioFocus(req)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        val am = audioManager ?: return
-        val req = audioFocusRequest ?: return
-        try {
-            am.abandonAudioFocusRequest(req)
-        } catch (_: Exception) {
-        }
-        audioFocusRequest = null
     }
 
     private fun cancelScheduledDetach() {
@@ -194,7 +136,6 @@ class MediaPlaybackService : Service() {
                     isForegroundActive = false
                 } catch (_: Exception) {
                 }
-                abandonAudioFocus()
             }
         }
         detachRunnable = r
@@ -233,7 +174,6 @@ class MediaPlaybackService : Service() {
 
     private fun stopSelfSafely() {
         cancelScheduledDetach()
-        abandonAudioFocus()
         isForegroundActive = false
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
