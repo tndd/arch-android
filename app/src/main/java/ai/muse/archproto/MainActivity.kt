@@ -225,17 +225,17 @@ class MainActivity : Activity() {
         if (::webViewManager.isInitialized) webViewManager.applyBackgroundPlaybackSetting(enabled)
     }
 
-    private fun buildPipParams(): PictureInPictureParams {
+    internal fun buildPipParams(): PictureInPictureParams {
         val (w, h) = if (::webViewManager.isInitialized) {
             webViewManager.activeVideoAspectRatioPair()
         } else 16 to 9
         val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
         val actions = listOf(
             RemoteAction(
-                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
-                "戻る",
-                "前の動画または10秒戻る",
-                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PREV, 11)
+                Icon.createWithResource(this, R.drawable.ic_pip_audio),
+                "音声のみ",
+                "動画を隠して音声のみ再生",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PIP_AUDIO, 11)
             ),
             RemoteAction(
                 Icon.createWithResource(
@@ -256,6 +256,13 @@ class MainActivity : Activity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
+        if (Build.VERSION.SDK_INT >= 33) {
+            builder.setCloseAction(RemoteAction(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                "閉じる", "再生を停止して閉じる",
+                MediaPlaybackService.actionPendingIntent(this, MediaPlaybackService.ACTION_PIP_CLOSE, 14)
+            ))
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
             builder.setAutoEnterEnabled(canAutoPip)
@@ -290,7 +297,18 @@ class MainActivity : Activity() {
     }
 
     private fun dispatchMediaCommand(cmd: String) {
-        if (::webViewManager.isInitialized) webViewManager.dispatchMediaCommand(cmd)
+        if (!::webViewManager.isInitialized) return
+        when (cmd) {
+            "pipAudio" -> if (isInPictureInPictureMode) {
+                // タスクを背面に移し、再生中の WebView と通知を維持する。
+                moveTaskToBack(true)
+            }
+            "pipClose" -> if (isInPictureInPictureMode) {
+                webViewManager.dispatchMediaCommand("stop")
+                finish()
+            }
+            else -> webViewManager.dispatchMediaCommand(cmd)
+        }
     }
 
     // ---- Lifecycle --------------------------------------------------------

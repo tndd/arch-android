@@ -90,6 +90,8 @@ class MediaPlaybackService : Service() {
                 }
                 updateSessionAndNotification()
             }
+            ACTION_PIP_AUDIO -> commandListener?.invoke("pipAudio")
+            ACTION_PIP_CLOSE -> commandListener?.invoke("pipClose")
             ACTION_TOGGLE -> commandListener?.invoke("toggle")
             ACTION_PREV -> commandListener?.invoke("prev")
             ACTION_NEXT -> commandListener?.invoke("next")
@@ -312,6 +314,8 @@ class MediaPlaybackService : Service() {
         const val ACTION_UPDATE = "ai.muse.archproto.media.UPDATE"
         const val ACTION_TOGGLE = "ai.muse.archproto.media.TOGGLE"
         const val ACTION_PREV = "ai.muse.archproto.media.PREV"
+        const val ACTION_PIP_AUDIO = "ai.muse.archproto.media.PIP_AUDIO"
+        const val ACTION_PIP_CLOSE = "ai.muse.archproto.media.PIP_CLOSE"
         const val ACTION_NEXT = "ai.muse.archproto.media.NEXT"
         const val ACTION_REWIND = "ai.muse.archproto.media.REWIND"
         const val ACTION_FORWARD = "ai.muse.archproto.media.FORWARD"
