@@ -221,7 +221,7 @@ class WebScriptTest {
         var fullWidth = 0
         instrumentation.runOnMainSync { fullWidth = view.width }
         instrumentation.runOnMainSync { assertTrue(activity.enterPipModeIfVideoPlaying()) }
-        awaitMain { activity.isInPictureInPictureMode && view.width < fullWidth }
+        awaitMain { activity.isInPictureInPictureMode && activity.window.decorView.width < fullWidth }
         await("document.documentElement.classList.contains('arch-pip-active')")
         return activity
     }
