@@ -154,10 +154,14 @@ class WebScriptTest {
         await("clip.currentTime>0 && clip.getBoundingClientRect().top===0")
         js("clip.muted=false;window.__archForceReportMedia(); window.__archSetPipMode(true)")
         await("getComputedStyle(clip).position==='fixed' && clip.offsetHeight===innerHeight")
-        instrumentation.runOnMainSync { view.layoutParams = view.layoutParams.apply { height = 540 } }
-        await("innerHeight < 400")
+        val initialHeight = js("innerHeight").toInt()
+        instrumentation.runOnMainSync {
+            val smallHeight = view.height / 2
+            view.layoutParams = view.layoutParams.apply { height = smallHeight }
+        }
+        await("innerHeight < $initialHeight")
         instrumentation.runOnMainSync { view.layoutParams = view.layoutParams.apply { height = -1 } }
-        await("innerHeight >= 400")
+        await("innerHeight === $initialHeight")
         // Shorts と同様に、復帰直後の配置に小窓の高さが残る状態を作る。
         js("""
             clip.style.position="relative";
