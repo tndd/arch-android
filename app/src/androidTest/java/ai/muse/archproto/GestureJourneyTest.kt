@@ -1480,14 +1480,34 @@ class GestureJourneyTest {
             pb.right - 4, pb.centerY(), 25
         )
 
-        awaitObject("history page open") { device.findObject(By.desc("履歴、表示を切り替え")) }
+        awaitObject("history page open") { device.findObject(By.text("履歴").selected(true)) }
         awaitObject("history row for exact visited title") { device.findObject(By.text(fixtureTitle)) }
         awaitObject("history row for exact visited host") { device.findObject(By.text(fixtureHost)) }
-        awaitObject("history switch") { device.findObject(By.desc("履歴、表示を切り替え")) }.click()
+
         awaitObject("archive option") { device.findObject(By.text("アーカイブ")) }.click()
-        awaitObject("archive switch") { device.findObject(By.desc("アーカイブ、表示を切り替え")) }.click()
+        awaitObject("archive switch") { device.findObject(By.text("アーカイブ").selected(true)) }
         awaitObject("history option") { device.findObject(By.text("履歴")) }.click()
         awaitObject("returned to history") { device.findObject(By.text(fixtureTitle)) }
+        if (!fromFavorite) {
+            // 同じタイトルが背面のサイドバーにもあるため、履歴ページ内の行を指定する。
+            val bounds = Rect()
+            awaitCondition("history swipe target") {
+                instrumentation.runOnMainSync {
+                    val views = ArrayList<android.view.View>()
+                    activity.historyController.page.findViewsWithText(
+                        views, fixtureTitle, android.view.View.FIND_VIEWS_WITH_TEXT
+                    )
+                    bounds.setEmpty()
+                    views.firstOrNull()?.getGlobalVisibleRect(bounds)
+                }
+                !bounds.isEmpty
+            }
+            val x = device.displayWidth / 3
+            device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
+            awaitObject("delete action") { device.findObject(By.text("削除")) }.click()
+            awaitObject("undo removal") { device.findObject(By.text("元に戻す")) }.click()
+            awaitObject("restored history") { device.findObject(By.text(fixtureTitle)) }
+        }
         val search = awaitObject("history search") { device.findObject(By.clazz("android.widget.EditText")) }
         search.text = "no-match-98765"
         awaitObject("empty search") { device.findObject(By.text("一致する項目がありません")) }

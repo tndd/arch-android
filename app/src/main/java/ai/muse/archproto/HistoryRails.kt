@@ -9,12 +9,11 @@ import android.graphics.Path
 import android.view.View
 
 // レール本体と日付をまたぐ線で同じ色・太さを使う。
-private val sessionColors = intArrayOf(
-    0xFFAA98FF.toInt(), 0xFF43CCB0.toInt(), 0xFFFFB76B.toInt(),
-    0xFF72B8FF.toInt(), 0xFFFF90B2.toInt()
+private val historyColors = intArrayOf(
+    0xFF70B5FF.toInt(), 0xFF51D8AD.toInt(), 0xFFFFA660.toInt(), 0xFFFF7975.toInt()
 )
-internal fun sessionColor(index: Int): Int = sessionColors[index % sessionColors.size]
-private const val SOLID_WIDTH_DP = 3f
+internal fun historyColor(level: Int): Int = historyColors[level]
+private const val SOLID_WIDTH_DP = 1f
 
 /**
  * Draws the vertical timeline rail and session dot for a library row.
@@ -60,7 +59,7 @@ internal class TimelineRailView(context: Context) : View(context) {
     }
     private val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.4f * density
+        strokeWidth = 1f * density
         strokeCap = Paint.Cap.ROUND
         pathEffect = DashPathEffect(floatArrayOf(2f * density, 5f * density), 0f)
     }
@@ -92,9 +91,9 @@ internal class TimelineRailView(context: Context) : View(context) {
         val h = height.toFloat()
         // Center the dot vertically on the card body (accounting for extra session-break top spacing).
         val cy = topContentOffsetPx + (h - topContentOffsetPx) / 2f
-        val dotR = 4.5f * density
-        val glowR = 7.2f * density
-        val gap = 2.8f * density
+        val dotR = 5.5f * density
+        val glowR = 8f * density
+        val gap = 0f
 
         drawSegment(canvas, topLine, cx, 0f, cy - dotR - gap)
         drawSegment(canvas, bottomLine, cx, cy + dotR + gap, h)

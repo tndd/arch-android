@@ -233,7 +233,6 @@ internal class WebViewPoolManager(
     fun canEnterPip(): Boolean {
         if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return false
         if (activity.commandBarVisible) return false
-        if (activity.fullscreenView != null) return true
         val activeId = activity.state.activeDisplayTabId() ?: return false
         return activeMediaTabId == activeId &&
             activeMediaPlaying &&
@@ -421,6 +420,11 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (activeMediaTabId == tabId) {
+                activeVideoWidth = 0
+                activeVideoHeight = 0
+                activity.updatePipParams()
+            }
             if (activity.isNavGestureControllerInitialized()) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
             }

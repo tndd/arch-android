@@ -140,11 +140,57 @@ internal object MediaBridge {
             return '';
           }
 
+          // 通知は音声だけでも継続する。PiPには実際に見えている再生中の動画だけを渡す。
+          var pipCandidate = null;
+          var userVideo = null;
+          document.addEventListener('pointerdown', function(e) {
+            if (!e.isTrusted) return;
+            var videos = document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+              var r = videos[i].getBoundingClientRect();
+              if (r.left <= e.clientX && e.clientX <= r.right && r.top <= e.clientY && e.clientY <= r.bottom) {
+                userVideo = videos[i];
+                reportState(false);
+                break;
+              }
+            }
+          }, true);
+
+          function eligibleVideo(el) {
+            if (!el || el.tagName !== 'VIDEO' || el.paused || el.ended || el.readyState < 2 ||
+                !el.videoWidth || !el.videoHeight || el.disablePictureInPicture) return false;
+            if (pipActive && el === pipTargetEl) return true;
+            if ((el.muted || el.volume === 0) && userVideo !== el &&
+                !(document.fullscreenElement && document.fullscreenElement.contains(el))) return false;
+            var r = el.getBoundingClientRect();
+            var w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
+            var h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
+            if (w < 48 || h < 48 || w*h < Math.min(r.width*r.height, innerWidth*innerHeight)*0.5) return false;
+            for (var node = el; node; node = node.parentElement) {
+              var style = getComputedStyle(node);
+              if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+            }
+            return true;
+          }
+
+          var visibilityFrame = null;
+          function checkVideo() {
+            if (!activeEl || activeEl.paused || visibilityFrame !== null) return;
+            visibilityFrame = requestAnimationFrame(function() {
+              visibilityFrame = null;
+              reportState(false);
+            });
+          }
+          document.addEventListener('scroll', checkVideo, true);
+          document.addEventListener('fullscreenchange', checkVideo);
+          window.addEventListener('resize', checkVideo);
+
           function reportState(force) {
             if (!window.ArchMediaBridge || typeof window.ArchMediaBridge.onMediaState !== 'function') return;
             var el = pickMediaElement();
             if (!el) {
               stopPolling();
+              pipCandidate = null;
               if (force || lastSig !== 'none') {
                 lastSig = 'none';
                 window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0);
@@ -168,8 +214,9 @@ internal object MediaBridge {
             var artwork = extractArtworkUrl();
             var pos = isFinite(el.currentTime) ? Math.floor(el.currentTime) : 0;
             var dur = isFinite(el.duration) ? Math.floor(el.duration) : 0;
-            var vw = (el.tagName === 'VIDEO' && el.videoWidth) ? Math.floor(el.videoWidth) : 0;
-            var vh = (el.tagName === 'VIDEO' && el.videoHeight) ? Math.floor(el.videoHeight) : 0;
+            pipCandidate = eligibleVideo(el) ? el : null;
+            var vw = pipCandidate ? Math.floor(el.videoWidth) : 0;
+            var vh = pipCandidate ? Math.floor(el.videoHeight) : 0;
             var sig = [hasMedia, playing, title, artist, artwork, dur, vw, vh].join('|');
             if (force || sig !== lastSig) {
               lastSig = sig;
@@ -188,8 +235,9 @@ internal object MediaBridge {
           function bindEl(el) {
             if (!el || el.__archMediaBound) return;
             el.__archMediaBound = true;
-            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'resize'].forEach(function(evName) {
+            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'resize', 'volumechange'].forEach(function(evName) {
               el.addEventListener(evName, function() {
+                if (evName === 'emptied' && userVideo === el) userVideo = null;
                 if (evName === 'play' || evName === 'playing') {
                   activeEl = el;
                   lastPlayingAt = Date.now();
@@ -271,8 +319,8 @@ internal object MediaBridge {
           window.__archSetPipMode = function(enabled) {
             try {
               if (enabled) {
-                var el = pickMediaElement();
-                if (!el || el.tagName !== 'VIDEO') return;
+                var el = pipCandidate;
+                if (!el || !document.contains(el)) return;
                 if (pipActive) return;
                 var wasPlaying = (!el.paused && !el.ended) || (Date.now() - lastPlayingAt) < 1500;
                 pipActive = true;

@@ -50,7 +50,9 @@ internal object HistoryTimelineBuilder {
             val bucketKey: String,
             val label: String,
             val count: Int,
-            val session: Int = 0,
+            val session: Int,
+            val level: Int,
+            val dayLevel: Int,
             val passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
         ) : LibraryItem()
 
@@ -63,6 +65,9 @@ internal object HistoryTimelineBuilder {
             val timeLabel: String,
             val isArchive: Boolean,
             val session: Int,
+            val level: Int,
+            val firstInDay: Boolean,
+            val lastInDay: Boolean,
             val topLine: TimelineLineStyle,
             val bottomLine: TimelineLineStyle,
             val query: String,
@@ -108,15 +113,15 @@ internal object HistoryTimelineBuilder {
         rawQuery: String,
         nowMillis: Long,
         faviconVersionProvider: (String) -> Int = { 0 },
-        showShelf: Boolean = true
+        showShelf: Boolean = true,
+        scales: DailyHistoryScales = DailyHistoryScales()
     ): List<LibraryItem> {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
-        val filtered = records.filter { rec ->
+        fun matches(rec: RawRecord): Boolean =
             if (q.isEmpty()) true
             else rec.title.lowercase(Locale.ROOT).contains(q) || rec.url.lowercase(Locale.ROOT).contains(q)
-        }
 
-        if (filtered.isEmpty()) {
+        if (records.none(::matches)) {
             return listOf(LibraryItem.EmptyState(isArchive = isArchive, hasQuery = q.isNotEmpty()))
         }
 
@@ -137,50 +142,41 @@ internal object HistoryTimelineBuilder {
             }
         }
 
-        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val dayFmtSameYear = SimpleDateFormat("M月d日 (E)", Locale.JAPAN)
-        val dayFmtOtherYear = SimpleDateFormat("yyyy年M月d日", Locale.JAPAN)
-        val shortDateFmt = SimpleDateFormat("M/d", Locale.JAPAN)
+        val year = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.YEAR)
+        val dayFmt = SimpleDateFormat("M/d  EEEE", Locale.JAPAN)
+        val otherYearFmt = SimpleDateFormat("yyyy/M/d  EEEE", Locale.JAPAN)
         val timeFmt = SimpleDateFormat("HH:mm", Locale.JAPAN)
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.JAPAN)
+        data class BucketedRecord(val record: RawRecord, val bucketKey: String, val session: Int)
 
-        data class BucketedRecord(
-            val record: RawRecord,
-            val bucketKey: String,
-            val bucketLabel: String
-        )
-
-        val bucketed = filtered.map { rec ->
-            val (key, label) = computeDateBucket(
-                rec.time, nowCal, shortDateFmt, dayFmtSameYear, dayFmtOtherYear
-            )
-            BucketedRecord(rec, key, label)
+        // 先に全件から連続区間と日別件数を決め、検索で中間の行が消えても色を保つ。
+        var run = 0
+        val all = records.mapIndexed { i, rec ->
+            if (i > 0 && computeConnectionStyle(records[i - 1].time, "", rec.time, "") != TimelineLineStyle.SOLID) run++
+            BucketedRecord(rec, if (rec.time > 0) keyFmt.format(Date(rec.time)) else "older", run)
+        }
+        val sizes = all.groupingBy { it.session }.eachCount()
+        val days = all.groupingBy { it.bucketKey }.eachCount()
+        val scale = scales.get(keyFmt.format(Date(nowMillis)), isArchive, sizes.values, days.values)
+        val bucketed = all.filter { matches(it.record) }
+        val bucketCounts = bucketed.groupingBy { it.bucketKey }.eachCount()
+        fun line(a: BucketedRecord?, b: BucketedRecord?) = when {
+            a == null || b == null -> TimelineLineStyle.NONE
+            a.session == b.session -> TimelineLineStyle.SOLID
+            a.bucketKey == b.bucketKey -> TimelineLineStyle.DASHED
+            else -> TimelineLineStyle.NONE
         }
 
-        // Count consecutive runs per date bucket while preserving exact chronological order.
-        val bucketCounts = mutableMapOf<String, Int>()
-        for (b in bucketed) {
-            bucketCounts[b.bucketKey] = (bucketCounts[b.bucketKey] ?: 0) + 1
-        }
-
-        var session = 0
         var lastBucketKey: String? = null
         for (i in bucketed.indices) {
             val cur = bucketed[i]
             val prev = bucketed.getOrNull(i - 1)
             val next = bucketed.getOrNull(i + 1)
 
-            val topLine = if (prev != null) {
-                computeConnectionStyle(prev.record.time, prev.bucketKey, cur.record.time, cur.bucketKey)
-            } else {
-                TimelineLineStyle.NONE
-            }
-            val bottomLine = if (next != null) {
-                computeConnectionStyle(cur.record.time, cur.bucketKey, next.record.time, next.bucketKey)
-            } else {
-                TimelineLineStyle.NONE
-            }
-
-            if (prev != null && topLine != TimelineLineStyle.SOLID) session++
+            val topLine = line(prev, cur)
+            val bottomLine = line(cur, next)
+            val session = cur.session
+            val level = scale.runs.level(sizes.getValue(session))
             if (cur.bucketKey != lastBucketKey) {
                 lastBucketKey = cur.bucketKey
                 // If this date header splits a <1h cross-midnight session, run the solid line right past it.
@@ -191,7 +187,13 @@ internal object HistoryTimelineBuilder {
                 }
                 items += LibraryItem.DateHeader(
                     bucketKey = cur.bucketKey,
-                    label = cur.bucketLabel,
+                    label = when {
+                        cur.record.time <= 0 -> "以前"
+                        cur.bucketKey.startsWith("$year-") -> dayFmt.format(Date(cur.record.time))
+                        else -> otherYearFmt.format(Date(cur.record.time))
+                    },
+                    level = level,
+                    dayLevel = scale.days.level(days.getValue(cur.bucketKey)),
                     count = bucketCounts[cur.bucketKey] ?: 1,
                     session = session,
                     passThroughLine = headerPassThrough
@@ -209,6 +211,9 @@ internal object HistoryTimelineBuilder {
                 timeLabel = timeLabel,
                 isArchive = isArchive,
                 session = session,
+                level = level,
+                firstInDay = prev?.bucketKey != cur.bucketKey,
+                lastInDay = next?.bucketKey != cur.bucketKey,
                 topLine = topLine,
                 bottomLine = bottomLine,
                 query = rawQuery.trim(),
@@ -272,32 +277,6 @@ internal object HistoryTimelineBuilder {
         }
     }
 
-    private fun computeDateBucket(
-        millis: Long,
-        nowCal: Calendar,
-        shortDateFmt: SimpleDateFormat,
-        dayFmtSameYear: SimpleDateFormat,
-        dayFmtOtherYear: SimpleDateFormat
-    ): Pair<String, String> {
-        if (millis <= 0L) return "older" to "以前"
-        val then = Calendar.getInstance().apply { timeInMillis = millis }
-        val y = then.get(Calendar.YEAR)
-        val d = then.get(Calendar.DAY_OF_YEAR)
-        val key = "$y-$d"
-        if (nowCal.get(Calendar.YEAR) == y && nowCal.get(Calendar.DAY_OF_YEAR) == d) {
-            return key to "今日 · ${shortDateFmt.format(Date(millis))}"
-        }
-        val yesterday = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        if (yesterday.get(Calendar.YEAR) == y && yesterday.get(Calendar.DAY_OF_YEAR) == d) {
-            return key to "昨日 · ${shortDateFmt.format(Date(millis))}"
-        }
-        val label = if (nowCal.get(Calendar.YEAR) == y) {
-            dayFmtSameYear.format(Date(millis))
-        } else {
-            dayFmtOtherYear.format(Date(millis))
-        }
-        return key to label
-    }
 }
 
 // 検索と同じ小文字列を使い、展開された文字（例 İ）の位置を元の UTF-16 範囲に戻す。

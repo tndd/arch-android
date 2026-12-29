@@ -1,6 +1,8 @@
 package ai.muse.archproto
 
 import android.graphics.Typeface
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -45,7 +47,19 @@ internal class HistoryAdapter(
 
     private var items: List<HistoryTimelineBuilder.LibraryItem> = emptyList()
 
+    private var revealed: HistorySwipeRow? = null
+
+    fun closeSwipe() {
+        revealed?.reset()
+        revealed = null
+    }
+
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        if (holder is EntryHolder && holder.cardWrap === revealed) closeSwipe()
+    }
+
     fun submit(next: List<HistoryTimelineBuilder.LibraryItem>) {
+        closeSwipe()
         val old = items
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = old.size
@@ -218,9 +232,10 @@ internal class HistoryAdapter(
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         private val pill = TextView(activity).apply {
-            textSize = 15f
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setPadding(activity.dp(12), activity.dp(5), activity.dp(12), activity.dp(5))
+            setTextColor(Color.rgb(22, 34, 61))
         }
         private val countView = TextView(activity).apply {
             textSize = 11.5f
@@ -230,6 +245,9 @@ internal class HistoryAdapter(
 
         init {
             labelRow.addView(pill)
+            labelRow.addView(View(activity).apply {
+                setBackgroundColor(ThemePaletteFactory.withAlpha(activity.muted, 0x38))
+            }, LinearLayout.LayoutParams(0, activity.dp(1), 1f).apply { leftMargin = activity.dp(10) })
             labelRow.addView(countView)
             box.addView(rail)
             box.addView(labelRow)
@@ -237,12 +255,14 @@ internal class HistoryAdapter(
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
             rail.passThroughLine = item.passThroughLine
-            rail.accentColor = sessionColor(item.session)
+            rail.accentColor = historyColor(item.level)
             // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
             val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
             labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
             pill.text = item.label
-            pill.setTextColor(activity.textMain)
+            pill.background = activity.rounded(
+                androidx.core.graphics.ColorUtils.blendARGB(historyColor(item.dayLevel), Color.WHITE, 0.27f), 20
+            )
             countView.text = "${item.count}件"
         }
     }
@@ -256,20 +276,23 @@ internal class HistoryAdapter(
         val rail = TimelineRailView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(activity.dp(22), ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        val cardWrap = FrameLayout(activity).apply {
+        val cardWrap = HistorySwipeRow(activity).apply {
+            setPadding(activity.dp(5), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(activity.dp(3), activity.dp(8), 0, activity.dp(8))
+            minimumHeight = activity.dp(59)
+            setPadding(activity.dp(10), activity.dp(8), activity.dp(8), activity.dp(8))
         }
         val timeText = TextView(activity).apply {
             textSize = 11.5f
             typeface = Typeface.MONOSPACE
             setTextColor(activity.muted)
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(activity.dp(42), -2)
+            setSingleLine()
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = activity.dp(9) }
         }
         val fav = FaviconBadgeView(activity, sizeDp = 24, outerCornerDp = 6, innerCornerDp = 4).apply {
             layoutParams = LinearLayout.LayoutParams(activity.dp(24), activity.dp(24)).apply {
@@ -305,19 +328,18 @@ internal class HistoryAdapter(
             visibility = View.GONE
         }
         val deleteBtn = TextView(activity).apply {
-            text = "✕"
-            contentDescription = "履歴項目を削除"
-            textSize = 12f
-            setTextColor(ThemePaletteFactory.withAlpha(activity.muted, 0xB8))
+            text = "削除"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = activity.rounded(Color.rgb(179, 51, 66), 12)
+            visibility = View.INVISIBLE
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(28), activity.dp(28))
         }
-
+        cardWrap.addView(deleteBtn, FrameLayout.LayoutParams(activity.dp(64), activity.dp(48), Gravity.CENTER_VERTICAL))
+        card.addView(timeText)
         card.addView(fav)
         card.addView(texts)
-        card.addView(timeText)
         card.addView(restoreBtn)
-        card.addView(deleteBtn)
         cardWrap.addView(card, FrameLayout.LayoutParams(-1, -2))
         row.addView(rail)
         row.addView(cardWrap)
@@ -326,35 +348,33 @@ internal class HistoryAdapter(
 
     private inner class EntryHolder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
         private val rail: TimelineRailView = row.getChildAt(0) as TimelineRailView
-        private val cardWrap: FrameLayout = row.getChildAt(1) as FrameLayout
-        private val card: LinearLayout = cardWrap.getChildAt(0) as LinearLayout
-        private val timeText: TextView = card.getChildAt(2) as TextView
-        private val fav: FaviconBadgeView = card.getChildAt(0) as FaviconBadgeView
-        private val texts: LinearLayout = card.getChildAt(1) as LinearLayout
+        val cardWrap = row.getChildAt(1) as HistorySwipeRow
+        private val card: LinearLayout = cardWrap.getChildAt(1) as LinearLayout
+        private val timeText: TextView = card.getChildAt(0) as TextView
+        private val fav: FaviconBadgeView = card.getChildAt(1) as FaviconBadgeView
+        private val texts: LinearLayout = card.getChildAt(2) as LinearLayout
         private val titleText: TextView = texts.getChildAt(0) as TextView
         private val hostText: TextView = texts.getChildAt(1) as TextView
         private val restoreBtn: TextView = card.getChildAt(3) as TextView
-        private val deleteBtn: TextView = card.getChildAt(4) as TextView
+        private val deleteBtn: TextView = cardWrap.getChildAt(0) as TextView
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
             val palette = activity.themePalette
-            // Give extra breathing room on >=1h dashed gaps so the dashed rail segment reads clearly.
-            val topPad = when (item.topLine) {
-                TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(15)
-                TimelineLineStyle.NONE -> activity.dp(4)
+            cardWrap.reset()
+            cardWrap.onReveal = {
+                if (revealed !== cardWrap) closeSwipe()
+                revealed = cardWrap
             }
-            val bottomPad = when (item.bottomLine) {
-                TimelineLineStyle.SOLID -> activity.dp(3)
-                TimelineLineStyle.DASHED -> activity.dp(10)
-                TimelineLineStyle.NONE -> activity.dp(4)
+            val top = if (item.firstInDay) activity.dpF(16) else 0f
+            val bottom = if (item.lastInDay) activity.dpF(16) else 0f
+            card.background = GradientDrawable().apply {
+                setColor(ThemePaletteFactory.withAlpha(palette.tileBg, 0x80))
+                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
             }
-            cardWrap.setPadding(activity.dp(4), topPad, 0, bottomPad)
-
             rail.topLine = item.topLine
             rail.bottomLine = item.bottomLine
-            rail.accentColor = sessionColor(item.session)
-            rail.topContentOffsetPx = (topPad - bottomPad).toFloat()
+            rail.accentColor = historyColor(item.level)
+
 
             timeText.text = item.timeLabel
             fav.bind(item.url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
@@ -379,6 +399,10 @@ internal class HistoryAdapter(
                 else deleteHistoryEntry(item.url, item.time)
             }
             card.setOnClickListener {
+                if (revealed != null) {
+                    closeSwipe()
+                    return@setOnClickListener
+                }
                 if (item.isArchive) restoreArchiveEntry(item.url, item.title, item.time)
                 else openTab(item.url, item.title)
             }
