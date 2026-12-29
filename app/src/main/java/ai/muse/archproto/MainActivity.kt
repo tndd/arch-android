@@ -661,6 +661,7 @@ class MainActivity : Activity() {
         if (!uiReady || !isStateInitialized() || !state.backgroundPlayback) return
         // Android 12 以降で autoEnterEnabled が反映済みなら OS の自動移行に任せて競合を避ける。
         val relyOnAutoEnter = Build.VERSION.SDK_INT >= 31 && lastAutoEnterEnabled
+        Log.d("ArchPip", "onUserLeaveHint relyOnAutoEnter=$relyOnAutoEnter inPip=$isInPictureInPictureMode")
         if (!relyOnAutoEnter) {
             enterPipModeIfVideoPlaying()
         }
