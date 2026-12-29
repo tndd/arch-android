@@ -113,8 +113,7 @@ internal object HistoryTimelineBuilder {
         rawQuery: String,
         nowMillis: Long,
         faviconVersionProvider: (String) -> Int = { 0 },
-        showShelf: Boolean = true,
-        scales: DailyHistoryScales = DailyHistoryScales()
+        showShelf: Boolean = true
     ): List<LibraryItem> {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         fun matches(rec: RawRecord): Boolean =
@@ -157,7 +156,8 @@ internal object HistoryTimelineBuilder {
         }
         val sizes = all.groupingBy { it.session }.eachCount()
         val days = all.groupingBy { it.bucketKey }.eachCount()
-        val scale = scales.get(keyFmt.format(Date(nowMillis)), isArchive, sizes.values, days.values)
+        val runScale = HistoryScale(sizes.values)
+        val dayScale = HistoryScale(days.values)
         val bucketed = all.filter { matches(it.record) }
         val bucketCounts = bucketed.groupingBy { it.bucketKey }.eachCount()
         fun line(a: BucketedRecord?, b: BucketedRecord?) = when {
@@ -176,7 +176,7 @@ internal object HistoryTimelineBuilder {
             val topLine = line(prev, cur)
             val bottomLine = line(cur, next)
             val session = cur.session
-            val level = scale.runs.level(sizes.getValue(session))
+            val level = runScale.level(sizes.getValue(session))
             if (cur.bucketKey != lastBucketKey) {
                 lastBucketKey = cur.bucketKey
                 // If this date header splits a <1h cross-midnight session, run the solid line right past it.
@@ -193,7 +193,7 @@ internal object HistoryTimelineBuilder {
                         else -> otherYearFmt.format(Date(cur.record.time))
                     },
                     level = level,
-                    dayLevel = scale.days.level(days.getValue(cur.bucketKey)),
+                    dayLevel = dayScale.level(days.getValue(cur.bucketKey)),
                     count = bucketCounts[cur.bucketKey] ?: 1,
                     session = session,
                     passThroughLine = headerPassThrough
