@@ -31,7 +31,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val searchIcon: SearchIconView
     private val searchEdit: EditText
     private val searchClearBtn: TextView
-    private val modeButton: TextView
+    private val headings: Map<HistoryTabMode, TextView>
+    private val scales = DailyHistoryScales()
     private val organizeBtn: TextView
     private val recycler: RecyclerView
     private val adapter: HistoryAdapter
@@ -56,15 +57,20 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             gravity = Gravity.CENTER_VERTICAL
             setPadding(activity.dp(4), activity.dp(2), activity.dp(2), activity.dp(12))
         }
-        modeButton = TextView(activity).apply {
-            textSize = 21f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
-            minHeight = activity.dp(48)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            setOnClickListener { showModeMenu() }
+        headings = HistoryTabMode.values().associateWith { tab ->
+            TextView(activity).apply {
+                text = if (tab == HistoryTabMode.HISTORY) "履歴" else "アーカイブ"
+                minHeight = activity.dp(48)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    if (mode != tab) {
+                        selectTab(tab)
+                    }
+                }
+                header.addView(this, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = activity.dp(13) })
+            }
         }
-        header.addView(modeButton)
+        header.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
         organizeBtn = TextView(activity).apply {
             text = "整理"
             textSize = 12.5f
@@ -160,10 +166,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
-        organizeBtn.background = activity.rounded(
-            ThemePaletteFactory.withAlpha(palette.tileBg, 0x66),
-            10
-        )
+        organizeBtn.setTextColor(activity.muted)
         searchRow.background = activity.rounded(palette.commandBarCard, 13, palette.commandBarBorder, 1)
         updateHeading()
         if (isShown()) {
@@ -173,27 +176,26 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 
     private fun updateHeading() {
         val title = if (mode == HistoryTabMode.HISTORY) "履歴" else "アーカイブ"
-        modeButton.text = "$title ⌄"
-        modeButton.contentDescription = "$title、表示を切り替え"
-        modeButton.setTextColor(activity.textMain)
+        headings.forEach { (tab, view) ->
+            val active = tab == mode
+            view.isSelected = active
+            view.textSize = if (active) 21f else 14f
+            view.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            view.setTextColor(if (active) activity.textMain else activity.muted)
+            val underline = GradientDrawable().apply {
+                setColor(if (active) activity.themePalette.accentColor else android.graphics.Color.TRANSPARENT)
+                setSize(activity.dp(22), activity.dp(3))
+                cornerRadius = activity.dpF(2)
+            }
+            view.setCompoundDrawablesWithIntrinsicBounds(null, null, null, underline)
+        }
         searchEdit.hint = title + "を検索"
     }
 
-    private fun showModeMenu() {
-        android.widget.PopupMenu(activity, modeButton).apply {
-            menu.add(0, 0, 0, "履歴")
-            menu.add(0, 1, 1, "アーカイブ")
-            setOnMenuItemClickListener {
-                val next = if (it.itemId == 0) HistoryTabMode.HISTORY else HistoryTabMode.ARCHIVE
-                if (next != mode) {
-                    mode = next
-                    refresh()
-                    recycler.scrollToPosition(0)
-                }
-                true
-            }
-            show()
-        }
+    private fun selectTab(tab: HistoryTabMode) {
+        mode = tab
+        refresh()
+        recycler.scrollToPosition(0)
     }
 
     fun pageWidth(): Float =
@@ -476,6 +478,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
         val built = HistoryTimelineBuilder.build(
             records = rawRecords,
+            scales = scales,
             showShelf = mode in expandedShelves,
             isArchive = isArchive,
             rawQuery = query,
