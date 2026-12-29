@@ -256,8 +256,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         var downRawX = 0f
         var downRawY = 0f
         var swipeMode = HistoryDismissMode.UNDECIDED
-        target.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
+        fun handle(ev: MotionEvent): Boolean {
+            return when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
@@ -315,6 +315,17 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 }
                 else -> consumeDown
             }
+        }
+        // 行がタップを受け取る場合も、左方向が確定した時点でページ側に引き継ぐ。
+        if (target is RecyclerView) {
+            target.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent) = handle(e)
+                override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) {
+                    handle(e)
+                }
+            })
+        } else {
+            target.setOnTouchListener { _, event -> handle(event) }
         }
     }
 

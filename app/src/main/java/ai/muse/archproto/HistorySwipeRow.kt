@@ -22,6 +22,7 @@ internal class HistorySwipeRow(context: Context) : FrameLayout(context) {
     fun reset() {
         content.animate().cancel()
         content.translationX = 0f
+        action.translationX = 0f
         action.visibility = View.INVISIBLE
     }
 
@@ -51,6 +52,7 @@ internal class HistorySwipeRow(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (action.visibility != View.VISIBLE) return false
         val offset = (initial + ev.x - startX).coerceIn(0f, distance)
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {

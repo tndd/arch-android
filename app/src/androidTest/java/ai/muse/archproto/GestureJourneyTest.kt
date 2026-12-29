@@ -1489,7 +1489,19 @@ class GestureJourneyTest {
         awaitObject("history option") { device.findObject(By.text("履歴")) }.click()
         awaitObject("returned to history") { device.findObject(By.text(fixtureTitle)) }
         if (!fromFavorite) {
-            val bounds = awaitObject("history swipe target") { device.findObject(By.text(fixtureTitle)) }.visibleBounds
+            // 同じタイトルが背面のサイドバーにもあるため、履歴ページ内の行を指定する。
+            val bounds = Rect()
+            awaitCondition("history swipe target") {
+                instrumentation.runOnMainSync {
+                    val views = ArrayList<android.view.View>()
+                    activity.historyController.page.findViewsWithText(
+                        views, fixtureTitle, android.view.View.FIND_VIEWS_WITH_TEXT
+                    )
+                    bounds.setEmpty()
+                    views.firstOrNull()?.getGlobalVisibleRect(bounds)
+                }
+                !bounds.isEmpty
+            }
             val x = device.displayWidth / 3
             device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
             awaitObject("delete action") { device.findObject(By.text("削除")) }.click()
