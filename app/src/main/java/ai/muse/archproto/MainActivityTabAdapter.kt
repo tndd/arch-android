@@ -314,8 +314,8 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
             closeSwipeRow(h.face)
             promptRenameTab(t)
         },
-        onPin = { holder()?.tab?.let { togglePin(it) } },
-        onFav = { holder()?.tab?.let { toggleFavorite(it) } },
+        onPin = { holder()?.tab?.let { togglePin(it, wrap) } },
+        onFav = { holder()?.tab?.let { toggleFavorite(it, wrap) } },
         resolveTab = { holder()?.tab },
         claimParentOnDown = true
     )

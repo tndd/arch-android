@@ -242,7 +242,8 @@ private fun MainActivity.tabRow(
     }
 
     val isFav = state.isFavoriteUrl(tab.url)
-    val wrap = buildSwipeRowWrap(
+    lateinit var wrap: FrameLayout
+    wrap = buildSwipeRowWrap(
         layoutParams = LinearLayout.LayoutParams(-1, tabRowH),
         isPinned = tab.pinned,
         isFav = isFav,
@@ -252,8 +253,8 @@ private fun MainActivity.tabRow(
             closeSwipeRow(row)
             promptRenameTab(tab)
         },
-        onPin = { togglePin(tab) },
-        onFav = { toggleFavorite(tab) },
+        onPin = { togglePin(tab, wrap) },
+        onFav = { toggleFavorite(tab, wrap) },
         resolveTab = { tab },
         claimParentOnDown = false
     )

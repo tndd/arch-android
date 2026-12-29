@@ -11,6 +11,32 @@ import org.junit.Test
 class BrowserStateTest {
 
     @Test
+    fun moveLastTabToFavorite_preservesSelectionAfterRestore() {
+        val state = BrowserState.seedForTest()
+        val tab = state.currentSpace().activeTab()!!
+        state.currentSpace().tabs.retainAll(listOf(tab))
+        state.moveTabToFavorite(tab, "読書")
+        assertNull(state.moveTabToFavorite(tab, "二重登録"))
+        val restored = BrowserState.fromJson(state.toJson())!!
+        assertEquals(tab.id, restored.activeFavoriteTabId)
+        assertEquals(tab.url, restored.activeDisplayUrl())
+        assertEquals("読書", restored.activeDisplayTitle())
+        assertEquals(NEW_TAB_URL, restored.currentSpace().tabs.single().url)
+        assertTrue(restored.currentSpace().activeTabId != tab.id)
+    }
+
+    @Test
+    fun moveStockTabToFavorite_keepsOtherPageSelected() {
+        val state = BrowserState.seedForTest()
+        val selected = state.activeDisplayTabId()
+        val tab = state.currentSpace().tabs.first { it.pinned }
+        val favorite = state.moveTabToFavorite(tab, tab.displayTitle)!!
+        assertEquals(selected, state.activeDisplayTabId())
+        assertEquals(tab.id, favorite.tabId)
+        assertFalse(tab in state.currentSpace().tabs)
+    }
+
+    @Test
     fun startupNewTab_warmAndColdStartRules() {
         val state = BrowserState.defaults()
         val t0 = 1_700_000_000_000L
