@@ -3,6 +3,7 @@ package ai.muse.archproto
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -50,6 +51,7 @@ internal class WebViewPoolManager(
     private var activeMediaTabId: Long = -1L
     private var activeMediaPlaying: Boolean = false
     private var activeMediaLastPlayMs: Long = 0L
+    private var videoBounds: Rect? = null
     private var activeVideoWidth: Int = 0
     private var activeVideoHeight: Int = 0
     private var lastMediaTitle: String = ""
@@ -79,6 +81,33 @@ internal class WebViewPoolManager(
 
     private inner class MediaJsBridge(private val tabId: Long) {
         @JavascriptInterface
+        fun onVideoBounds(left: Double, top: Double, right: Double, bottom: Double) {
+            activity.runOnUiThread {
+                if (activeMediaTabId != tabId || activity.isInPictureInPictureMode) return@runOnUiThread
+                val view = pool[tabId] ?: return@runOnUiThread
+                if (activeVideoWidth <= 0 || !view.isShown || !listOf(left, top, right, bottom).all { it.isFinite() }) return@runOnUiThread
+                val rect = Rect(
+                    (left * view.width).toInt(), (top * view.height).toInt(),
+                    (right * view.width).toInt(), (bottom * view.height).toInt()
+                )
+                if (!rect.intersect(0, 0, view.width, view.height)) return@runOnUiThread
+                // レターボックスを除いて PiP の縦横比に揃える。
+                val (w, h) = activeVideoAspectRatioPair()
+                val width = minOf(rect.width(), rect.height() * w / h)
+                val height = minOf(rect.height(), rect.width() * h / w)
+                if (width < 2 || height < 2) return@runOnUiThread
+                rect.inset((rect.width() - width) / 2, (rect.height() - height) / 2)
+                val location = IntArray(2)
+                view.getLocationInWindow(location)
+                rect.offset(location[0], location[1])
+                if (rect != videoBounds) {
+                    videoBounds = rect
+                    activity.updatePipParams()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun onMediaState(
             hasMedia: Boolean,
             playing: Boolean,
@@ -96,6 +125,7 @@ internal class WebViewPoolManager(
                     return@runOnUiThread
                 }
                 if (hasMedia && playing) {
+                    if (activeMediaTabId != tabId || videoWidth == 0) videoBounds = null
                     activeMediaTabId = tabId
                     activeMediaPlaying = true
                     activeMediaLastPlayMs = System.currentTimeMillis()
@@ -146,6 +176,7 @@ internal class WebViewPoolManager(
     }
 
     fun stopBackgroundMedia() {
+        videoBounds = null
         activeMediaTabId = -1L
         activeMediaPlaying = false
         activeMediaLastPlayMs = 0L
@@ -241,6 +272,8 @@ internal class WebViewPoolManager(
     }
 
     fun isActiveMediaPlayingNow(): Boolean = activeMediaPlaying
+
+    fun pipSourceRect(): Rect? = videoBounds?.takeIf { canEnterPip() }
 
     fun activeVideoAspectRatioPair(): Pair<Int, Int> =
         MediaPipAspectRatio.clampRationalPair(activeVideoWidth, activeVideoHeight)
@@ -421,6 +454,7 @@ internal class WebViewPoolManager(
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
             if (activeMediaTabId == tabId) {
+                videoBounds = null
                 activeVideoWidth = 0
                 activeVideoHeight = 0
                 activity.updatePipParams()

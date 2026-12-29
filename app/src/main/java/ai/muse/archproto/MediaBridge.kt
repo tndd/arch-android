@@ -173,6 +173,17 @@ internal object MediaBridge {
             return true;
           }
 
+          // CSS 座標を表示中の領域に対する比率で渡し、ページ拡大時も端末の px と混同しない。
+          function reportVideoBounds(el) {
+            if (pipActive || !el || !window.ArchMediaBridge.onVideoBounds) return;
+            var r = el.getBoundingClientRect();
+            var v = window.visualViewport;
+            var x = v ? v.offsetLeft : 0, y = v ? v.offsetTop : 0;
+            var w = v ? v.width : innerWidth, h = v ? v.height : innerHeight;
+            if (w <= 0 || h <= 0) return;
+            window.ArchMediaBridge.onVideoBounds((r.left-x)/w, (r.top-y)/h, (r.right-x)/w, (r.bottom-y)/h);
+          }
+
           var visibilityFrame = null;
           function checkVideo() {
             if (!activeEl || activeEl.paused || visibilityFrame !== null) return;
@@ -222,6 +233,7 @@ internal object MediaBridge {
               lastSig = sig;
               window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh);
             }
+            reportVideoBounds(pipCandidate);
           }
 
           function safePlay(el) {

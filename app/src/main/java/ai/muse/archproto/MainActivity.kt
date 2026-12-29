@@ -256,6 +256,9 @@ class MainActivity : Activity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
+        if (::webViewManager.isInitialized && fullscreenView == null) {
+            webViewManager.pipSourceRect()?.let { builder.setSourceRectHint(it) }
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             builder.setCloseAction(RemoteAction(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
