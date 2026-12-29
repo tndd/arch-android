@@ -120,6 +120,7 @@ class WebScriptTest {
         js("reports.length=0; window.__archMediaControl('pause')")
         await("clip.paused && reports.some(r=>r[0] && !r[1])")
         SystemClock.sleep(650)
+        assertEquals("[320,180]", js("reports[reports.length-1].slice(7,9)"))
         assertEquals("user pause survives PiP resume guard", "true", js("clip.paused"))
         js("window.__archSetPipMode(false)")
         assertEquals(initial, js("[clip.offsetWidth,caption.offsetHeight,ready.offsetHeight]"))
@@ -127,5 +128,120 @@ class WebScriptTest {
         await("!clip.paused && reports.some(r=>r[0] && r[1])")
         js("reports.length=0; clip.pause()")
         await("clip.paused && reports.some(r=>r[0] && !r[1])")
+    }
+
+    @Test
+    fun pipRestoresScrolledVideoPosition() {
+        page("""
+            <style>body {margin:0} section {height:400px} video {display:block;width:200px;height:400px}</style>
+            <div id="feed" style="height:400px;overflow:auto">
+              <section></section>
+              <section style="transform:translateY(0)"><video id="clip" muted playsinline></video></section>
+              <section></section>
+            </div>
+            <script>
+              window.ArchMediaBridge={onMediaState(){}};
+              const canvas=document.createElement('canvas');
+              canvas.width=180;canvas.height=360;
+              const ctx=canvas.getContext('2d');
+              clip.srcObject=canvas.captureStream(10);
+              setInterval(()=>ctx.fillRect(0,0,180,360),100);
+              feed.scrollTop=400;
+            </script>
+        """)
+        js(MediaBridge.script)
+        js("clip.play()")
+        await("clip.currentTime>0 && clip.getBoundingClientRect().top===0")
+        js("clip.muted=false;window.__archForceReportMedia(); window.__archSetPipMode(true)")
+        await("getComputedStyle(clip).position==='fixed' && clip.offsetHeight===innerHeight")
+        instrumentation.runOnMainSync { view.layoutParams = view.layoutParams.apply { height = 540 } }
+        await("innerHeight < 400")
+        instrumentation.runOnMainSync { view.layoutParams = view.layoutParams.apply { height = -1 } }
+        await("innerHeight >= 400")
+        // Shorts と同様に、復帰直後の配置に小窓の高さが残る状態を作る。
+        js("""
+            clip.style.position="relative";
+            clip.style.top="-160px";
+            window.addEventListener("resize", () => {
+              if (!document.documentElement.classList.contains("arch-pip-active"))
+                clip.style.top=(feed.clientHeight-clip.offsetHeight)/2+"px";
+            });
+            window.__archSetPipMode(false);
+        """)
+        await("clip.getBoundingClientRect().top===0")
+        assertEquals("[400,0,400]", js("[feed.scrollTop,clip.getBoundingClientRect().top,clip.getBoundingClientRect().bottom]"))
+    }
+
+    private fun awaitMain(check: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 10000
+        while (SystemClock.uptimeMillis() < deadline) {
+            var ready = false
+            instrumentation.runOnMainSync { ready = check() }
+            if (ready) return
+            SystemClock.sleep(80)
+        }
+        fail("Activity state timed out")
+    }
+
+    private fun videoInPip(): MainActivity {
+        val context = instrumentation.targetContext
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ) as MainActivity
+        awaitMain { activity.isWebViewInitialized() && activity.webView.progress == 100 && activity.webView.isShown }
+        instrumentation.runOnMainSync { view = activity.webView }
+        js("""
+            document.body.innerHTML='<video id="clip" playsinline style="width:100%;height:50vh"></video>';
+            const canvas=document.createElement('canvas');
+            canvas.width=320;canvas.height=180;
+            const ctx=canvas.getContext('2d');
+            const stream=canvas.captureStream(10);
+            const audio=new AudioContext();
+            const dest=audio.createMediaStreamDestination();
+            const tone=audio.createOscillator();
+            const gain=audio.createGain();
+            gain.gain.value=0.0001;
+            tone.connect(gain).connect(dest);
+            tone.start();
+            stream.addTrack(dest.stream.getAudioTracks()[0]);
+            clip.srcObject=stream;
+            setInterval(()=>ctx.fillRect(0,0,320,180),100);
+            clip.play();
+        """)
+        await("clip.currentTime>0 && !clip.paused")
+        awaitMain { activity.webViewManager.canEnterPip() }
+        awaitMain { activity.buildPipParams().sourceRectHint?.let { it.width() > 0 && it.height() in 1 until view.height } == true }
+        var fullWidth = 0
+        instrumentation.runOnMainSync { fullWidth = view.width }
+        instrumentation.runOnMainSync { assertTrue(activity.enterPipModeIfVideoPlaying()) }
+        awaitMain { activity.isInPictureInPictureMode && view.width < fullWidth }
+        await("document.documentElement.classList.contains('arch-pip-active')")
+        return activity
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test
+    fun pipAudioKeepsPlayingInBackground() {
+        val activity = videoInPip()
+        instrumentation.runOnMainSync {
+            val actions = activity.buildPipParams().actions
+            assertEquals(listOf("音声のみ", "一時停止", "進む"), actions.map { it.title })
+            actions.first().actionIntent.send()
+        }
+        awaitMain { !activity.isInPictureInPictureMode && activity.window.decorView.windowVisibility != android.view.View.VISIBLE }
+        assertFalse(activity.isDestroyed)
+        val time = js("clip.currentTime").toDouble()
+        await("!clip.paused && clip.currentTime > " + (time + 0.5) + " && clip.srcObject.getAudioTracks()[0].readyState==='live'")
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test
+    fun pipCloseStopsPlayback() {
+        val activity = videoInPip()
+        instrumentation.runOnMainSync { activity.buildPipParams().closeAction!!.actionIntent.send() }
+        awaitMain { activity.isDestroyed && MediaPlaybackService.commandListener == null }
     }
 }

@@ -36,3 +36,6 @@ ai.muse.archproto.GestureJourneyTest#folderCreation_fromSpaceMenu_persists
 ai.muse.archproto.StateRestoreTest#activityRestart_restoresSavedStateFromPrivateFile
 ai.muse.archproto.WebScriptTest#adObserver_targetsAdsAndStopsAfterPlaybackResumes
 ai.muse.archproto.WebScriptTest#mediaEvents_drivePlaybackReportsAndPipLayout
+ai.muse.archproto.WebScriptTest#pipRestoresScrolledVideoPosition
+ai.muse.archproto.WebScriptTest#pipAudioKeepsPlayingInBackground
+ai.muse.archproto.WebScriptTest#pipCloseStopsPlayback

@@ -291,8 +291,9 @@ class MainActivity : Activity() {
             if (fullscreenView == null) {
                 webViewManager.setPipVideoPresentation(true)
             }
-            enterPictureInPictureMode(buildPipParams())
-            true
+            val entered = enterPictureInPictureMode(buildPipParams())
+            if (!entered) webViewManager.setPipVideoPresentation(false)
+            entered
         } catch (_: Exception) {
             webViewManager.setPipVideoPresentation(false)
             false
