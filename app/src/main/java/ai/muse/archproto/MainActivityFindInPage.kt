@@ -193,12 +193,12 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 }
 
 internal fun MainActivity.showFindInPage() {
-    if (isFindInPageInitialized()) findInPageController.show()
+    if (uiReady) findInPageController.show()
 }
 
 internal fun MainActivity.hideFindInPage() {
-    if (isFindInPageInitialized()) findInPageController.hide()
+    if (uiReady) findInPageController.hide()
 }
 
 internal fun MainActivity.isFindInPageShown(): Boolean =
-    isFindInPageInitialized() && findInPageController.isOpen
+    uiReady && findInPageController.isOpen

@@ -221,7 +221,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     var item: TabListItem.TabItem? = null
 
     private fun bindFavicon(url: String) {
-        faviconBadge.bind(url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
+        faviconBadge.bind(url, if (activity.uiReady) activity.faviconCache else null)
     }
 
     fun bind(it: TabListItem.TabItem) {

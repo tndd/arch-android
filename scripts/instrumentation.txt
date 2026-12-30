@@ -51,3 +51,6 @@ ai.muse.archproto.WebScriptTest#pipReentersRepeatedlyViaHomeKey
 ai.muse.archproto.WebScriptTest#pipAudioKeepsPlayingInBackground
 ai.muse.archproto.WebScriptTest#pipCloseStopsPlayback
 ai.muse.archproto.WebScriptTest#pipSystemDismissStopsPlayback
+ai.muse.archproto.WebScriptTest#evictedTab_reacquiresDocumentStartMediaScript
+ai.muse.archproto.WebScriptTest#pipExitBeforeStop_masksRestoreAndIgnoresOffscreenDraw
+ai.muse.archproto.WebScriptTest#delayedStop_cancelsResumeOnGuardedOriginalVideo

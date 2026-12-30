@@ -71,7 +71,7 @@ private fun MainActivity.buildMorphGhostForFav(fav: FavoriteData, tileW: Int, ti
 
 internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
     if (drag.dragFolder != null) return 0f
-    if (!isFavBoxInitialized() || favBox.width == 0) return 0f
+    if (!uiReady || favBox.width == 0) return 0f
     val r = screenRect(favBox)
     if (r.contains(rawX.toInt(), rawY.toInt())) return 1f
     val dx = when {
@@ -136,7 +136,7 @@ private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
         if (block.folder.id == tab.folderId) continue
         zones += DropZone(block.rect, DropZoneKind.FOLDER, block.folder, block.headerView)
     }
-    if (isFavBoxInitialized() && favBox.isAttachedToWindow) {
+    if (uiReady && favBox.isAttachedToWindow) {
         zones += DropZone(screenRect(favBox), DropZoneKind.FAV, null, favBox)
     }
     shelfUnfiledDropRect()?.let { r ->
@@ -186,12 +186,12 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
 
 private fun MainActivity.buildFolderZones(): List<DropZone> {
     val zones = mutableListOf<DropZone>()
-    if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
+    if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
         val shelfRect = screenRect(pinnedBox)
         if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
         zones += DropZone(shelfRect, DropZoneKind.SHELF, null, pinnedBox)
     }
-    if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
+    if (uiReady && tabScrollWrap.isAttachedToWindow) {
         zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, tabScrollWrap)
     }
     return zones

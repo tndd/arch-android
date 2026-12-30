@@ -191,7 +191,7 @@ internal fun SettingsController.refreshDetailedSettings() {
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
                 for (wv in activity.webViewPool.values) wv.clearCache(true)
-                if (activity.isFaviconCacheInitialized()) activity.faviconCache.clearAll()
+                if (activity.uiReady) activity.faviconCache.clearAll()
                 activity.state.history.clear()
                 activity.saveState()
                 activity.refreshHistoryPage()
