@@ -1,6 +1,7 @@
 package ai.muse.archproto
 
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.ViewGroup
@@ -540,6 +541,9 @@ class WebScriptTest {
     @Test
     fun pipSystemDismissStopsPlayback() {
         val activity = videoInPip()
+        // 通常ページの下半分に目印を置く。PiP 中は動画の背後に隠れる。
+        js("""clip.insertAdjacentHTML('afterend',
+            '<div style="position:fixed;bottom:0;width:100%;height:40vh;background:cyan"></div>')""")
         val device = UiDevice.getInstance(instrumentation)
         val bounds = Rect()
         awaitMain {
@@ -554,6 +558,22 @@ class WebScriptTest {
         device.executeShellCommand("input swipe ${bounds.centerX()} ${bounds.centerY()} $x $y 450")
         awaitMain { !activity.isInPictureInPictureMode && !activity.webViewManager.isBackgroundMediaPlaying() }
         await("clip.paused")
+
+        val context = instrumentation.targetContext
+        context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
+        awaitMain { view.hasWindowFocus() && view.isShown }
+        await("clip.paused && !document.documentElement.classList.contains('arch-pip-active')")
+        // DOM が復元されても古い描画や覆いが残ることがあるため、画面上の色を確認する。
+        instrumentation.runOnMainSync { assertTrue(view.getGlobalVisibleRect(bounds)) }
+        val deadline = SystemClock.uptimeMillis() + 5000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val screen = instrumentation.uiAutomation.takeScreenshot() ?: continue
+            val pixel = screen.getPixel(bounds.centerX(), bounds.bottom - bounds.height() / 5)
+            screen.recycle()
+            if (Color.green(pixel) > Color.red(pixel) + 60 && Color.blue(pixel) > Color.red(pixel) + 60) return
+            SystemClock.sleep(80)
+        }
+        fail("Normal page did not become visible after PiP dismissal")
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
