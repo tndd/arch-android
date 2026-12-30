@@ -28,8 +28,12 @@ class MediaBridgeTest {
     @Test
     fun mediaBridgeScript_containsPrototypeShimAndPipHooks() {
         assertTrue(MediaBridge.script.contains("Document.prototype"))
+        assertTrue(MediaBridge.script.contains("__archPreparePipEnter"))
         assertTrue(MediaBridge.script.contains("__archSetPipMode"))
         assertTrue(MediaBridge.script.contains("__archSetAppBackgrounded"))
         assertTrue(MediaBridge.script.contains("__archForceReportMedia"))
+        assertTrue(MediaBridge.script.contains("loadeddata"))
+        assertTrue(MediaBridge.script.contains("canplay"))
+        assertTrue(MediaBridge.script.contains("window === window.top"))
     }
 }

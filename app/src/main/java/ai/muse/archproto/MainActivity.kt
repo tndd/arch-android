@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.Rational
 import android.view.Gravity
 import android.view.KeyEvent
@@ -185,10 +186,12 @@ class MainActivity : Activity() {
     private var backInvokedCallback: Any? = null
     private var stopped = false
     private var stopOnPipDismiss = false
+    private var lastAutoEnterEnabled = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
     // Lateinit readiness accessors for Kotlin extension files in this package
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
+    internal fun isWebViewManagerInitialized(): Boolean = ::webViewManager.isInitialized
     internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
     internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
     internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
@@ -279,20 +282,46 @@ class MainActivity : Activity() {
     internal fun updatePipParams() {
         if (!uiReady || isDestroyed || isFinishing) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val canAutoPip = ::webViewManager.isInitialized && webViewManager.canEnterPip()
         try {
             setPictureInPictureParams(buildPipParams())
-        } catch (_: Exception) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (lastAutoEnterEnabled != canAutoPip) {
+                    val detail = if (::webViewManager.isInitialized) webViewManager.pipDebugState() else "uninitialized"
+                    Log.d("ArchPip", "updatePipParams autoEnter=$canAutoPip $detail")
+                }
+                lastAutoEnterEnabled = canAutoPip
+            }
+        } catch (e: Exception) {
+            lastAutoEnterEnabled = false
+            Log.w("ArchPip", "updatePipParams failed: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    internal fun syncActiveTabPipState(forceReportMedia: Boolean = false) {
+        if (::webViewManager.isInitialized) {
+            webViewManager.syncActiveTabPipState(forceReportMedia)
+        } else {
+            updatePipParams()
         }
     }
 
     internal fun enterPipModeIfVideoPlaying(): Boolean {
         if (!uiReady || !::webViewManager.isInitialized || isInPictureInPictureMode) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
-        if (!webViewManager.canEnterPip()) return false
+        if (!webViewManager.canEnterPip()) {
+            Log.d("ArchPip", "enterPip skipped: ${webViewManager.pipDebugState()}")
+            return false
+        }
         return try {
             // 縮小中は sourceRectHint の元位置に映像を残す。中央配置は PiP 移行完了時に行う。
-            enterPictureInPictureMode(buildPipParams())
-        } catch (_: Exception) {
+            // ただし縮小直前の一時停止誤発火だけは CSS を触らずに保護する。
+            webViewManager.preparePipEnter()
+            val entered = enterPictureInPictureMode(buildPipParams())
+            Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipDebugState()}")
+            entered
+        } catch (e: Exception) {
+            Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipDebugState()}")
             false
         }
     }
@@ -629,7 +658,11 @@ class MainActivity : Activity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (uiReady && isStateInitialized() && state.backgroundPlayback) {
+        if (!uiReady || !isStateInitialized() || !state.backgroundPlayback) return
+        // Android 12 以降で autoEnterEnabled が反映済みなら OS の自動移行に任せて競合を避ける。
+        val relyOnAutoEnter = Build.VERSION.SDK_INT >= 31 && lastAutoEnterEnabled
+        Log.d("ArchPip", "onUserLeaveHint relyOnAutoEnter=$relyOnAutoEnter inPip=$isInPictureInPictureMode")
+        if (!relyOnAutoEnter) {
             enterPipModeIfVideoPlaying()
         }
     }
@@ -640,6 +673,7 @@ class MainActivity : Activity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!uiReady) return
+        Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$stopped")
         if (isInPictureInPictureMode) {
             stopOnPipDismiss = true
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
@@ -661,6 +695,7 @@ class MainActivity : Activity() {
             }
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
             if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            if (isWebViewInitialized()) webView.requestLayout()
             applyTwoPaneLayout()
             stopDismissedPip()
             updatePipParams()

@@ -62,6 +62,11 @@ internal object MediaBridge {
           window.addEventListener('pagehide', stopVis, true);
           window.addEventListener('blur', stopVis, true);
 
+          var isTopFrame = (function() {
+            try { return window === window.top; } catch (e) { return false; }
+          })();
+          var hadMediaInFrame = false;
+
           // 2. Track active <video>/<audio> elements, artwork, dimensions & controls
           var activeEl = null;
           var lastSig = '';
@@ -75,6 +80,40 @@ internal object MediaBridge {
           var pipTargetEl = null;
           var pipAncestors = [];
           var pipHiddenSiblings = [];
+
+          function collectMediaElements(includeShadow) {
+            var out = [];
+            var direct = document.querySelectorAll('video, audio');
+            for (var d = 0; d < direct.length; d++) out.push(direct[d]);
+            if (!includeShadow) return out;
+            function walkShadow(root) {
+              if (!root || !root.querySelectorAll) return;
+              var all = root.querySelectorAll('*');
+              for (var j = 0; j < all.length; j++) {
+                var sr = all[j].shadowRoot;
+                if (sr) {
+                  var found = sr.querySelectorAll('video, audio');
+                  for (var k = 0; k < found.length; k++) out.push(found[k]);
+                  walkShadow(sr);
+                }
+              }
+            }
+            walkShadow(document);
+            return out;
+          }
+
+          function isElementConnected(el) {
+            if (!el) return false;
+            if (typeof el.isConnected === 'boolean') return el.isConnected;
+            return document.contains(el);
+          }
+
+          function visibleVideoArea(el) {
+            var r = el.getBoundingClientRect();
+            var w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
+            var h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
+            return (w > 0 && h > 0) ? (w * h) : 0;
+          }
 
           function stopPolling() {
             if (pollTimer !== null) {
@@ -98,14 +137,45 @@ internal object MediaBridge {
           }
 
           function pickMediaElement() {
-            if (activeEl && document.contains(activeEl) && !activeEl.paused && !activeEl.ended && activeEl.readyState >= 1) {
+            if (activeEl && isElementConnected(activeEl) && !activeEl.paused && !activeEl.ended &&
+                activeEl.readyState >= 1 && eligibleVideo(activeEl)) {
               return activeEl;
             }
-            var els = document.querySelectorAll('video, audio');
+            var els = collectMediaElements(false);
+            var bestVideo = null;
+            var bestArea = -1;
             for (var i = 0; i < els.length; i++) {
-              if (!els[i].paused && !els[i].ended && els[i].readyState >= 1) return els[i];
+              var cand = els[i];
+              if (!cand.paused && !cand.ended && cand.readyState >= 1 && eligibleVideo(cand)) {
+                var area = visibleVideoArea(cand);
+                if (area > bestArea) {
+                  bestArea = area;
+                  bestVideo = cand;
+                }
+              }
             }
-            if (activeEl && document.contains(activeEl) && (activeEl.currentSrc || activeEl.readyState >= 1)) {
+            if (bestVideo) return bestVideo;
+            if (els.length === 0) {
+              els = collectMediaElements(true);
+              for (var s = 0; s < els.length; s++) {
+                var sCand = els[s];
+                if (!sCand.paused && !sCand.ended && sCand.readyState >= 1 && eligibleVideo(sCand)) {
+                  var sArea = visibleVideoArea(sCand);
+                  if (sArea > bestArea) {
+                    bestArea = sArea;
+                    bestVideo = sCand;
+                  }
+                }
+              }
+              if (bestVideo) return bestVideo;
+            }
+            if (activeEl && isElementConnected(activeEl) && !activeEl.paused && !activeEl.ended && activeEl.readyState >= 1) {
+              return activeEl;
+            }
+            for (var k = 0; k < els.length; k++) {
+              if (!els[k].paused && !els[k].ended && els[k].readyState >= 1) return els[k];
+            }
+            if (activeEl && isElementConnected(activeEl) && (activeEl.currentSrc || activeEl.readyState >= 1)) {
               return activeEl;
             }
             for (var j = 0; j < els.length; j++) {
@@ -145,11 +215,12 @@ internal object MediaBridge {
           var userVideo = null;
           document.addEventListener('pointerdown', function(e) {
             if (!e.isTrusted) return;
-            var videos = document.querySelectorAll('video');
-            for (var i = 0; i < videos.length; i++) {
-              var r = videos[i].getBoundingClientRect();
+            var els = collectMediaElements(true);
+            for (var i = 0; i < els.length; i++) {
+              if (els[i].tagName !== 'VIDEO') continue;
+              var r = els[i].getBoundingClientRect();
               if (r.left <= e.clientX && e.clientX <= r.right && r.top <= e.clientY && e.clientY <= r.bottom) {
-                userVideo = videos[i];
+                userVideo = els[i];
                 reportState(false);
                 break;
               }
@@ -176,7 +247,7 @@ internal object MediaBridge {
 
           // CSS 座標を表示中の領域に対する比率で渡し、ページ拡大時も端末の px と混同しない。
           function reportVideoBounds(el) {
-            if (pipActive || !el || !window.ArchMediaBridge.onVideoBounds) return;
+            if (!isTopFrame || pipActive || !el || !window.ArchMediaBridge.onVideoBounds) return;
             var r = el.getBoundingClientRect();
             var v = window.visualViewport;
             var x = v ? v.offsetLeft : 0, y = v ? v.offsetTop : 0;
@@ -203,14 +274,21 @@ internal object MediaBridge {
             if (!el) {
               stopPolling();
               pipCandidate = null;
+              if (!hadMediaInFrame) return;
+              hadMediaInFrame = false;
               if (force || lastSig !== 'none') {
                 lastSig = 'none';
                 window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0);
               }
               return;
             }
-            activeEl = el;
             var playing = !el.paused && !el.ended;
+            var cand = eligibleVideo(el) ? el : null;
+            // 広告などのサブフレームにある非表示・未再生メディアがメインフレームの PiP 状態を上書きしないようにする。
+            if (!isTopFrame && !hadMediaInFrame && (!playing || (el.tagName === 'VIDEO' && !cand))) {
+              return;
+            }
+            activeEl = el;
             if (playing) ensurePolling(); else stopPolling();
             var hasMedia = !!(el.currentSrc || el.readyState >= 1);
             var title = '';
@@ -226,10 +304,11 @@ internal object MediaBridge {
             var artwork = extractArtworkUrl();
             var pos = isFinite(el.currentTime) ? Math.floor(el.currentTime) : 0;
             var dur = isFinite(el.duration) ? Math.floor(el.duration) : 0;
-            pipCandidate = eligibleVideo(el) ? el : null;
+            pipCandidate = cand;
             var vw = pipCandidate ? Math.floor(el.videoWidth) : 0;
             var vh = pipCandidate ? Math.floor(el.videoHeight) : 0;
             var sig = [hasMedia, playing, title, artist, artwork, dur, vw, vh].join('|');
+            hadMediaInFrame = true;
             if (force || sig !== lastSig) {
               lastSig = sig;
               window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh);
@@ -248,7 +327,7 @@ internal object MediaBridge {
           function bindEl(el) {
             if (!el || el.__archMediaBound) return;
             el.__archMediaBound = true;
-            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'resize', 'volumechange'].forEach(function(evName) {
+            ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'loadeddata', 'canplay', 'resize', 'volumechange'].forEach(function(evName) {
               el.addEventListener(evName, function() {
                 if (evName === 'emptied' && userVideo === el) userVideo = null;
                 if (evName === 'play' || evName === 'playing') {
@@ -286,7 +365,7 @@ internal object MediaBridge {
           }
 
           function scanAll() {
-            var els = document.querySelectorAll('video, audio');
+            var els = collectMediaElements(true);
             for (var i = 0; i < els.length; i++) bindEl(els[i]);
           }
 
@@ -329,11 +408,25 @@ internal object MediaBridge {
             }
           };
 
+          window.__archPreparePipEnter = function() {
+            bgAutoResumeCount = 0;
+            bgResumeGuardUntil = Date.now() + 3000;
+            var el = pickMediaElement();
+            if (el && eligibleVideo(el)) pipCandidate = el;
+          };
+
           window.__archSetPipMode = function(enabled) {
             try {
               if (enabled) {
-                var el = pipCandidate;
-                if (!el || !document.contains(el)) return;
+                var el = (pipCandidate && isElementConnected(pipCandidate)) ? pipCandidate : null;
+                if (!el) {
+                  var fallback = pickMediaElement();
+                  if (fallback && fallback.tagName === 'VIDEO' && fallback.videoWidth && fallback.videoHeight) {
+                    el = fallback;
+                    pipCandidate = fallback;
+                  }
+                }
+                if (!el) return;
                 if (pipActive) return;
                 var wasPlaying = (!el.paused && !el.ended) || (Date.now() - lastPlayingAt) < 1500;
                 pipActive = true;
@@ -404,6 +497,12 @@ internal object MediaBridge {
                     if (!pipActive) window.dispatchEvent(new Event('resize'));
                   });
                 });
+                // 復帰直後の過渡レイアウトで動画寸法が落ちた場合でも、配置安定後に速やかに再報告する。
+                [250, 750].forEach(function(ms) {
+                  setTimeout(function() {
+                    if (!pipActive) reportState(false);
+                  }, ms);
+                });
               }
             } catch (e) {}
           };
@@ -430,6 +529,7 @@ internal object MediaBridge {
                 userRequestedPauseUntil = Date.now() + 5000;
                 el.pause();
                 stopPolling();
+                hadMediaInFrame = false;
                 lastSig = 'none';
                 if (window.ArchMediaBridge) window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0);
                 return;

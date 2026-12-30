@@ -187,7 +187,7 @@ class WebScriptTest {
         fail("Activity state timed out")
     }
 
-    private fun videoInPip(): MainActivity {
+    private fun startMainActivityWithPlayingVideo(): MainActivity {
         val context = instrumentation.targetContext
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         val activity = instrumentation.startActivitySync(
@@ -218,6 +218,11 @@ class WebScriptTest {
         await("clip.currentTime>0 && !clip.paused")
         awaitMain { activity.webViewManager.canEnterPip() }
         awaitMain { activity.buildPipParams().sourceRectHint?.let { it.width() > 0 && it.height() in 1 until view.height } == true }
+        return activity
+    }
+
+    private fun videoInPip(): MainActivity {
+        val activity = startMainActivityWithPlayingVideo()
         var fullWidth = 0
         var fullHeight = 0
         instrumentation.runOnMainSync {
@@ -235,6 +240,94 @@ class WebScriptTest {
             assertEquals(parent.height / 2f, view.y + view.height * view.scaleY / 2f, 1f)
         }
         return activity
+    }
+
+    @Test
+    fun mediaBridge_prefersVisibleVideoOverHiddenAndIgnoresEmptyIframe() {
+        val activity = startMainActivityWithPlayingVideo()
+        // 先頭にオフスクリーンの再生中動画、および非表示動画を含む iframe を追加しても PiP 適格を維持する。
+        js("""
+            const hidden=document.createElement('video');
+            hidden.id='hiddenClip';
+            hidden.muted=true;
+            hidden.playsInline=true;
+            hidden.style.cssText='position:fixed;top:200vh;width:160px;height:90px';
+            hidden.srcObject=clip.srcObject;
+            document.body.insertBefore(hidden, clip);
+            hidden.play();
+
+            const frame=document.createElement('iframe');
+            frame.id='adFrame';
+            frame.srcdoc='<!doctype html><body><video muted playsinline style="width:10px;height:10px"></video></body>';
+            document.body.appendChild(frame);
+        """)
+        await("!!document.getElementById('adFrame') && !hiddenClip.paused")
+        js("window.__archForceReportMedia()")
+        SystemClock.sleep(300)
+        awaitMain { activity.webViewManager.canEnterPip() }
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            instrumentation.runOnMainSync {
+                assertTrue(activity.buildPipParams().isAutoEnterEnabled)
+            }
+        }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun pipRecoversAfterTabSwitchAndCommandBar() {
+        val activity = startMainActivityWithPlayingVideo()
+        lateinit var videoTab: TabData
+        instrumentation.runOnMainSync {
+            videoTab = activity.space.activeTab()!!
+            assertTrue(activity.buildPipParams().isAutoEnterEnabled)
+            activity.showCommandBar(autoFocus = false)
+            assertFalse(activity.webViewManager.canEnterPip())
+            assertFalse(activity.buildPipParams().isAutoEnterEnabled)
+            activity.hideCommandBar()
+        }
+        awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+
+        // 別タブへ移って別メディアを再生・停止し、動画タブへ戻っても PiP 可否と自動移行が回復する。
+        instrumentation.runOnMainSync {
+            val other = TabData(activity.state.newId(), "https://fixture.invalid/other", "Other")
+            activity.space.tabs += other
+            activity.selectTab(other)
+        }
+        awaitMain { !activity.webViewManager.canEnterPip() && !activity.buildPipParams().isAutoEnterEnabled }
+        instrumentation.runOnMainSync {
+            activity.selectTab(videoTab)
+            view = activity.webView
+        }
+        awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+        instrumentation.runOnMainSync { assertTrue(activity.enterPipModeIfVideoPlaying()) }
+        awaitMain { activity.isInPictureInPictureMode }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun pipReentersRepeatedlyViaHomeKey() {
+        val activity = startMainActivityWithPlayingVideo()
+        val context = instrumentation.targetContext
+        val bringToFront = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        repeat(3) { round ->
+            awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+            if (round == 2) {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } else {
+                instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
+            }
+            awaitMain { activity.isInPictureInPictureMode }
+            await("document.documentElement.classList.contains('arch-pip-active')")
+            context.startActivity(bringToFront)
+            awaitMain { !activity.isInPictureInPictureMode && activity.webView.isShown }
+            await("!document.documentElement.classList.contains('arch-pip-active') && !clip.paused")
+            // OS の PiP 解除アニメーション (exiting-pip) 完了を待ってから次の離脱を行う。
+            SystemClock.sleep(800)
+        }
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 33)

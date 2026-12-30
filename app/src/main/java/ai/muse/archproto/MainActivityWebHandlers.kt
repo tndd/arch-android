@@ -376,6 +376,7 @@ internal fun MainActivity.enterFullscreenVideo(view: View, callback: WebChromeCl
     view.elevation = dpF(30)
     root.addView(view, FrameLayout.LayoutParams(-1, -1))
     setImmersiveSystemBars(hidden = true)
+    updatePipParams()
 }
 
 internal fun MainActivity.exitFullscreenVideo() {
@@ -385,6 +386,7 @@ internal fun MainActivity.exitFullscreenVideo() {
     fullscreenCallback?.onCustomViewHidden()
     fullscreenCallback = null
     setImmersiveSystemBars(hidden = false)
+    updatePipParams()
 }
 
 private fun MainActivity.setImmersiveSystemBars(hidden: Boolean) {

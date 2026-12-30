@@ -85,6 +85,7 @@ internal class WebViewPoolManager(
             activity.runOnUiThread {
                 if (activeMediaTabId != tabId || activity.isInPictureInPictureMode) return@runOnUiThread
                 val view = pool[tabId] ?: return@runOnUiThread
+                if ((view as? ArchWebView)?.isPipTransformed == true) return@runOnUiThread
                 if (activeVideoWidth <= 0 || !view.isShown || !listOf(left, top, right, bottom).all { it.isFinite() }) return@runOnUiThread
                 val rect = Rect(
                     (left * view.width).toInt(), (top * view.height).toInt(),
@@ -125,6 +126,14 @@ internal class WebViewPoolManager(
                     return@runOnUiThread
                 }
                 if (hasMedia && playing) {
+                    val displayId = activity.state.activeDisplayTabId()
+                    val visibleVideoAlreadyPlaying = displayId != null &&
+                        displayId != tabId &&
+                        activeMediaTabId == displayId &&
+                        activeMediaPlaying &&
+                        activeVideoWidth > 0 &&
+                        activeVideoHeight > 0
+                    if (visibleVideoAlreadyPlaying) return@runOnUiThread
                     if (activeMediaTabId != tabId || videoWidth == 0) videoBounds = null
                     activeMediaTabId = tabId
                     activeMediaPlaying = true
@@ -287,6 +296,42 @@ internal class WebViewPoolManager(
         )
     }
 
+    fun preparePipEnter() {
+        val targetWv = pool[activeMediaTabId]
+            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        targetWv?.evaluateJavascript(
+            "window.__archPreparePipEnter && window.__archPreparePipEnter();",
+            null
+        )
+    }
+
+    fun syncActiveTabPipState(forceReportMedia: Boolean = false) {
+        activity.updatePipParams()
+        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return
+        if (activity.commandBarVisible || activity.isInPictureInPictureMode) return
+        val activeId = activity.state.activeDisplayTabId() ?: return
+        val targetWv = pool[activeId] ?: return
+        val needsReport = forceReportMedia ||
+            activeMediaTabId != activeId ||
+            !activeMediaPlaying ||
+            activeVideoWidth <= 0 ||
+            activeVideoHeight <= 0
+        if (needsReport) {
+            targetWv.evaluateJavascript(
+                "window.__archForceReportMedia && window.__archForceReportMedia();",
+                null
+            )
+        }
+    }
+
+    fun pipDebugState(): String {
+        val activeId = if (activity.isStateInitialized()) activity.state.activeDisplayTabId() else null
+        val bgEnabled = activity.isStateInitialized() && activity.state.backgroundPlayback
+        return "bg=$bgEnabled cmdBar=${activity.commandBarVisible} displayId=$activeId " +
+            "mediaId=$activeMediaTabId playing=$activeMediaPlaying video=${activeVideoWidth}x${activeVideoHeight} " +
+            "bounds=${videoBounds != null}"
+    }
+
     fun shouldKeepPlaying(wv: WebView): Boolean {
         val id = pool.entries.firstOrNull { it.value === wv }?.key
         return activity.isStateInitialized() &&
@@ -332,6 +377,7 @@ internal class WebViewPoolManager(
         if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
+        syncActiveTabPipState(forceReportMedia = true)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -669,7 +715,7 @@ internal class WebViewPoolManager(
             activity.space.activeTabId = newTab.id
             if (activity.isReaderModeShown()) activity.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
-            activity.hideCommandBar()
+            activity.hideCommandBar(syncPip = false)
             val childWv = acquire(newTab.id)
             val prev = if (activity.isWebViewInitialized()) activity.webView else null
             if (prev != null && prev !== childWv) {
@@ -686,6 +732,7 @@ internal class WebViewPoolManager(
             resultMsg.sendToTarget()
             activity.saveState()
             activity.refreshSidebarDynamic()
+            syncActiveTabPipState(forceReportMedia = false)
             return true
         }
 
@@ -780,7 +827,7 @@ internal class WebViewPoolManager(
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         if (activity.isNavGestureControllerInitialized()) activity.navGestureController.cleanupImmediate()
-        activity.hideCommandBar()
+        activity.hideCommandBar(syncPip = false)
         val alreadyPooled = pool.containsKey(tabId)
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
         val target = acquire(tabId)
@@ -808,6 +855,7 @@ internal class WebViewPoolManager(
             if (quietInitialLoad) suppressHistoryTabs += tabId
             target.loadUrl(url)
         }
+        syncActiveTabPipState(forceReportMedia = false)
     }
 
     /** Switch visible WebView to a persistent global Favorite tab without disturbing space tabs. */
