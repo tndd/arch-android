@@ -15,7 +15,7 @@ class WebScriptTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var view: WebView
 
-    private fun page(body: String) {
+    private fun page(body: String, baseUrl: String = "https://fixture.invalid/") {
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -26,7 +26,7 @@ class WebScriptTest {
             view.settings.blockNetworkLoads = true
             view.settings.mediaPlaybackRequiresUserGesture = false
             activity.addContentView(view, ViewGroup.LayoutParams(-1, -1))
-            view.loadDataWithBaseURL("https://fixture.invalid/", """
+            view.loadDataWithBaseURL(baseUrl, """
                 <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
                 <title>Clip - YouTube</title><body>$body<div id="ready">Visible</div></body>
             """.trimIndent(), "text/html", "UTF-8", null)
@@ -128,6 +128,42 @@ class WebScriptTest {
         await("!clip.paused && reports.some(r=>r[0] && r[1])")
         js("reports.length=0; clip.pause()")
         await("clip.paused && reports.some(r=>r[0] && !r[1])")
+    }
+
+    @Test
+    fun shortsPip_requiresVisibleMainPlayerOnShortsPage() {
+        page("""
+            <style>body{margin:0} video{width:100vw;height:90vh}</style>
+            <video id="clip" muted playsinline disablepictureinpicture></video>
+            <script>
+              window.reports=[];
+              window.ArchMediaBridge={onMediaState(...state){reports.push(state)}};
+              const canvas=document.createElement('canvas');
+              canvas.width=180;canvas.height=320;
+              const ctx=canvas.getContext('2d');
+              clip.srcObject=canvas.captureStream(10);
+              setInterval(()=>ctx.fillRect(0,0,180,320),100);
+            </script>
+        """, "https://m.youtube.com/")
+        js(MediaBridge.script)
+        js("clip.play()")
+        await("clip.currentTime>0 && reports.length>0")
+        fun checkWidth(expected: Int, change: String) {
+            assertEquals(change, expected.toString(),
+                js("$change; window.__archForceReportMedia(); reports[reports.length-1][7]"))
+        }
+        checkWidth(0, "clip.muted=false")
+        checkWidth(180, "history.pushState({},'', '/shorts/example')")
+        checkWidth(180, "clip.muted=true")
+        checkWidth(0, "clip.style.opacity='0'")
+        checkWidth(0, "clip.style.cssText='transform:translateY(110vh)'")
+        checkWidth(0, "clip.style.cssText='height:20vh;margin-top:40vh'")
+        checkWidth(180, "clip.style.cssText=''")
+        checkWidth(0, "clip.pause()")
+        js("clip.play()")
+        await("!clip.paused && clip.readyState>=2")
+        checkWidth(180, "history.replaceState({},'', '/shorts/next')")
+        checkWidth(0, "history.pushState({},'', '/watch?v=example')")
     }
 
     @Test

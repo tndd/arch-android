@@ -231,13 +231,24 @@ internal object MediaBridge {
             // 一時停止中も PiP の縦横比を維持する。再生可否は playing で別に判定する。
             if (pipActive && el && el === pipTargetEl && el.videoWidth && el.videoHeight) return true;
             if (!el || el.tagName !== 'VIDEO' || el.paused || el.ended || el.readyState < 2 ||
-                !el.videoWidth || !el.videoHeight || el.disablePictureInPicture) return false;
-            if ((el.muted || el.volume === 0) && userVideo !== el &&
-                !(document.fullscreenElement && document.fullscreenElement.contains(el))) return false;
+                !el.videoWidth || !el.videoHeight) return false;
             var r = el.getBoundingClientRect();
             var w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
             var h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
             if (w < 48 || h < 48 || w*h < Math.min(r.width*r.height, innerWidth*innerHeight)*0.5) return false;
+            // Shorts のメイン動画は消音で始まり、ブラウザ標準の PiP も無効化される。
+            // Arch の小窓は Activity を縮小するため、視聴ページ中央の大きな動画だけ許可する。
+            // 同一ページ内の遷移でも一覧に戻れば通常の制限を適用する。
+            var mainShort = isTopFrame && /^(?:(?:m|www)\.)?youtube\.com$/i.test(location.hostname) &&
+                /^\/shorts(?:\/|$)/.test(location.pathname) &&
+                h >= innerHeight * 0.5 && w >= Math.min(innerWidth, innerHeight) * 0.25 &&
+                r.left <= innerWidth / 2 && r.right >= innerWidth / 2 &&
+                r.top <= innerHeight / 2 && r.bottom >= innerHeight / 2;
+            if (!mainShort) {
+              if (el.disablePictureInPicture) return false;
+              if ((el.muted || el.volume === 0) && userVideo !== el &&
+                  !(document.fullscreenElement && document.fullscreenElement.contains(el))) return false;
+            }
             for (var node = el; node; node = node.parentElement) {
               var style = getComputedStyle(node);
               if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
