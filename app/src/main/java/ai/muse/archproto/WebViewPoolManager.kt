@@ -2,8 +2,6 @@ package ai.muse.archproto
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -48,21 +46,11 @@ internal class WebViewPoolManager(
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
-    private var activeMediaTabId: Long = -1L
-    private data class PipTarget(val tabId: Long, val view: WebView, val mediaId: String)
-    private var pipTarget: PipTarget? = null
-    private var guardedView: WebView? = null
-    private var activeMediaId = ""
-    private var activeMediaPlaying: Boolean = false
-    private var activeMediaLastPlayMs: Long = 0L
-    private var videoBounds: Rect? = null
-    private var activeVideoWidth: Int = 0
-    private var activeVideoHeight: Int = 0
-    private var lastMediaTitle: String = ""
-    private var lastMediaArtist: String = ""
-    private var lastMediaArtwork: String = ""
-    private var lastMediaPosMs: Long = 0L
-    private var lastMediaDurMs: Long = 0L
+    internal val pipMedia = PipMediaController(
+        activity = activity,
+        poolProvider = { pool },
+        pauseAllWebViewsAndTimers = ::pauseAllWebViewsAndTimers
+    )
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -83,162 +71,18 @@ internal class WebViewPoolManager(
         }
     }
 
-    private inner class MediaJsBridge(private val tabId: Long, private val owner: WebView) {
-        @JavascriptInterface
-        fun onVideoBounds(left: Double, top: Double, right: Double, bottom: Double) {
-            activity.runOnUiThread {
-                if (activeMediaTabId != tabId || activity.isInPictureInPictureMode) return@runOnUiThread
-                val view = pool[tabId]?.takeIf { it === owner } ?: return@runOnUiThread
-                if ((view as? ArchWebView)?.isPipTransformed == true) return@runOnUiThread
-                if (activeVideoWidth <= 0 || !view.isShown || !listOf(left, top, right, bottom).all { it.isFinite() }) return@runOnUiThread
-                val rect = Rect(
-                    (left * view.width).toInt(), (top * view.height).toInt(),
-                    (right * view.width).toInt(), (bottom * view.height).toInt()
-                )
-                if (!rect.intersect(0, 0, view.width, view.height)) return@runOnUiThread
-                // レターボックスを除いて PiP の縦横比に揃える。
-                val (w, h) = activeVideoAspectRatioPair()
-                val width = minOf(rect.width(), rect.height() * w / h)
-                val height = minOf(rect.height(), rect.width() * h / w)
-                if (width < 2 || height < 2) return@runOnUiThread
-                rect.inset((rect.width() - width) / 2, (rect.height() - height) / 2)
-                val location = IntArray(2)
-                view.getLocationInWindow(location)
-                rect.offset(location[0], location[1])
-                if (rect != videoBounds) {
-                    videoBounds = rect
-                    activity.updatePipParams()
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onMediaState(
-            hasMedia: Boolean,
-            playing: Boolean,
-            title: String,
-            artist: String,
-            artworkUrl: String,
-            posSec: Long,
-            durSec: Long,
-            videoWidth: Int,
-            videoHeight: Int,
-            mediaId: String
-        ) {
-            activity.runOnUiThread {
-                if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) {
-                    if (activeMediaTabId == tabId) stopBackgroundMedia()
-                    return@runOnUiThread
-                }
-                if (pool[tabId] !== owner) return@runOnUiThread
-                // 他のフレームの停止や広告の再生で、表示中の主動画を上書きしない。
-                if (activeMediaTabId == tabId && mediaId != activeMediaId) {
-                    if (!playing || !hasMedia) return@runOnUiThread
-                    if (mediaId.startsWith("child:") && activeMediaId.startsWith("top:") &&
-                        activeMediaPlaying && activeVideoWidth > 0) return@runOnUiThread
-                }
-                if (hasMedia && playing) {
-                    val displayId = activity.state.activeDisplayTabId()
-                    val visibleVideoAlreadyPlaying = displayId != null &&
-                        displayId != tabId &&
-                        activeMediaTabId == displayId &&
-                        activeMediaPlaying &&
-                        activeVideoWidth > 0 &&
-                        activeVideoHeight > 0
-                    if (visibleVideoAlreadyPlaying) return@runOnUiThread
-                    if (activeMediaId != mediaId || videoWidth == 0) videoBounds = null
-                    if (activeMediaTabId != tabId) clearBackgroundGuard()
-                    activeMediaId = mediaId
-                    activeMediaTabId = tabId
-                    activeMediaPlaying = true
-                    activeMediaLastPlayMs = System.currentTimeMillis()
-                    activeVideoWidth = videoWidth
-                    activeVideoHeight = videoHeight
-                    lastMediaTitle = title
-                    lastMediaArtist = artist
-                    lastMediaArtwork = artworkUrl
-                    lastMediaPosMs = posSec * 1000L
-                    lastMediaDurMs = durSec * 1000L
-                    activity.ensureNotificationPermissionForMedia()
-                    MediaPlaybackService.update(
-                        activity,
-                        title = title,
-                        artist = artist,
-                        artworkUrl = artworkUrl,
-                        playing = true,
-                        positionMs = lastMediaPosMs,
-                        durationMs = lastMediaDurMs
-                    )
-                    activity.updatePipParams()
-                } else if (activeMediaTabId == tabId) {
-                    if (hasMedia) {
-                        activeMediaPlaying = false
-                        activeVideoWidth = videoWidth
-                        activeVideoHeight = videoHeight
-                        lastMediaTitle = title
-                        lastMediaArtist = artist
-                        lastMediaArtwork = artworkUrl
-                        lastMediaPosMs = posSec * 1000L
-                        lastMediaDurMs = durSec * 1000L
-                        MediaPlaybackService.update(
-                            activity,
-                            title = title,
-                            artist = artist,
-                            artworkUrl = artworkUrl,
-                            playing = false,
-                            positionMs = lastMediaPosMs,
-                            durationMs = lastMediaDurMs
-                        )
-                        activity.updatePipParams()
-                    } else {
-                        stopBackgroundMedia()
-                    }
-                }
-            }
+    private fun pauseAllWebViewsAndTimers() {
+        for (wv in pool.values) wv.onPause()
+        if (activity.isWebViewInitialized()) {
+            activity.webView.pauseTimers()
+        } else {
+            pool.values.firstOrNull()?.pauseTimers()
         }
     }
 
-    private fun clearBackgroundGuard() {
-        val view = guardedView ?: return
-        guardedView = null
-        if (view in pool.values) {
-            view.evaluateJavascript("window.__archSetAppBackgrounded?.(false)", null)
-        }
-    }
+    fun stopBackgroundMedia() = pipMedia.stopBackgroundMedia()
 
-    fun stopBackgroundMedia() {
-        clearBackgroundGuard()
-        videoBounds = null
-        activeMediaTabId = -1L
-        activeMediaId = ""
-        activeMediaPlaying = false
-        activeMediaLastPlayMs = 0L
-        activeVideoWidth = 0
-        activeVideoHeight = 0
-        MediaPlaybackService.stop(activity)
-        activity.updatePipParams()
-    }
-
-    fun repostMediaNotificationIfActive() {
-        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return
-        if (activeMediaTabId != -1L && (activeMediaPlaying || lastMediaTitle.isNotBlank())) {
-            MediaPlaybackService.update(
-                activity,
-                title = lastMediaTitle,
-                artist = lastMediaArtist,
-                artworkUrl = lastMediaArtwork,
-                playing = activeMediaPlaying,
-                positionMs = lastMediaPosMs,
-                durationMs = lastMediaDurMs
-            )
-        }
-        val targetWv = pool[activeMediaTabId]
-            ?: if (activity.isWebViewInitialized()) activity.webView else null
-        targetWv?.evaluateJavascript(
-            "window.__archForceReportMedia && window.__archForceReportMedia();",
-            null
-        )
-    }
+    fun repostMediaNotificationIfActive() = pipMedia.repostMediaNotificationIfActive()
 
     fun applyBackgroundPlaybackSetting(enabled: Boolean) {
         for ((id, wv) in pool) {
@@ -246,7 +90,7 @@ internal class WebViewPoolManager(
             syncDocumentStartMediaScript(id, wv, enabled)
         }
         if (!enabled) {
-            stopBackgroundMedia()
+            pipMedia.stopBackgroundMedia()
         } else {
             activity.updatePipParams()
         }
@@ -270,122 +114,45 @@ internal class WebViewPoolManager(
         }
     }
 
-    fun dispatchMediaCommand(cmd: String) {
-        val safeCmd = when {
-            cmd in setOf("play", "pause", "toggle", "stop", "prev", "next") -> cmd
-            cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
-            else -> return
-        }
-        val targetWv = pipTarget?.view ?: pool[activeMediaTabId]
-            ?: if (activity.isWebViewInitialized()) activity.webView else null
-        targetWv?.evaluateJavascript(
-            "window.__archMediaControl && window.__archMediaControl('$safeCmd');",
-            null
-        )
-        if (safeCmd == "stop") stopBackgroundMedia()
-    }
+    fun dispatchMediaCommand(cmd: String) = pipMedia.dispatchMediaCommand(cmd)
 
-    private fun isWithinMediaGraceWindow(): Boolean =
-        activeMediaLastPlayMs > 0L && (System.currentTimeMillis() - activeMediaLastPlayMs) < 15_000L
+    fun isBackgroundMediaPlaying(): Boolean = pipMedia.isBackgroundMediaPlaying()
 
-    fun isBackgroundMediaPlaying(): Boolean =
-        activity.isStateInitialized() &&
-            activity.state.backgroundPlayback &&
-            activeMediaTabId != -1L &&
-            (activeMediaPlaying || isWithinMediaGraceWindow())
+    fun canEnterPip(): Boolean = pipMedia.canEnterPip()
 
-    fun canEnterPip(): Boolean {
-        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return false
-        if (activity.commandBarVisible) return false
-        val activeId = activity.state.activeDisplayTabId() ?: return false
-        return activeMediaTabId == activeId &&
-            activeMediaPlaying &&
-            activeVideoWidth > 0 &&
-            activeVideoHeight > 0
-    }
+    fun isActiveMediaPlayingNow(): Boolean = pipMedia.isActiveMediaPlayingNow()
 
-    fun isActiveMediaPlayingNow(): Boolean = activeMediaPlaying
+    fun pipSourceRect() = pipMedia.pipSourceRect()
 
-    fun pipSourceRect(): Rect? = videoBounds?.takeIf { canEnterPip() }
+    fun activeVideoAspectRatioPair(): Pair<Int, Int> = pipMedia.activeVideoAspectRatioPair()
 
-    fun activeVideoAspectRatioPair(): Pair<Int, Int> =
-        MediaPipAspectRatio.clampRationalPair(activeVideoWidth, activeVideoHeight)
+    fun pipStopAction(): (() -> Unit)? = pipMedia.pipStopAction()
 
-    private fun currentPipTarget(): PipTarget? {
-        if (!canEnterPip()) return null
-        return PipTarget(activeMediaTabId, pool[activeMediaTabId] ?: return null, activeMediaId)
-    }
+    fun preparePipEnter() = pipMedia.preparePipEnter()
 
-    // OS の終了通知はレイアウト解除の後にも届く。開始時の動画だけを停止する。
-    fun pipStopAction(): (() -> Unit)? {
-        val target = pipTarget ?: currentPipTarget() ?: return null
-        return {
-            if (pool[target.tabId] === target.view) {
-                val id = org.json.JSONObject.quote(target.mediaId)
-                target.view.evaluateJavascript("window.__archMediaControl?.('stop', $id)", null)
-                if (activeMediaTabId == target.tabId && activeMediaId == target.mediaId) {
-                    stopBackgroundMedia()
-                }
-            }
-        }
-    }
+    fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) =
+        pipMedia.setPipVideoPresentation(enabled, restoringAfterStop)
 
-    fun preparePipEnter() {
-        val target = currentPipTarget() ?: return
-        pipTarget = target
-        target.view.evaluateJavascript("window.__archPreparePipEnter?.()", null)
-    }
+    fun syncActiveTabPipState(forceReportMedia: Boolean = false) =
+        pipMedia.syncActiveTabPipState(forceReportMedia)
 
-    fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) {
-        // OS の自動移行は preparePipEnter を通らない。解除時には再選択しない。
-        val target = pipTarget ?: (if (enabled) currentPipTarget() else null) ?: return
-        pipTarget = if (enabled) target else null
-        if (pool[target.tabId] !== target.view) return
-        val id = org.json.JSONObject.quote(target.mediaId)
-        val script = "window.__archSetPipMode?.($enabled, $id)"
-        val view = target.view
-        if (view is ArchWebView && !enabled && restoringAfterStop) {
-            view.restoreAfterPipDismiss(script)
-        } else {
-            if (enabled) (view as? ArchWebView)?.cancelPipRestore()
-            view.evaluateJavascript(script, null)
-        }
-    }
+    fun pipDebugState(): String = pipMedia.pipDebugState()
 
-    fun syncActiveTabPipState(forceReportMedia: Boolean = false) {
-        activity.updatePipParams()
-        if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return
-        if (activity.commandBarVisible || activity.isInPictureInPictureMode) return
-        val activeId = activity.state.activeDisplayTabId() ?: return
-        val targetWv = pool[activeId] ?: return
-        val needsReport = forceReportMedia ||
-            activeMediaTabId != activeId ||
-            !activeMediaPlaying ||
-            activeVideoWidth <= 0 ||
-            activeVideoHeight <= 0
-        if (needsReport) {
-            targetWv.evaluateJavascript(
-                "window.__archForceReportMedia && window.__archForceReportMedia();",
-                null
-            )
-        }
-    }
+    fun shouldKeepPlaying(wv: WebView): Boolean = pipMedia.shouldKeepPlaying(wv)
 
-    fun pipDebugState(): String {
-        val activeId = if (activity.isStateInitialized()) activity.state.activeDisplayTabId() else null
-        val bgEnabled = activity.isStateInitialized() && activity.state.backgroundPlayback
-        return "bg=$bgEnabled cmdBar=${activity.commandBarVisible} displayId=$activeId " +
-            "mediaId=$activeMediaTabId playing=$activeMediaPlaying video=${activeVideoWidth}x${activeVideoHeight} " +
-            "bounds=${videoBounds != null}"
-    }
+    fun onActivityStart() = pipMedia.onActivityStart()
 
-    fun shouldKeepPlaying(wv: WebView): Boolean {
-        val id = pool.entries.firstOrNull { it.value === wv }?.key
-        return activity.isStateInitialized() &&
-            activity.state.backgroundPlayback &&
-            id == activeMediaTabId &&
-            (activeMediaPlaying || isWithinMediaGraceWindow())
-    }
+    fun onActivityStop(isChangingConfigurations: Boolean) =
+        pipMedia.onActivityStop(isChangingConfigurations)
+
+    fun onPipModeChanged(isInPip: Boolean, isChangingConfigurations: Boolean, hasFullscreenView: Boolean) =
+        pipMedia.onPipModeChanged(isInPip, isChangingConfigurations, hasFullscreenView)
+
+    fun detachStopOnPipDismiss(): (() -> Unit)? = pipMedia.detachStopOnPipDismiss()
+
+    fun restoreStopOnPipDismiss(action: (() -> Unit)?) = pipMedia.restoreStopOnPipDismiss(action)
+
+    fun invokeStopOnPipDismiss() = pipMedia.invokeStopOnPipDismiss()
 
     fun onActivityPause() {
         // 更新やプロセス終了に備え、全タブ共通の Cookie を UI スレッド外で保存する。
@@ -394,17 +161,11 @@ internal class WebViewPoolManager(
             ForkJoinPool.commonPool().execute { cookies.flush() }
         }
         val inPip = activity.isInPictureInPictureMode
-        val keepBgMedia = isBackgroundMediaPlaying() || inPip
-        if (keepBgMedia && activeMediaTabId != -1L) {
-            guardedView = pool[activeMediaTabId]
-            guardedView?.evaluateJavascript(
-                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(true);",
-                null
-            )
-        }
+        val keepBgMedia = pipMedia.onActivityPause()
+        val activeMediaId = pipMedia.activeMediaTabId
         for ((id, wv) in pool) {
             val isVisiblePipTarget = inPip && activity.isWebViewInitialized() && wv === activity.webView
-            if ((!keepBgMedia || id != activeMediaTabId) && !isVisiblePipTarget) {
+            if ((!keepBgMedia || id != activeMediaId) && !isVisiblePipTarget) {
                 wv.onPause()
             }
         }
@@ -414,27 +175,26 @@ internal class WebViewPoolManager(
     }
 
     fun onActivityResume() {
+        pipMedia.onActivityResume()
         if (!activity.isWebViewInitialized()) return
         activity.webView.resumeTimers()
-        clearBackgroundGuard()
         if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
-        syncActiveTabPipState(forceReportMedia = true)
+        pipMedia.syncActiveTabPipState(forceReportMedia = true)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
-        val wv = ArchWebView(activity) {
-            activity.isStateInitialized() &&
-                activity.state.backgroundPlayback &&
-                activeMediaTabId == tabId &&
-                (activeMediaPlaying || isWithinMediaGraceWindow())
-        }.apply {
+        val wv = ArchWebView(
+            context = activity,
+            isActivityStopped = { pipMedia.lifecycle.isStopped },
+            shouldKeepVisibleInBackground = { pipMedia.shouldKeepVisibleInBackground(tabId) }
+        ).apply {
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            addJavascriptInterface(MediaJsBridge(tabId, this), MediaBridge.JS_INTERFACE_NAME)
+            addJavascriptInterface(pipMedia.createJsBridge(tabId, this), MediaBridge.JS_INTERFACE_NAME)
             addJavascriptInterface(DownloadJsBridge(), "ArchDownloadBridge")
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -542,13 +302,7 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            if (pipTarget?.view === view) pipTarget = null
-            if (activeMediaTabId == tabId) {
-                videoBounds = null
-                activeVideoWidth = 0
-                activeVideoHeight = 0
-                activity.updatePipParams()
-            }
+            pipMedia.onTabPageStarted(tabId, view)
             if (activity.isNavGestureControllerInitialized()) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
             }
@@ -621,9 +375,8 @@ internal class WebViewPoolManager(
             view: WebView,
             detail: RenderProcessGoneDetail
         ): Boolean {
-            if (pipTarget?.view === view) pipTarget = null
-            if (guardedView === view) guardedView = null
-            if (activeMediaTabId == tabId) stopBackgroundMedia()
+            pipMedia.onWebViewDisposed(tabId, view)
+            mediaDocStartScripts.remove(tabId)?.remove()
             pool.remove(tabId)
             suppressHistoryTabs.remove(tabId)
             container.removeView(view)
@@ -826,8 +579,7 @@ internal class WebViewPoolManager(
     private fun evictOld(keepId: Long) {
         while (pool.size > maxPooledWebViews) {
             val oldest = pool.entries.firstOrNull {
-                it.key != keepId && it.key != pipTarget?.tabId &&
-                    !(activity.state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
+                it.key != keepId && !pipMedia.isProtectedFromEviction(it.key)
             } ?: break
             pool.remove(oldest.key)
             container.removeView(oldest.value)
@@ -837,25 +589,28 @@ internal class WebViewPoolManager(
     }
 
     fun destroy(tabId: Long) {
-        if (pipTarget?.tabId == tabId) pipTarget = null
-        if (activeMediaTabId == tabId) stopBackgroundMedia()
         if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
         mediaDocStartScripts.remove(tabId)?.remove()
-        val wv = pool.remove(tabId) ?: return
-        suppressHistoryTabs.remove(tabId)
-        container.removeView(wv)
-        wv.onPause()
-        wv.destroy()
+        val wv = pool.remove(tabId)
+        if (wv != null) {
+            pipMedia.onWebViewDisposed(tabId, wv)
+            suppressHistoryTabs.remove(tabId)
+            container.removeView(wv)
+            wv.onPause()
+            wv.destroy()
+        } else if (pipMedia.activeMediaTabId == tabId) {
+            pipMedia.stopBackgroundMedia()
+        }
     }
 
     fun destroyAll() {
-        pipTarget = null
-        guardedView = null
+        pipMedia.onDestroyAll()
         for (handler in mediaDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
         mediaDocStartScripts.clear()
         for (wv in pool.values) {
+            (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)
             wv.destroy()
         }

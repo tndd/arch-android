@@ -184,8 +184,6 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
-    private var stopped = false
-    private var stopOnPipDismiss: (() -> Unit)? = null
     private var lastAutoEnterEnabled = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
@@ -333,13 +331,11 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                val stop = stopOnPipDismiss
-                stopOnPipDismiss = null
-                if (!moveTaskToBack(true)) stopOnPipDismiss = stop
+                val stop = webViewManager.detachStopOnPipDismiss()
+                if (!moveTaskToBack(true)) webViewManager.restoreStopOnPipDismiss(stop)
             }
             "pipClose" -> if (isInPictureInPictureMode) {
-                stopOnPipDismiss?.invoke()
-                stopOnPipDismiss = null
+                webViewManager.invokeStopOnPipDismiss()
                 finish()
             }
             else -> webViewManager.dispatchMediaCommand(cmd)
@@ -611,27 +607,16 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        stopped = false
+        if (::webViewManager.isInitialized) webViewManager.onActivityStart()
     }
 
     override fun onStop() {
         super.onStop()
-        stopped = true
-        stopDismissedPip()
-    }
-
-    // システムの × が setCloseAction を経由せず直接小窓を閉じる端末もある。
-    // 停止と PiP 離脱の両方を確認する。画面消灯や最大化だけでは止めない。
-    private fun stopDismissedPip() {
-        if (stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
-            stopOnPipDismiss?.invoke()
-            stopOnPipDismiss = null
-        }
+        if (::webViewManager.isInitialized) webViewManager.onActivityStop(isChangingConfigurations)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!isInPictureInPictureMode) stopOnPipDismiss = null
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         runAutoCloseTabs()
@@ -676,7 +661,8 @@ class MainActivity : Activity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!uiReady) return
-        Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$stopped")
+        val isStopped = ::webViewManager.isInitialized && webViewManager.pipMedia.lifecycle.isStopped
+        Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$isStopped")
         if (isInPictureInPictureMode) {
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
             dismissActiveSheet()
@@ -686,21 +672,27 @@ class MainActivity : Activity() {
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.GONE
             if (isWebContainerInitialized()) webContainer.setPadding(0, 0, 0, 0)
             if (::webViewManager.isInitialized) {
-                if (fullscreenView == null) webViewManager.setPipVideoPresentation(true)
-                stopOnPipDismiss = webViewManager.pipStopAction()
+                webViewManager.onPipModeChanged(
+                    isInPip = true,
+                    isChangingConfigurations = isChangingConfigurations,
+                    hasFullscreenView = fullscreenView != null
+                )
             }
         } else {
             if (isStateInitialized()) {
                 state.lastPausedAt = System.currentTimeMillis()
             }
             if (::webViewManager.isInitialized) {
-                webViewManager.setPipVideoPresentation(false, restoringAfterStop = stopped)
+                webViewManager.onPipModeChanged(
+                    isInPip = false,
+                    isChangingConfigurations = isChangingConfigurations,
+                    hasFullscreenView = fullscreenView != null
+                )
             }
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
             if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
             if (isWebViewInitialized()) webView.requestLayout()
             applyTwoPaneLayout()
-            stopDismissedPip()
             updatePipParams()
         }
     }
