@@ -130,6 +130,82 @@ class WebScriptTest {
         await("clip.paused && reports.some(r=>r[0] && !r[1])")
     }
 
+    private fun mediaPage() {
+        page("""
+            <video id="first" playsinline style="width:80vw;height:40vh"></video>
+            <video id="second" playsinline style="width:80vw;height:40vh"></video>
+            <script>
+              const canvas=document.createElement('canvas');
+              canvas.width=180;canvas.height=320;
+              const ctx=canvas.getContext('2d');
+              first.srcObject=second.srcObject=canvas.captureStream(10);
+              setInterval(()=>ctx.fillRect(0,0,180,320),80);
+              window.reports=[];
+              window.ArchMediaBridge={onMediaState(...state){reports.push(state)}};
+            </script>
+        """)
+        js(MediaBridge.script)
+        js("first.play()")
+        await("first.currentTime>0 && reports.some(r=>r[7]===180)")
+    }
+
+    @Test
+    fun backgroundResume_cancelsOldVideoOnSwitchAndForeground() {
+        mediaPage()
+        js("""
+            window.oldVideo=first;
+            window.oldPlays=0;
+            const play=oldVideo.play.bind(oldVideo);
+            oldVideo.play=()=>{oldPlays++;return play()};
+            window.__archSetAppBackgrounded(true);
+            first.addEventListener('pause',()=>{
+              oldVideo.remove();
+              second.play();
+              window.__archSetAppBackgrounded(false);
+            },{once:true});
+            first.pause();
+        """)
+        await("second.currentTime>1 && !second.paused")
+        assertEquals("0", js("oldPlays"))
+    }
+
+    @Test
+    fun pipResume_stopsAfterThreeRetries() {
+        mediaPage()
+        js("""
+            window.__archSetPipMode(true);
+            window.resumes=0;
+            first.addEventListener('playing',()=>{
+              resumes++;
+              if(resumes<=3) first.pause();
+            });
+            first.pause();
+        """)
+        await("resumes>=3")
+        // 最長の再試行間隔を過ぎても、新たな再生要求がないことを確認する。
+        SystemClock.sleep(1000)
+        assertEquals("3", js("resumes"))
+        assertEquals("true", js("first.paused"))
+    }
+
+    @Test
+    fun pipEntry_rechecksCandidateAndDoesNotReplaceLostTarget() {
+        mediaPage()
+        assertEquals("false", js("""
+            window.__archPreparePipEnter();
+            first.style.display='none';
+            window.__archSetPipMode(true);
+            document.documentElement.classList.contains('arch-pip-active')
+        """))
+        js("first.style.display='block';second.play()")
+        await("second.currentTime>0")
+        js("window.__archSetPipMode(true)")
+        await("second.classList.contains('arch-pip-video')")
+        js("second.remove()")
+        await("!document.documentElement.classList.contains('arch-pip-active')")
+        assertEquals("false", js("first.classList.contains('arch-pip-video')"))
+    }
+
     @Test
     fun shortsPip_requiresVisibleMainPlayerOnShortsPage() {
         page("""
