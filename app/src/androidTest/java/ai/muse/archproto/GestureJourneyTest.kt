@@ -1544,7 +1544,15 @@ class GestureJourneyTest {
                         views, fixtureTitle, android.view.View.FIND_VIEWS_WITH_TEXT
                     )
                     bounds.setEmpty()
-                    views.firstOrNull()?.getGlobalVisibleRect(bounds)
+                    val title = views.firstOrNull() ?: return@runOnMainSync
+                    if (title.getGlobalVisibleRect(bounds)) {
+                        // 可視範囲はルート基準。UiDevice の画面座標にはウィンドウの位置も含める。
+                        val origin = IntArray(2)
+                        title.rootView.getLocationOnScreen(origin)
+                        bounds.offset(origin[0], origin[1])
+                    } else {
+                        bounds.setEmpty()
+                    }
                 }
                 !bounds.isEmpty
             }
