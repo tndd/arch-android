@@ -90,38 +90,17 @@ internal fun MainActivity.switchSpace(target: SpaceData) {
 }
 
 internal fun MainActivity.promptNewSpace() {
-    var chosenColor = SPACE_COLOR_CHOICES[state.spaces.size % SPACE_COLOR_CHOICES.size]
-    val input = darkDialogInput("スペース名")
-    val colorRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(14), 0, 0)
-    }
-    val dots = mutableListOf<TextView>()
-    SPACE_COLOR_CHOICES.forEach { color ->
-        val dot = TextView(this).apply {
-            text = if (color == chosenColor) "●" else "○"
-            textSize = 24f
-            setTextColor(color)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            setOnClickListener {
-                chosenColor = color
-                dots.forEachIndexed { i, d -> d.text = if (SPACE_COLOR_CHOICES[i] == chosenColor) "●" else "○" }
-            }
-        }
-        dots += dot
-        colorRow.addView(dot)
-    }
-    val body = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(input)
-        addView(colorRow)
-    }
-    showDarkDialog("スペースを追加", body, positiveLabel = "作成") {
-        val name = input.text.toString().trim()
-            .ifEmpty { "Space ${state.spaces.size + 1}" }
-        val fresh = SpaceData(state.newId(), name, chosenColor)
+    val defaultColor = SPACE_COLOR_CHOICES[state.spaces.size % SPACE_COLOR_CHOICES.size]
+    val placeholder = "Space ${state.spaces.size + 1}"
+    showFolderConfigDialog(
+        title = "スペースを追加",
+        placeholderName = placeholder,
+        initialName = "",
+        initialColor = defaultColor,
+        positiveLabel = "作成",
+        colorChoices = SPACE_COLOR_CHOICES
+    ) { name, color ->
+        val fresh = SpaceData(state.newId(), name, color)
         val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
         fresh.tabs += tab
         fresh.activeTabId = tab.id

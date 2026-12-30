@@ -81,7 +81,15 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             setOnClickListener { showOrganizeMenu() }
         }
         header.addView(organizeBtn)
-        header.addView(activity.navButton("›") { hide() })
+        header.addView(TextView(activity).apply {
+            text = "›"
+            contentDescription = "履歴を閉じる"
+            textSize = 30f
+            setTextColor(activity.muted)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(activity.dp(46), activity.dp(46))
+            setOnClickListener { hide() }
+        })
         page.addView(header)
 
         searchRow = LinearLayout(activity).apply {
@@ -132,8 +140,13 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         page.addView(searchRow)
 
         adapter = HistoryAdapter(
-            activity, { url, title -> activity.addTabWithUrl(url, title) },
-            ::restoreArchiveEntry, ::deleteHistoryEntry, ::deleteArchiveEntry, ::showEntryContextMenu
+            activity,
+            { url, title -> activity.addTabWithUrl(url, title) },
+            ::restoreArchiveEntry,
+            ::toggleArchiveHistoryEntry,
+            ::deleteHistoryEntry,
+            ::deleteArchiveEntry,
+            ::showEntryContextMenu
         )
         recycler = RecyclerView(activity).apply {
             layoutManager = LinearLayoutManager(activity)
@@ -339,12 +352,27 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 else -> consumeDown
             }
         }
-        // 行がタップを受け取る場合も、左方向が確定した時点でページ側に引き継ぐ。
+        // 履歴行の上は左スワイプ＝アーカイブを優先し、余白やアーカイブタブではページを閉じる。
         if (target is RecyclerView) {
             target.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
-                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent) = handle(e)
+                private fun touchesSwipeableHistoryRow(rv: RecyclerView, e: MotionEvent): Boolean {
+                    if (mode != HistoryTabMode.HISTORY) return false
+                    val child = rv.findChildViewUnder(e.x, e.y) as? android.view.ViewGroup ?: return false
+                    return child.childCount >= 2 && (child.getChildAt(1) as? HistorySwipeRow)?.swipeEnabled == true
+                }
+
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN && touchesSwipeableHistoryRow(rv, e)) {
+                        swipeMode = HistoryDismissMode.IGNORED
+                        velocity.release()
+                        return false
+                    }
+                    if (swipeMode == HistoryDismissMode.IGNORED) return false
+                    return handle(e)
+                }
+
                 override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) {
-                    handle(e)
+                    if (swipeMode != HistoryDismissMode.IGNORED) handle(e)
                 }
             })
         } else {
@@ -438,6 +466,33 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
     }
 
+    private fun toggleArchiveHistoryEntry(url: String, title: String, time: Long) {
+        val norm = normalizeComparableUrl(url)
+        val existingIdx = activity.state.archive.indexOfFirst {
+            normalizeComparableUrl(it.url) == norm
+        }
+        if (existingIdx >= 0) {
+            val removed = activity.state.archive.removeAt(existingIdx)
+            activity.saveState()
+            refresh()
+            activity.showUndoSnackbar("アーカイブを解除しました") {
+                activity.state.archive.add(existingIdx.coerceIn(0, activity.state.archive.size), removed)
+                activity.saveState()
+                refresh()
+            }
+        } else {
+            val ts = System.currentTimeMillis()
+            activity.state.addArchive(title.ifBlank { url }, url, ts)
+            activity.saveState()
+            refresh()
+            activity.showUndoSnackbar("アーカイブに追加しました") {
+                activity.state.archive.removeAll { it.url == url && it.time == ts }
+                activity.saveState()
+                refresh()
+            }
+        }
+    }
+
     private fun deleteHistoryEntry(url: String, time: Long) {
         val idx = activity.state.history.indexOfFirst { it.url == url && it.time == time }
         if (idx < 0) return
@@ -500,11 +555,13 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val rawRecords = if (isArchive) {
             activity.state.archive.map {
-                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = true)
+                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = true, isArchived = true)
             }
         } else {
+            val archivedUrls = activity.state.archive.mapTo(HashSet()) { normalizeComparableUrl(it.url) }
             activity.state.history.map {
-                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = false)
+                val archived = normalizeComparableUrl(it.url) in archivedUrls
+                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = false, isArchived = archived)
             }
         }
         val favVer: (String) -> Int = { host ->

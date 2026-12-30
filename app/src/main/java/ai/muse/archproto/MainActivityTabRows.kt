@@ -97,7 +97,7 @@ internal fun MainActivity.buildLeftSwipeActions(
     visibility = View.INVISIBLE
     addView(
         swipeActionButton(
-            BookmarkIconView(this@buildLeftSwipeActions, Color.WHITE, isPinned),
+            StockStackIconView(this@buildLeftSwipeActions, Color.WHITE, isPinned),
             roundedSide(pinBlue, 12, 0, 0, 12),
             if (isPinned) MainActivity.SWIPE_DESC_UNSTOCK else MainActivity.SWIPE_DESC_STOCK,
             rightMarginDp = MainActivity.SWIPE_ACTION_GAP_DP,

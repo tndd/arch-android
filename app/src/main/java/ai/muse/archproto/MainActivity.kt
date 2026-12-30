@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     // Fixed semantic text & swipe-action colors (surface/accent colors come from ThemePalette)
     internal val textMain = Color.rgb(0xEC, 0xEE, 0xF6)
     internal val muted = Color.rgb(0xA3, 0xA8, 0xC2)
-    internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
+    internal val archiveRed = Color.rgb(0xE8, 0x5D, 0x3F)
     internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)

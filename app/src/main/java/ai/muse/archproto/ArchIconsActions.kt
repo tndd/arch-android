@@ -46,6 +46,48 @@ internal class ArchiveBoxIconView(
     }
 }
 
+/** Two stacked horizontal bars icon for Stock (outline when unstocked, filled when stocked). */
+internal class StockStackIconView(
+    context: Context,
+    tint: Int = Color.WHITE,
+    initialFilled: Boolean = false
+) : View(context) {
+    var filled: Boolean = initialFilled
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val halfW = 7.6f * s
+        val barH = 4.6f * s
+        val gap = 2.6f * s
+        val r = 1.8f * s
+        val top1 = cy - gap / 2f - barH
+        val top2 = cy + gap / 2f
+        val paint = if (filled) fillPaint else strokePaint
+        canvas.drawRoundRect(cx - halfW, top1, cx + halfW, top1 + barH, r, r, paint)
+        canvas.drawRoundRect(cx - halfW, top2, cx + halfW, top2 + barH, r, r, paint)
+    }
+}
+
 /** SF-Symbols-inspired bookmark icon for Stock (outline when unstocked, filled when stocked). */
 internal class BookmarkIconView(
     context: Context,
