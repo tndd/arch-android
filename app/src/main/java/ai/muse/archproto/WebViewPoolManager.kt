@@ -375,21 +375,15 @@ internal class WebViewPoolManager(
             view: WebView,
             detail: RenderProcessGoneDetail
         ): Boolean {
-            pipMedia.onWebViewDisposed(tabId, view)
-            mediaDocStartScripts.remove(tabId)?.remove()
             pool.remove(tabId)
-            suppressHistoryTabs.remove(tabId)
-            container.removeView(view)
-            try { view.destroy() } catch (_: Exception) {}
+            disposeWebView(tabId, view, clearNavSnapshots = false)
             val isActive = activity.isStateInitialized() && activity.state.activeDisplayTabId() == tabId
             val reloadUrl = if (activity.isStateInitialized()) {
                 activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
             } else null
             if (isActive && !reloadUrl.isNullOrBlank() && !isNewTabUrl(reloadUrl)) {
                 val fresh = acquire(tabId)
-                activity.webView = fresh
-                fresh.visibility = View.VISIBLE
-                fresh.onResume()
+                switchVisibleWebView(fresh)
                 fresh.loadUrl(reloadUrl)
                 Toast.makeText(activity, "ページを復帰しました", Toast.LENGTH_SHORT).show()
             }
@@ -516,17 +510,8 @@ internal class WebViewPoolManager(
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.hideCommandBar(syncPip = false)
             val childWv = acquire(newTab.id)
-            val prev = if (activity.isWebViewInitialized()) activity.webView else null
-            if (prev != null && prev !== childWv) {
-                prev.visibility = View.GONE
-                if (!shouldKeepPlaying(prev)) prev.onPause()
-            }
             activity.resetPullRefreshIndicatorImmediate()
-            activity.webView = childWv
-            childWv.visibility = View.VISIBLE
-            childWv.onResume()
-            childWv.translationX = 0f
-            childWv.alpha = 1f
+            switchVisibleWebView(childWv)
             transport.webView = childWv
             resultMsg.sendToTarget()
             activity.saveState()
@@ -576,30 +561,44 @@ internal class WebViewPoolManager(
         }
     }
 
+    private fun disposeWebView(tabId: Long, wv: WebView, clearNavSnapshots: Boolean) {
+        if (clearNavSnapshots && activity.isNavGestureControllerInitialized()) {
+            activity.navGestureController.clearTab(tabId)
+        }
+        pipMedia.onWebViewDisposed(tabId, wv)
+        mediaDocStartScripts.remove(tabId)?.remove()
+        suppressHistoryTabs.remove(tabId)
+        container.removeView(wv)
+        try {
+            wv.onPause()
+            wv.destroy()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun evictOld(keepId: Long) {
         while (pool.size > maxPooledWebViews) {
             val oldest = pool.entries.firstOrNull {
                 it.key != keepId && !pipMedia.isProtectedFromEviction(it.key)
             } ?: break
             pool.remove(oldest.key)
-            container.removeView(oldest.value)
-            oldest.value.onPause()
-            oldest.value.destroy()
+            disposeWebView(oldest.key, oldest.value, clearNavSnapshots = false)
         }
     }
 
     fun destroy(tabId: Long) {
-        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
-        mediaDocStartScripts.remove(tabId)?.remove()
         val wv = pool.remove(tabId)
         if (wv != null) {
-            pipMedia.onWebViewDisposed(tabId, wv)
+            disposeWebView(tabId, wv, clearNavSnapshots = true)
+        } else {
+            if (activity.isNavGestureControllerInitialized()) {
+                activity.navGestureController.clearTab(tabId)
+            }
+            mediaDocStartScripts.remove(tabId)?.remove()
             suppressHistoryTabs.remove(tabId)
-            container.removeView(wv)
-            wv.onPause()
-            wv.destroy()
-        } else if (pipMedia.activeMediaTabId == tabId) {
-            pipMedia.stopBackgroundMedia()
+            if (pipMedia.activeMediaTabId == tabId) {
+                pipMedia.stopBackgroundMedia()
+            }
         }
     }
 
@@ -612,10 +611,40 @@ internal class WebViewPoolManager(
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)
-            wv.destroy()
+            try { wv.destroy() } catch (_: Exception) {}
         }
         pool.clear()
         suppressHistoryTabs.clear()
+    }
+
+    /** 現在表示中の WebView を隠して必要に応じ休止する。 */
+    fun hideActiveWebView() {
+        if (!activity.isWebViewInitialized()) return
+        val current = activity.webView
+        current.visibility = View.GONE
+        if (!shouldKeepPlaying(current)) {
+            current.onPause()
+        }
+    }
+
+    /** 表示する WebView を統一手順で切り替え、変形状態や休止状態を揃える。 */
+    fun switchVisibleWebView(target: WebView, resetTransform: Boolean = true) {
+        val prev = if (activity.isWebViewInitialized()) activity.webView else null
+        if (prev != null && prev !== target) {
+            prev.visibility = View.GONE
+            if (!shouldKeepPlaying(prev)) {
+                prev.onPause()
+            }
+        }
+        activity.webView = target
+        target.animate().cancel()
+        (target as? ArchWebView)?.resetPipTransform()
+        target.visibility = View.VISIBLE
+        target.onResume()
+        if (resetTransform) {
+            target.translationX = 0f
+            target.alpha = 1f
+        }
     }
 
     /**
@@ -634,20 +663,9 @@ internal class WebViewPoolManager(
         if (activity.isNavGestureControllerInitialized()) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar(syncPip = false)
         val alreadyPooled = pool.containsKey(tabId)
-        val prev = if (activity.isWebViewInitialized()) activity.webView else null
         val target = acquire(tabId)
-        if (prev != null && prev !== target) {
-            prev.visibility = View.GONE
-            if (!shouldKeepPlaying(prev)) {
-                prev.onPause()
-            }
-        }
         activity.resetPullRefreshIndicatorImmediate()
-        activity.webView = target
-        target.visibility = View.VISIBLE
-        target.onResume()
-        target.translationX = 0f
-        target.alpha = 1f
+        switchVisibleWebView(target)
         val activeUrl = if (forceLoadIfUrlDiffers) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
         activity.applyTextZoomForWebView(target, activeUrl)
         activity.applyDesktopModeForWebView(target, activeUrl)
@@ -680,12 +698,7 @@ internal class WebViewPoolManager(
             if (activity.isReaderModeShown()) activity.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()
-            if (activity.isWebViewInitialized()) {
-                activity.webView.visibility = View.GONE
-                if (!shouldKeepPlaying(activity.webView)) {
-                    activity.webView.onPause()
-                }
-            }
+            hideActiveWebView()
             activity.showCommandBar(autoFocus = false)
             return
         }

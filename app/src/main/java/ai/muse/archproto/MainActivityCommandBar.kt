@@ -62,16 +62,7 @@ internal fun MainActivity.findCommandBarOriginTab(): CommandBarOrigin? {
 
 internal fun MainActivity.prepareOriginWebViewUnderCommandBar(origin: CommandBarOrigin) {
     val wv = webViewPool[origin.tabId] ?: return
-    if (isWebViewInitialized() && webView !== wv) {
-        webView.visibility = View.GONE
-        if (!webViewManager.shouldKeepPlaying(webView)) {
-            webView.onPause()
-        }
-    }
-    webView = wv
-    wv.animate().cancel()
-    wv.visibility = View.VISIBLE
-    wv.onResume()
+    webViewManager.switchVisibleWebView(wv, resetTransform = false)
     wv.translationX = -pageWidth().toFloat()
     wv.alpha = 1f
 }

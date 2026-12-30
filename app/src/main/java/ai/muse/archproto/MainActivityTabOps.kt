@@ -157,9 +157,7 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
             fav.currentUrl = home
             fav.currentTitle = fav.name
             val target = acquireWebViewForTab(fav.tabId)
-            webView = target
-            target.visibility = View.VISIBLE
-            target.onResume()
+            webViewManager.switchVisibleWebView(target)
             target.loadUrl(home)
             hapticTick(favBox)
             Toast.makeText(this, "ホームに戻しました", Toast.LENGTH_SHORT).show()
@@ -184,9 +182,7 @@ internal fun MainActivity.resetStockTabToHome(tab: TabData) {
     val isActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
     if (isActive) {
         val target = acquireWebViewForTab(tab.id)
-        webView = target
-        target.visibility = View.VISIBLE
-        target.onResume()
+        webViewManager.switchVisibleWebView(target)
         target.loadUrl(home)
     } else {
         // Release drifted background WebView so next tap loads the registered URL fresh.
