@@ -694,7 +694,7 @@ class MainActivity : Activity() {
                 state.lastPausedAt = System.currentTimeMillis()
             }
             if (::webViewManager.isInitialized) {
-                webViewManager.setPipVideoPresentation(false)
+                webViewManager.setPipVideoPresentation(false, restoringAfterStop = stopped)
             }
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
             if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)

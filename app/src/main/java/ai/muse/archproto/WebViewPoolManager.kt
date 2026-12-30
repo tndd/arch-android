@@ -336,13 +336,20 @@ internal class WebViewPoolManager(
         target.view.evaluateJavascript("window.__archPreparePipEnter?.()", null)
     }
 
-    fun setPipVideoPresentation(enabled: Boolean) {
+    fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) {
         // OS の自動移行は preparePipEnter を通らない。解除時には再選択しない。
         val target = pipTarget ?: (if (enabled) currentPipTarget() else null) ?: return
         pipTarget = if (enabled) target else null
         if (pool[target.tabId] !== target.view) return
         val id = org.json.JSONObject.quote(target.mediaId)
-        target.view.evaluateJavascript("window.__archSetPipMode?.($enabled, $id)", null)
+        val script = "window.__archSetPipMode?.($enabled, $id)"
+        val view = target.view
+        if (view is ArchWebView && !enabled && restoringAfterStop) {
+            view.restoreAfterPipDismiss(script)
+        } else {
+            if (enabled) (view as? ArchWebView)?.cancelPipRestore()
+            view.evaluateJavascript(script, null)
+        }
     }
 
     fun syncActiveTabPipState(forceReportMedia: Boolean = false) {
