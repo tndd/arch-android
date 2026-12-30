@@ -185,7 +185,7 @@ class MainActivity : Activity() {
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
     private var stopped = false
-    private var stopOnPipDismiss = false
+    private var stopOnPipDismiss: (() -> Unit)? = null
     private var lastAutoEnterEnabled = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
@@ -333,12 +333,13 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                stopOnPipDismiss = false
-                if (!moveTaskToBack(true)) stopOnPipDismiss = true
+                val stop = stopOnPipDismiss
+                stopOnPipDismiss = null
+                if (!moveTaskToBack(true)) stopOnPipDismiss = stop
             }
             "pipClose" -> if (isInPictureInPictureMode) {
-                stopOnPipDismiss = false
-                webViewManager.dispatchMediaCommand("stop")
+                stopOnPipDismiss?.invoke()
+                stopOnPipDismiss = null
                 finish()
             }
             else -> webViewManager.dispatchMediaCommand(cmd)
@@ -622,15 +623,15 @@ class MainActivity : Activity() {
     // システムの × が setCloseAction を経由せず直接小窓を閉じる端末もある。
     // 停止と PiP 離脱の両方を確認する。画面消灯や最大化だけでは止めない。
     private fun stopDismissedPip() {
-        if (stopOnPipDismiss && stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
-            stopOnPipDismiss = false
-            dispatchMediaCommand("stop")
+        if (stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
+            stopOnPipDismiss?.invoke()
+            stopOnPipDismiss = null
         }
     }
 
     override fun onResume() {
         super.onResume()
-        stopOnPipDismiss = false
+        if (!isInPictureInPictureMode) stopOnPipDismiss = null
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         runAutoCloseTabs()
@@ -677,7 +678,6 @@ class MainActivity : Activity() {
         if (!uiReady) return
         Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$stopped")
         if (isInPictureInPictureMode) {
-            stopOnPipDismiss = true
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
             dismissActiveSheet()
             hideSettingsPage()
@@ -685,8 +685,9 @@ class MainActivity : Activity() {
             hideFindInPage()
             if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.GONE
             if (isWebContainerInitialized()) webContainer.setPadding(0, 0, 0, 0)
-            if (fullscreenView == null && ::webViewManager.isInitialized) {
-                webViewManager.setPipVideoPresentation(true)
+            if (::webViewManager.isInitialized) {
+                if (fullscreenView == null) webViewManager.setPipVideoPresentation(true)
+                stopOnPipDismiss = webViewManager.pipStopAction()
             }
         } else {
             if (isStateInitialized()) {

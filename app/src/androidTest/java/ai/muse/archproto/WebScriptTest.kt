@@ -443,13 +443,24 @@ class WebScriptTest {
         val activity = startMainActivityWithPlayingVideo()
         val original = view
         // OS の遷移と独立に、表示開始と解除の間で通知の再生元を変更する。
-        instrumentation.runOnMainSync { activity.webViewManager.setPipVideoPresentation(true) }
+        lateinit var stopOriginal: () -> Unit
+        instrumentation.runOnMainSync {
+            activity.webViewManager.setPipVideoPresentation(true)
+            stopOriginal = checkNotNull(activity.webViewManager.pipStopAction())
+        }
         await("clip.classList.contains('arch-pip-video')")
         playOtherTab(activity)
         instrumentation.runOnMainSync { activity.webViewManager.setPipVideoPresentation(false) }
         assertEquals("true", js("!otherClip.paused && !document.getElementById('arch-pip-style')"))
+        instrumentation.runOnMainSync { stopOriginal() }
+        val other = view
         view = original
+        await("clip.paused")
         await("!clip.classList.contains('arch-pip-video') && !document.getElementById('arch-pip-style')")
+        view = other
+        val position = js("otherClip.currentTime").toDouble()
+        await("!otherClip.paused && otherClip.currentTime > " + (position + 0.3))
+        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.canEnterPip()) }
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 31)

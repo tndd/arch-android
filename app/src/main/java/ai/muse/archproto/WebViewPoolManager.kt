@@ -316,6 +316,20 @@ internal class WebViewPoolManager(
         return PipTarget(activeMediaTabId, pool[activeMediaTabId] ?: return null, activeMediaId)
     }
 
+    // OS の終了通知はレイアウト解除の後にも届く。開始時の動画だけを停止する。
+    fun pipStopAction(): (() -> Unit)? {
+        val target = pipTarget ?: currentPipTarget() ?: return null
+        return {
+            if (pool[target.tabId] === target.view) {
+                val id = org.json.JSONObject.quote(target.mediaId)
+                target.view.evaluateJavascript("window.__archMediaControl?.('stop', $id)", null)
+                if (activeMediaTabId == target.tabId && activeMediaId == target.mediaId) {
+                    stopBackgroundMedia()
+                }
+            }
+        }
+    }
+
     fun preparePipEnter() {
         val target = currentPipTarget() ?: return
         pipTarget = target

@@ -12,9 +12,17 @@ internal const val MediaControls = """
             return false;
           }
 
-          window.__archMediaControl = function(cmd) {
+          window.__archMediaControl = function(cmd, expectedId) {
             try {
               var el = pickMediaElement();
+              if (expectedId && (!el || mediaIds.get(el) !== expectedId)) {
+                // 遅れて届いた終了操作で、次の動画や通知まで停止しない。
+                var original = collectMediaElements(true).find(function(item) {
+                  return mediaIds.get(item) === expectedId;
+                });
+                if (cmd === 'stop' && original) original.pause();
+                return;
+              }
               if (!el) return;
               if (cmd === 'play') {
                 safePlay(el);
