@@ -25,7 +25,8 @@ internal sealed class TabListItem {
         val name: String,
         val expanded: Boolean,
         val color: Int,
-        val childCount: Int
+        val childCount: Int,
+        val isLightTheme: Boolean = false
     ) : TabListItem()
 
     data class TabItem(
@@ -40,7 +41,8 @@ internal sealed class TabListItem {
         val isLoading: Boolean = false,
         val isPlayingMedia: Boolean = false,
         val faviconVersion: Int = 0,
-        val themeSpaceColor: Int = ThemePaletteFactory.DEFAULT_SPACE_COLOR
+        val themeSpaceColor: Int = ThemePaletteFactory.DEFAULT_SPACE_COLOR,
+        val isLightTheme: Boolean = false
     ) : TabListItem()
 }
 
@@ -71,7 +73,8 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                         old.name == nw.name &&
                             old.expanded == nw.expanded &&
                             old.color == nw.color &&
-                            old.childCount == nw.childCount
+                            old.childCount == nw.childCount &&
+                            old.isLightTheme == nw.isLightTheme
                     old is TabListItem.TabItem && nw is TabListItem.TabItem ->
                         old.indent == nw.indent &&
                             old.folderColor == nw.folderColor &&
@@ -83,19 +86,14 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                             old.isLoading == nw.isLoading &&
                             old.isPlayingMedia == nw.isPlayingMedia &&
                             old.faviconVersion == nw.faviconVersion &&
-                            old.themeSpaceColor == nw.themeSpaceColor
+                            old.themeSpaceColor == nw.themeSpaceColor &&
+                            old.isLightTheme == nw.isLightTheme
                     else -> false
                 }
             }
         })
         items = newItems
         diff.dispatchUpdatesTo(this)
-    }
-
-    fun moveItem(from: Int, to: Int) {
-        val item = items.removeAt(from)
-        items.add(to, item)
-        notifyItemMoved(from, to)
     }
 
     override fun getItemCount(): Int = items.size
@@ -222,9 +220,9 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     val loadingDot: View = face.getChildAt(2)
     val mediaBtn: FrameLayout = face.getChildAt(3) as FrameLayout
     val mediaIcon: SpeakerIconView = mediaBtn.getChildAt(0) as SpeakerIconView
-    val favIcon: Grid2x2IconView =
-        ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
-            .getChildAt(0) as Grid2x2IconView
+    val closeBtn: TextView = face.getChildAt(4) as TextView
+    val favBtn: FrameLayout = (swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout
+    val favIcon: Grid2x2IconView = favBtn.getChildAt(0) as Grid2x2IconView
     val folderBar: View = wrap.getChildAt(1)
     var tab: TabData? = null
     var item: TabListItem.TabItem? = null
@@ -259,7 +257,11 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         loadingDot.background = activity.rounded(activity.themePalette.accentColor, 4)
         mediaBtn.visibility = if (it.isPlayingMedia) View.VISIBLE else View.GONE
         mediaIcon.tintColor = activity.themePalette.accentColor
-        favIcon.filled = activity.state.isFavoriteUrl(t.url)
+        closeBtn.setTextColor(activity.muted)
+        closeBtn.contentDescription = "タブを閉じる"
+        val isFav = activity.state.isFavoriteUrl(t.url)
+        favIcon.filled = isFav
+        favBtn.contentDescription = if (isFav) MainActivity.SWIPE_DESC_UNGRID else MainActivity.SWIPE_DESC_GRID
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
             folderBar.visibility = View.VISIBLE

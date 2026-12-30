@@ -158,19 +158,21 @@ private fun MainActivity.favoriteFallbackGlyph(fav: FavoriteData, host: String):
     }
 }
 
-private fun MainActivity.emptyTile(): View =
-    FrameLayout(this).apply {
+private fun MainActivity.emptyTile(): View {
+    val palette = themePalette
+    return FrameLayout(this).apply {
         contentDescription = "お気に入りを追加"
-        background = rippleRounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
+        background = rippleRounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x8C), 15)
         addView(TextView(this@emptyTile).apply {
             text = "＋"
             textSize = 16f
-            setTextColor(Color.argb(0x66, 0xA3, 0xA8, 0xC2))
+            setTextColor(ThemePaletteFactory.withAlpha(palette.textMuted, 0x88))
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         })
         setOnClickListener { promptAddFavoriteFromEmptyTile() }
     }
+}
 
 internal fun MainActivity.promptAddFavoriteFromEmptyTile() {
     val curUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.startsWith("http") }

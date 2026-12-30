@@ -653,4 +653,41 @@ class BrowserStateTest {
         assertEquals(fav.tabId, state.activeFavoriteTabId)
         assertEquals(bgActiveTab.id, sp.activeTabId)
     }
+
+    @Test
+    fun deserializeBrowserState_repairsIdSeqInvalidSpaceAndCorruptEntries() {
+        val raw = org.json.JSONObject(
+            """
+            {
+              "currentSpaceId": 9999,
+              "idSeq": 5,
+              "spaces": [
+                {
+                  "id": 10,
+                  "name": "Main",
+                  "tabs": [
+                    {"id": 500, "url": "https://example.com", "title": "Ex"},
+                    "corrupt-tab-element"
+                  ],
+                  "folders": []
+                }
+              ],
+              "history": [
+                {"title": "Good", "url": "https://good.example", "time": 100},
+                "corrupt-history-element"
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsed = BrowserState.fromJson(raw)
+        assertNotNull(parsed)
+        assertEquals(10L, parsed!!.currentSpaceId)
+        assertTrue("idSeq must advance past max loaded ID", parsed.newId() > 500L)
+        assertEquals(1, parsed.history.size)
+        assertEquals("https://good.example", parsed.history.first().url)
+        assertTrue(500L in parsed.allValidTabIds())
+
+        val withoutHistory = serializeBrowserState(parsed, includeHistory = false, includeArchive = false)
+        assertEquals(0, withoutHistory.getJSONArray("history").length())
+    }
 }

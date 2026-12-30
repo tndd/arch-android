@@ -355,6 +355,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
     val items = mutableListOf<TabListItem>()
     val sp = space
     val activeId = if (state.activeFavoriteTabId == -1L) sp.activeTab()?.id else null
+    val lightTheme = isLightThemeActive()
     fun makeTabItem(tab: TabData, indent: Int, folderColor: Int? = null, isLastInFolder: Boolean = false): TabListItem.TabItem {
         val host = Uri.parse(tab.url).host ?: ""
         val favVer = if (uiReady) faviconCache.getVersion(host) else 0
@@ -370,7 +371,8 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             isLoading = uiReady && webViewManager.isTabLoading(tab.id),
             isPlayingMedia = uiReady && webViewManager.isTabPlayingMedia(tab.id),
             faviconVersion = favVer,
-            themeSpaceColor = sp.color
+            themeSpaceColor = sp.color,
+            isLightTheme = lightTheme
         )
     }
     for (folder in sp.folders.filter { !it.pinned }) {
@@ -380,7 +382,8 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             name = folder.name,
             expanded = folder.expanded,
             color = folder.color,
-            childCount = children.size
+            childCount = children.size,
+            isLightTheme = lightTheme
         )
         if (folder.expanded) {
             children.forEachIndexed { idx, tab ->

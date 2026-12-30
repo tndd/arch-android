@@ -76,7 +76,8 @@ internal const val MediaSelection = """
           var userVideo = null;
           document.addEventListener('pointerdown', function(e) {
             if (!e.isTrusted) return;
-            var els = collectMediaElements(true);
+            var els = collectMediaElements(false);
+            if (!els.length && activeEl && activeEl.tagName === 'VIDEO') els = [activeEl];
             for (var i = 0; i < els.length; i++) {
               if (els[i].tagName !== 'VIDEO') continue;
               var r = els[i].getBoundingClientRect();

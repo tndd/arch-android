@@ -21,14 +21,19 @@ internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
     }
     val engineId = state.searchEngine
     val r = Runnable {
-        commandBarSuggestExecutor.execute {
-            val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
-            runOnUiThread {
-                if (seq == commandBarSuggestSeq && commandBarVisible) {
-                    commandBarSuggestions = list
-                    refreshCommandBarResults()
+        if (commandBarSuggestExecutor.isShutdown) return@Runnable
+        try {
+            commandBarSuggestExecutor.execute {
+                if (seq != commandBarSuggestSeq) return@execute
+                val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
+                runOnUiThread {
+                    if (!isDestroyed && seq == commandBarSuggestSeq && commandBarVisible) {
+                        commandBarSuggestions = list
+                        refreshCommandBarResults()
+                    }
                 }
             }
+        } catch (_: Exception) {
         }
     }
     commandBarSuggestRunnable = r
@@ -312,9 +317,9 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         setPadding(dp(8), dp(3), dp(8), dp(3))
         background = rounded(
             if (isMutedBadge) {
-                Color.argb(65, 0xA3, 0xA8, 0xC2)
+                ThemePaletteFactory.withAlpha(palette.textMuted, 0x38)
             } else {
-                blendColors(Color.rgb(0x1E, 0x22, 0x43), badgeColor, 0.45f)
+                blendColors(palette.commandBarCard, badgeColor, 0.55f)
             },
             8
         )

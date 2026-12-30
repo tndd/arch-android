@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Legacy (pre-API 31) counterpart of data_extraction_rules.xml,
-  referenced by android:fullBackupContent. Same intent: the state
-  file (and its scratch siblings) never leaves the device through
-  Auto Backup. On API 31+ the dataExtractionRules take precedence.
+  referenced by android:fullBackupContent. Excludes all files in
+  filesDir (state, history, tab snapshots, crash reports) so browsing
+  data never leaks via Auto Backup.
 -->
 <full-backup-content>
-    <exclude domain="file" path="arch-state.json" />
-    <exclude domain="file" path="arch-state.json.tmp" />
-    <exclude domain="file" path="arch-state.corrupt.json" />
-    <exclude domain="file" path="arch-crash.txt" />
+    <exclude domain="file" path="." />
 </full-backup-content>

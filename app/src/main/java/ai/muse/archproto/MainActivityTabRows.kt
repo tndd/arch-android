@@ -267,8 +267,6 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
                 downRawX = ev.rawX
                 downRawY = ev.rawY
-                lastTouchRawX = ev.rawX
-                lastTouchRawY = ev.rawY
                 startTx = v.translationX
                 decided = false
                 horizontal = false
@@ -280,11 +278,10 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                    velocity.release()
                     return@setOnTouchListener false
                 }
                 velocity.track(ev)
-                lastTouchRawX = ev.rawX
-                lastTouchRawY = ev.rawY
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 when {

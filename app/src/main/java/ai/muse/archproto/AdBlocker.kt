@@ -43,8 +43,11 @@ internal object AdBlocker {
         "/youtubei/v1/att/get"
     )
 
+    private val googlevideoCtierLRegex = Regex("""[?&]ctier=L(?:&|$)""")
+
     fun isBlockedHost(host: String): Boolean {
-        val h = host.lowercase()
+        val h = host.trim().lowercase().trimEnd('.')
+        if (h.isEmpty()) return false
         if (h in blockedHosts) return true
         var dot = h.indexOf('.')
         while (dot >= 0) {
@@ -56,7 +59,7 @@ internal object AdBlocker {
 
     fun isYouTubeHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
-        val h = host.lowercase()
+        val h = host.trim().lowercase().trimEnd('.')
         return h == "youtube.com" ||
             h.endsWith(".youtube.com") ||
             h == "youtu.be" ||
@@ -66,7 +69,7 @@ internal object AdBlocker {
 
     fun shouldBlockRequest(url: String, host: String?, path: String? = null): Boolean {
         if (host.isNullOrBlank()) return false
-        val h = host.lowercase()
+        val h = host.trim().lowercase().trimEnd('.')
         if (isBlockedHost(h)) return true
 
         val p = path ?: extractPath(url)
@@ -80,7 +83,7 @@ internal object AdBlocker {
         if (h == "googlevideo.com" || h.endsWith(".googlevideo.com")) {
             if (url.contains("&oad=") || url.contains("?oad=") ||
                 url.contains("&adformat=") || url.contains("?adformat=") ||
-                url.contains("&ctier=L")
+                googlevideoCtierLRegex.containsMatchIn(url)
             ) {
                 return true
             }
@@ -92,11 +95,11 @@ internal object AdBlocker {
     private fun extractPath(url: String): String {
         val schemeIdx = url.indexOf("://")
         val afterScheme = if (schemeIdx >= 0) schemeIdx + 3 else 0
+        val queryStart = url.indexOf('?', afterScheme).let { if (it < 0) url.length else it }
+        val hashStart = url.indexOf('#', afterScheme).let { if (it < 0) url.length else it }
+        val end = minOf(queryStart, hashStart)
         val slashIdx = url.indexOf('/', afterScheme)
-        if (slashIdx < 0) return "/"
-        val queryIdx = url.indexOf('?', slashIdx)
-        val hashIdx = url.indexOf('#', slashIdx)
-        val end = listOf(queryIdx, hashIdx).filter { it >= 0 }.minOrNull() ?: url.length
+        if (slashIdx < 0 || slashIdx >= end) return "/"
         return url.substring(slashIdx, end)
     }
 
@@ -194,13 +197,21 @@ internal object AdBlocker {
             return obj;
           }
 
+          function containsAdMarker(text) {
+            return text.indexOf('adPlacements') !== -1 ||
+              text.indexOf('playerAds') !== -1 ||
+              text.indexOf('adSlots') !== -1 ||
+              text.indexOf('adSlotRenderer') !== -1 ||
+              text.indexOf('promotedVideoRenderer') !== -1 ||
+              text.indexOf('promotedSparklesWebRenderer') !== -1;
+          }
+
           // Hook JSON.parse for YouTube player/browse payloads
           var origParse = JSON.parse;
           JSON.parse = function(text, reviver) {
             var res = origParse.call(this, text, reviver);
             try {
-              if (res && typeof res === 'object' && typeof text === 'string' &&
-                  (text.indexOf('adPlacements') !== -1 || text.indexOf('playerAds') !== -1 || text.indexOf('adSlotRenderer') !== -1)) {
+              if (res && typeof res === 'object' && typeof text === 'string' && containsAdMarker(text)) {
                 pruneAdObject(res, 0);
               }
             } catch (e) {}
@@ -222,15 +233,18 @@ internal object AdBlocker {
                   var ct = resp.headers && resp.headers.get('content-type') || '';
                   if (ct.indexOf('json') === -1) return resp;
                   return resp.clone().text().then(function(body) {
-                    if (body.indexOf('adPlacements') === -1 && body.indexOf('playerAds') === -1 && body.indexOf('adSlotRenderer') === -1) {
+                    if (!containsAdMarker(body)) {
                       return resp;
                     }
                     var data = origParse(body);
                     pruneAdObject(data, 0);
+                    var cleanHeaders = new Headers(resp.headers);
+                    cleanHeaders.delete('content-length');
+                    cleanHeaders.delete('content-encoding');
                     return new Response(JSON.stringify(data), {
                       status: resp.status,
                       statusText: resp.statusText,
-                      headers: resp.headers
+                      headers: cleanHeaders
                     });
                   }).catch(function() { return resp; });
                 } catch (e) {
@@ -242,6 +256,7 @@ internal object AdBlocker {
 
           // 3. Active player ad-skipper fallback (targeted observer + on-demand ad timer)
           var savedMuted = null;
+          var savedPlaybackRate = null;
           var adTimer = null;
           var checkDebounce = null;
           var observedPlayer = null;
@@ -275,6 +290,9 @@ internal object AdBlocker {
                 }
                 if (video) {
                   if (savedMuted === null) savedMuted = video.muted;
+                  if (savedPlaybackRate === null && video.playbackRate > 0 && video.playbackRate <= 4) {
+                    savedPlaybackRate = video.playbackRate;
+                  }
                   video.muted = true;
                   if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
                     video.currentTime = video.duration;
@@ -299,13 +317,14 @@ internal object AdBlocker {
                 }
               } else {
                 stopAdTimer();
-                if (savedMuted !== null && video) {
-                  video.muted = savedMuted;
+                if (savedMuted !== null) {
+                  if (video) video.muted = savedMuted;
                   savedMuted = null;
-                  if (video.playbackRate > 4) {
-                    try { video.playbackRate = 1; } catch (e) {}
-                  }
                 }
+                if (video && video.playbackRate > 4) {
+                  try { video.playbackRate = (savedPlaybackRate && savedPlaybackRate > 0) ? savedPlaybackRate : 1; } catch (e) {}
+                }
+                savedPlaybackRate = null;
               }
             } catch (e) {}
           }
@@ -361,6 +380,10 @@ internal object AdBlocker {
             } catch (e) {}
           };
 
+          document.addEventListener('visibilitychange', function() {
+            if (!document.hidden) scheduleAdCheck();
+          });
+
           window.addEventListener('yt-navigate-finish', function() {
             observedPlayer = null;
             watchForPlayer();
@@ -368,6 +391,18 @@ internal object AdBlocker {
           });
 
           window.__archYtPruneOnce();
+        })();
+    """.trimIndent()
+
+    /** `addDocumentStartJavaScript` 用: YouTube ホストでのみ起動するラッパー。 */
+    val youtubeDocumentStartScript: String = """
+        (function() {
+          var h = (location && location.hostname ? location.hostname : '').toLowerCase();
+          if (h !== 'youtube.com' && !h.endsWith('.youtube.com') &&
+              h !== 'youtu.be' && h !== 'youtube-nocookie.com' && !h.endsWith('.youtube-nocookie.com')) {
+            return;
+          }
+          $youtubeAdBlockScript
         })();
     """.trimIndent()
 }

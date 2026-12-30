@@ -3,12 +3,10 @@ package ai.muse.archproto
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.text.TextUtils
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -117,16 +115,6 @@ internal fun MainActivity.cancelSidebarDrag() {
 }
 
 // ---- Sidebar construction ---------------------------------------------
-internal fun MainActivity.navButton(glyph: String, onClick: () -> Unit): TextView =
-    TextView(this).apply {
-        text = glyph
-        textSize = 22f
-        setTextColor(muted)
-        gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-        setOnClickListener { onClick() }
-    }
-
 internal fun MainActivity.buildSidebar(): LinearLayout {
     val palette = themePalette
     val bar = LinearLayout(this).apply {
@@ -168,31 +156,21 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
     }
     addressRow.addView(addressLockIcon)
-    addressEdit = EditText(this).apply {
+    addressPillText = TextView(this).apply {
+        contentDescription = MainActivity.ADDRESS_PILL_DESC
         textSize = 15f
         includeFontPadding = false
         setTextColor(textMain)
         setHintTextColor(muted)
         hint = "検索または URL を入力..."
-        isSingleLine = true
-        isFocusable = false
-        isFocusableInTouchMode = false
-        isCursorVisible = false
-        imeOptions = EditorInfo.IME_ACTION_GO
-        background = null
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(10), dp(9), dp(4), dp(9))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         setOnClickListener { openCommandBarForCurrentUrl() }
-        setOnEditorActionListener { _, actionId, ev ->
-            val enter = actionId == EditorInfo.IME_ACTION_GO ||
-                (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)
-            if (enter) {
-                navigateFromAddress()
-                true
-            } else false
-        }
     }
-    addressRow.addView(addressEdit)
+    addressRow.addView(addressPillText)
     addressReloadStopBtn = TextView(this).apply {
         text = "↻"
         contentDescription = "再読み込み"
@@ -240,9 +218,9 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     topBarRow.addView(sidebarPinBtn)
     bar.addView(topBarRow)
     // Swiping the pill left-to-right opens the history page (v8).
-    // The detector sits on the EditText (which owns most of the
+    // The detector sits on the label (which owns most of the
     // pill's surface) and on the row itself for its padding areas.
-    installPillSwipe(addressEdit)
+    installPillSwipe(addressPillText)
     installPillSwipe(addressRow)
 
     // Favorites grid (rebuilt from state)
@@ -286,14 +264,15 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
     }
     divider.addView(sidebarDividerLine)
-    divider.addView(TextView(this).apply {
+    sidebarClearBtn = TextView(this).apply {
         text = "すべて閉じる"
         textSize = 13f
         includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(10), 0, 0, 0)
         setOnClickListener { clearUnpinnedTabs() }
-    })
+    }
+    divider.addView(sidebarClearBtn)
     spaceContentBox.addView(divider)
 
     // Desktop Arc-style "+ New Tab" row directly under the Clear divider,
@@ -305,21 +284,23 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setPadding(dp(11), dp(8), dp(8), dp(8))
         setOnClickListener { addTab() }
     }
-    newTabRow.addView(TextView(this).apply {
+    sidebarNewTabPlus = TextView(this).apply {
         text = "+"
         textSize = 20f
         includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-    })
-    newTabRow.addView(TextView(this).apply {
+    }
+    newTabRow.addView(sidebarNewTabPlus)
+    sidebarNewTabLabel = TextView(this).apply {
         text = "新しいタブ"
         textSize = 15f
         includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(11), 0, 0, 0)
-    })
+    }
+    newTabRow.addView(sidebarNewTabLabel)
     spaceContentBox.addView(newTabRow)
 
     tabRecycler = RecyclerView(this).apply {
@@ -354,10 +335,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
     }
     installSidebarHorizontalSwipe(footer, consumeDown = false)
-    footer.addView(ArchiveBoxIconView(this, muted).apply {
+    sidebarArchiveIcon = ArchiveBoxIconView(this, muted).apply {
         contentDescription = "履歴とアーカイブ"
         setOnClickListener { openHistoryPageAnimated() }
-    }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+    }
+    footer.addView(sidebarArchiveIcon, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
     })
     spaceIndicatorBox = LinearLayout(this).apply {
@@ -368,14 +350,15 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-2, -2).apply {
         gravity = Gravity.CENTER
     })
-    footer.addView(TextView(this).apply {
+    sidebarAddSpaceBtn = TextView(this).apply {
         text = "+"
         textSize = 22f
         setTextColor(muted)
         gravity = Gravity.CENTER
         contentDescription = "スペースを追加"
         setOnClickListener { promptNewSpace() }
-    }, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+    }
+    footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
     })
     bar.addView(footer)
@@ -398,11 +381,18 @@ internal fun MainActivity.applySpaceThemeBackground() {
         )
         scrim.setBackgroundColor(palette.scrimColor)
         addressRow.background = rippleRounded(palette.tileBg, 13)
-        addressEdit.setTextColor(palette.textMain)
-        addressEdit.setHintTextColor(palette.textMuted)
+        addressLockIcon.tintColor = palette.textMuted
+        addressPillText.setTextColor(palette.textMain)
+        addressPillText.setHintTextColor(palette.textMuted)
         addressReloadStopBtn.setTextColor(palette.textMuted)
         addressSliderIcon.knobColor = palette.tileBg
+        addressSliderIcon.lineColor = ThemePaletteFactory.withAlpha(palette.textMuted, 0xC8)
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)
+        sidebarClearBtn.setTextColor(palette.textMuted)
+        sidebarNewTabPlus.setTextColor(palette.textMuted)
+        sidebarNewTabLabel.setTextColor(palette.textMuted)
+        sidebarArchiveIcon.tintColor = palette.textMuted
+        sidebarAddSpaceBtn.setTextColor(palette.textMuted)
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
         pageStopPill.setTextColor(palette.textMain)
         pageStopPill.background = rippleRounded(
@@ -437,12 +427,13 @@ internal fun MainActivity.rebuildSpaceIndicators() {
     spaceIndicatorBox.visibility = View.VISIBLE
     val curId = state.currentSpaceId
     val curIdx = state.spaces.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+    val palette = themePalette
     state.spaces.forEachIndexed { idx, sp ->
         val active = sp.id == curId
         val pill = View(this).apply {
             background = rounded(
-                if (active) Color.argb(0xDC, 0xEC, 0xEE, 0xF6)
-                else Color.argb(0x55, 0xA3, 0xA8, 0xC2),
+                if (active) ThemePaletteFactory.withAlpha(palette.textMain, 0xDC)
+                else ThemePaletteFactory.withAlpha(palette.textMuted, 0x55),
                 4
             )
             layoutParams = LinearLayout.LayoutParams(
@@ -526,11 +517,12 @@ internal fun MainActivity.refreshSidebarDynamic() {
     // previous space's rows on screen. Only the address text needs
     // an active tab.
     val displayUrl = state.activeDisplayUrl()
-    if (displayUrl != null && !addressEdit.hasFocus()) {
+    if (displayUrl != null) {
         val display = if (isNewTabUrl(displayUrl)) "" else (Uri.parse(displayUrl).host ?: displayUrl)
-        addressEdit.setText(display)
+        addressPillText.text = display
         addressLockIcon.visibility = if (displayUrl.startsWith("https://")) View.VISIBLE else View.GONE
-    } else if (displayUrl == null) {
+    } else {
+        addressPillText.text = ""
         addressLockIcon.visibility = View.GONE
     }
     rebuildFavorites()

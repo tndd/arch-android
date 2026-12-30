@@ -1,9 +1,7 @@
 package ai.muse.archproto
 
 import android.net.Uri
-import android.os.Build
 import android.view.View
-import android.widget.Toast
 
 internal fun MainActivity.showFolderMenu(folder: FolderData) {
     val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
@@ -105,42 +103,15 @@ internal fun MainActivity.promptRenameTab(tab: TabData) {
     }
 }
 
-internal fun MainActivity.showMoveToFolder(tab: TabData) {
-    val sp = space
-    val labels = mutableListOf<String>()
-    labels += "フォルダなし"
-    sp.folders.forEach { labels += it.name }
-    labels += "新しいフォルダ…"
-    showDarkMenuDialog("フォルダへ移動", labels) { which ->
-        when {
-            which == 0 -> tab.folderId = null
-            which == labels.lastIndex -> {
-                promptNewFolder(defaultPinned = tab.pinned) { created ->
-                    tab.folderId = created.id
-                    tab.pinned = created.pinned
-                    saveState()
-                    refreshSidebarDynamic()
-                }
-                return@showDarkMenuDialog
-            }
-            else -> {
-                val target = sp.folders[which - 1]
-                tab.folderId = target.id
-                tab.pinned = target.pinned
-            }
-        }
-        saveState()
-        refreshSidebarDynamic()
-    }
-}
-
-/** Algorithmic darkening only (API 33+); follows manual toggle or system dark theme. */
+/** 軽量 Dark Reader エンジンを全 WebView へリロード不要で即時反映する。 */
 internal fun MainActivity.applyDarkMode() {
-    if (Build.VERSION.SDK_INT >= 33) {
-        val enabled = isWebDarkModeEffective()
-        for (wv in webViewPool.values) {
-            wv.settings.isAlgorithmicDarkeningAllowed = enabled
-        }
+    if (isWebViewManagerInitialized()) {
+        webViewManager.applyDarkModeSettings()
+    }
+    if (uiReady && isWebViewInitialized() && !commandBarVisible) {
+        webView.postDelayed({
+            if (!isDestroyed && isWebViewInitialized()) probeWebSystemBarColors(webView)
+        }, 120L)
     }
 }
 
@@ -159,7 +130,7 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
             fav.currentTitle = fav.name
             val target = acquireWebViewForTab(fav.tabId)
             webViewManager.switchVisibleWebView(target)
-            target.loadUrl(home)
+            webViewManager.loadUrlWithSecurityPolicy(target, home)
             hapticTick(favBox)
             showInfoSnackbar("ホームに戻しました")
             saveState()
@@ -184,7 +155,7 @@ internal fun MainActivity.resetStockTabToHome(tab: TabData) {
     if (isActive) {
         val target = acquireWebViewForTab(tab.id)
         webViewManager.switchVisibleWebView(target)
-        target.loadUrl(home)
+        webViewManager.loadUrlWithSecurityPolicy(target, home)
     } else {
         // Release drifted background WebView so next tap loads the registered URL fresh.
         destroyTabWebView(tab.id)
@@ -319,8 +290,10 @@ internal fun MainActivity.restoreRemovedTab(
     refreshSidebarDynamic()
 }
 
-internal fun MainActivity.removeTab(tab: TabData): BrowserState.RemoveTabResult? {
-    val sp = space
+internal fun MainActivity.removeTab(tab: TabData): BrowserState.RemoveTabResult? =
+    removeTabFromSpace(space, tab)
+
+internal fun MainActivity.removeTabFromSpace(sp: SpaceData, tab: TabData): BrowserState.RemoveTabResult? {
     val result = state.removeTabFromSpace(sp, tab) ?: return null
     destroyTabWebView(tab.id)
     result.nextDisplayedTab?.let { next ->
@@ -402,14 +375,4 @@ internal fun MainActivity.openInActiveTab(url: String) {
     saveState()
     refreshSidebarDynamic()
     closeSidebar()
-}
-
-internal fun MainActivity.searchUrlFor(query: String): String =
-    CommandSearch.buildSearchUrl(query, state.searchEngine)
-
-internal fun MainActivity.navigateFromAddress() {
-    val raw = addressEdit.text.toString().trim()
-    if (raw.isEmpty()) return
-    val url = CommandSearch.resolveNavigationUrl(raw, state.searchEngine)
-    openInActiveTab(url)
 }

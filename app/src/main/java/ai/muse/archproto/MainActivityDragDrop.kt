@@ -210,8 +210,6 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX
                 downRawY = ev.rawY
-                lastTouchRawX = ev.rawX
-                lastTouchRawY = ev.rawY
                 dragging = false
                 if (claimParentOnDown) {
                     v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -222,8 +220,6 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                 if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
-                lastTouchRawX = ev.rawX
-                lastTouchRawY = ev.rawY
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 when {

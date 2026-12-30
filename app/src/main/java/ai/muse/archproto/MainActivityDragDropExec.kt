@@ -85,7 +85,7 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
             if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
         }
         fav != null && zone != null -> {
-            executeTileToFlow(fav)
+            executeTileToFlow(fav, flowTargetIdx)
         }
 
         else -> Unit
@@ -296,13 +296,24 @@ private fun MainActivity.executeTileReorder(fav: FavoriteData, targetIndex: Int)
     refreshSidebarDynamic()
 }
 
-private fun MainActivity.executeTileToFlow(fav: FavoriteData) {
+private fun MainActivity.executeTileToFlow(fav: FavoriteData, flowTargetIdx: Int?) {
     val result = state.moveFavoriteToTab(
         fav = fav,
         pinned = false,
         folderId = null,
         activateInSpace = true
     ) ?: return
+    if (flowTargetIdx != null) {
+        val sp = space
+        val pinnedTabs = sp.tabs.filter { it.pinned }
+        val flowFolderTabs = sp.tabs.filter { !it.pinned && it.folderId != null }
+        val unfiledFlow = sp.tabs.filter { !it.pinned && it.folderId == null && it.id != result.tab.id }.toMutableList()
+        unfiledFlow.add(flowTargetIdx.coerceIn(0, unfiledFlow.size), result.tab)
+        sp.tabs.clear()
+        sp.tabs.addAll(pinnedTabs)
+        sp.tabs.addAll(flowFolderTabs)
+        sp.tabs.addAll(unfiledFlow)
+    }
     result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
     showTabWebView(result.tab, quietInitialLoad = false)
     saveState()

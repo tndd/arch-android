@@ -4,14 +4,22 @@ import android.os.Bundle
 import android.os.Parcel
 import android.webkit.WebView
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * WebView の戻る/進む履歴およびスクロール位置を `saveState` / `restoreState` で
  * メモリ LRU + ディスク（1タブ1ファイル）に保持するストア。
- * OS/WebView 更新等で Parcel 互換性が失われた場合は破損ファイルを安全に破棄してフォールバックする。
+ *
+ * - ディスク書き出しは専用シングルスレッド Executor で非同期実行し、UI スレッドの
+ *   `onPause` ブロックを回避する。
+ * - OS/WebView 更新等で Parcel 互換性が失われた場合は破損ファイルを安全に破棄する。
+ * - ファイル数・総容量上限（LRU）および `pruneTo` / `clearAll` で残存ファイルを整理する。
  */
 internal class TabWebStateStore(filesDir: File) {
     private val dir = File(filesDir, "tab-states")
+    private val diskLock = Any()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val memory = object : LinkedHashMap<Long, Bundle>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Bundle>?): Boolean =
             size > MAX_MEMORY_ENTRIES
@@ -21,7 +29,11 @@ internal class TabWebStateStore(filesDir: File) {
 
     fun save(tabId: Long, webView: WebView) {
         val url = webView.url
-        if (url.isNullOrBlank() || isNewTabUrl(url) || url.startsWith("about:")) return
+        if (url.isNullOrBlank() || isNewTabUrl(url) || url.startsWith("about:")) {
+            // 新規タブ・空ページへ遷移した場合は古いスナップショットを残さない。
+            remove(tabId)
+            return
+        }
         val bundle = Bundle()
         val list = try {
             webView.saveState(bundle)
@@ -32,14 +44,24 @@ internal class TabWebStateStore(filesDir: File) {
         synchronized(memory) {
             memory[tabId] = bundle
         }
-        writeBundleToDisk(tabId, bundle)
+        val bytes = marshallBundle(bundle)
+        if (bytes == null || bytes.size > MAX_BUNDLE_BYTES) {
+            // 上限超過時に古いスナップショットを残すと過去ページへ巻き戻るため削除する。
+            deleteFileAsync(tabId)
+            return
+        }
+        enqueueIo {
+            writeBytesToDiskLocked(tabId, bytes)
+        }
     }
 
     fun restore(tabId: Long, webView: WebView): Boolean {
         val bundle = synchronized(memory) { memory[tabId] } ?: readBundleFromDisk(tabId) ?: return false
         return try {
             val restored = webView.restoreState(bundle)
-            restored != null && restored.size > 0
+            val ok = restored != null && restored.size > 0
+            if (!ok) remove(tabId)
+            ok
         } catch (_: Exception) {
             remove(tabId)
             false
@@ -48,17 +70,18 @@ internal class TabWebStateStore(filesDir: File) {
 
     fun remove(tabId: Long) {
         synchronized(memory) { memory.remove(tabId) }
-        try {
-            fileFor(tabId).delete()
-        } catch (_: Exception) {
-        }
+        deleteFileAsync(tabId)
     }
 
     fun clearAll() {
         synchronized(memory) { memory.clear() }
-        try {
-            dir.listFiles()?.forEach { it.delete() }
-        } catch (_: Exception) {
+        enqueueIo {
+            synchronized(diskLock) {
+                try {
+                    dir.listFiles()?.forEach { it.delete() }
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -66,41 +89,117 @@ internal class TabWebStateStore(filesDir: File) {
         synchronized(memory) {
             memory.keys.retainAll(validTabIds)
         }
-        try {
-            dir.listFiles()?.forEach { f ->
-                val id = f.name.removePrefix("tab_").removeSuffix(".bin").toLongOrNull()
-                if (id == null || id !in validTabIds) f.delete()
+        val snapshot = validTabIds.toSet()
+        enqueueIo {
+            synchronized(diskLock) {
+                try {
+                    dir.listFiles()?.forEach { f ->
+                        val isBin = f.name.startsWith("tab_") && f.name.endsWith(".bin")
+                        val id = if (isBin) {
+                            f.name.removePrefix("tab_").removeSuffix(".bin").toLongOrNull()
+                        } else null
+                        if (id == null || id !in snapshot) f.delete()
+                    }
+                    enforceDiskQuotaLocked()
+                } catch (_: Exception) {
+                }
             }
+        }
+    }
+
+    fun flushAndShutdown() {
+        ioExecutor.shutdown()
+        try {
+            ioExecutor.awaitTermination(1000L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun enqueueIo(task: () -> Unit) {
+        if (ioExecutor.isShutdown) return
+        try {
+            ioExecutor.execute(task)
         } catch (_: Exception) {
         }
     }
 
-    private fun writeBundleToDisk(tabId: Long, bundle: Bundle) {
-        val parcel = Parcel.obtain()
-        try {
-            parcel.writeBundle(bundle)
-            val bytes = parcel.marshall()
-            if (bytes.size > MAX_BUNDLE_BYTES) return
-            if (!dir.exists()) dir.mkdirs()
-            val target = fileFor(tabId)
-            val tmp = File(dir, "tab_$tabId.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(target)) {
-                target.writeBytes(bytes)
-                tmp.delete()
+    private fun deleteFileAsync(tabId: Long) {
+        enqueueIo {
+            synchronized(diskLock) {
+                try {
+                    fileFor(tabId).delete()
+                    File(dir, "tab_$tabId.tmp").delete()
+                } catch (_: Exception) {
+                }
             }
+        }
+    }
+
+    private fun marshallBundle(bundle: Bundle): ByteArray? {
+        val parcel = Parcel.obtain()
+        return try {
+            parcel.writeBundle(bundle)
+            parcel.marshall()
         } catch (_: Exception) {
+            null
         } finally {
             parcel.recycle()
         }
     }
 
+    private fun writeBytesToDiskLocked(tabId: Long, bytes: ByteArray) {
+        synchronized(diskLock) {
+            try {
+                if (!dir.exists()) dir.mkdirs()
+                val target = fileFor(tabId)
+                val tmp = File(dir, "tab_$tabId.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(bytes)
+                    tmp.delete()
+                }
+                enforceDiskQuotaLocked()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun enforceDiskQuotaLocked() {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".bin") } ?: return
+        var totalBytes = files.sumOf { it.length() }
+        if (files.size <= MAX_DISK_FILES && totalBytes <= MAX_TOTAL_DISK_BYTES) return
+        val sorted = files.sortedBy { it.lastModified() }
+        var remaining = sorted.size
+        for (f in sorted) {
+            if (remaining <= MAX_DISK_FILES && totalBytes <= MAX_TOTAL_DISK_BYTES) break
+            val len = f.length()
+            if (f.delete()) {
+                remaining--
+                totalBytes -= len
+            }
+        }
+    }
+
     private fun readBundleFromDisk(tabId: Long): Bundle? {
-        val file = fileFor(tabId)
-        if (!file.exists() || file.length() <= 0L || file.length() > MAX_BUNDLE_BYTES) return null
+        val bytes = synchronized(diskLock) {
+            val file = fileFor(tabId)
+            if (!file.exists()) return null
+            val len = file.length()
+            if (len <= 0L || len > MAX_BUNDLE_BYTES) {
+                try { file.delete() } catch (_: Exception) {}
+                return null
+            }
+            try {
+                file.setLastModified(System.currentTimeMillis())
+                file.readBytes()
+            } catch (_: Exception) {
+                try { file.delete() } catch (_: Exception) {}
+                return null
+            }
+        }
         val parcel = Parcel.obtain()
         return try {
-            val bytes = file.readBytes()
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
             val bundle = parcel.readBundle(javaClass.classLoader)
@@ -109,7 +208,7 @@ internal class TabWebStateStore(filesDir: File) {
             }
             bundle
         } catch (_: Exception) {
-            try { file.delete() } catch (_: Exception) {}
+            deleteFileAsync(tabId)
             null
         } finally {
             parcel.recycle()
@@ -119,34 +218,7 @@ internal class TabWebStateStore(filesDir: File) {
     companion object {
         private const val MAX_MEMORY_ENTRIES = 24
         private const val MAX_BUNDLE_BYTES = 512 * 1024
-    }
-}
-
-/** 平文 HTTP の公開サイト判定と HTTPS アップグレード URL 生成（JVM単体テスト可能）。 */
-internal object HttpSecurityPolicy {
-    fun extractHost(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        return try {
-            java.net.URI(url.trim()).host?.lowercase()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun isPublicCleartextHttp(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val trimmed = url.trim()
-        if (!trimmed.startsWith("http://", ignoreCase = true)) return false
-        val host = extractHost(trimmed) ?: return false
-        return !FaviconCache.isPrivateOrLocalHost(host)
-    }
-
-    fun toHttpsUpgradeUrl(url: String): String {
-        val trimmed = url.trim()
-        return if (trimmed.startsWith("http://", ignoreCase = true)) {
-            "https://" + trimmed.substring(7)
-        } else {
-            trimmed
-        }
+        private const val MAX_DISK_FILES = 48
+        private const val MAX_TOTAL_DISK_BYTES = 12L * 1024L * 1024L
     }
 }

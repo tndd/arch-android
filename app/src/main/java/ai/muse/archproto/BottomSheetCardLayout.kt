@@ -70,6 +70,11 @@ internal class BottomSheetCardLayout(context: Context) : LinearLayout(context) {
         velocityTracker = null
     }
 
+    override fun onDetachedFromWindow() {
+        releaseTracker()
+        super.onDetachedFromWindow()
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

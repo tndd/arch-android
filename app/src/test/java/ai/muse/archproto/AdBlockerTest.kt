@@ -34,6 +34,10 @@ class AdBlockerTest {
         assertTrue(AdBlocker.shouldBlockRequest("https://rr1---sn-abc.googlevideo.com/videoplayback?adformat=15_2_1", "rr1---sn-abc.googlevideo.com", "/videoplayback"))
         assertTrue(AdBlocker.shouldBlockRequest("https://rr1---sn-abc.googlevideo.com/videoplayback?id=1&ctier=L", "rr1---sn-abc.googlevideo.com", "/videoplayback"))
         assertFalse(AdBlocker.shouldBlockRequest("https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1&itag=18", "rr1---sn-abc.googlevideo.com", "/videoplayback"))
+        // Trailing dot FQDN & ctier=L boundary check
+        assertTrue(AdBlocker.isBlockedHost("doubleclick.net."))
+        assertTrue(AdBlocker.shouldBlockRequest("https://rr1.googlevideo.com/videoplayback?ctier=L&itag=18", "rr1.googlevideo.com", "/videoplayback"))
+        assertFalse(AdBlocker.shouldBlockRequest("https://rr1.googlevideo.com/videoplayback?ctier=LIVE&itag=18", "rr1.googlevideo.com", "/videoplayback"))
     }
 
     @Test
@@ -42,6 +46,8 @@ class AdBlockerTest {
         assertTrue(AdBlocker.youtubeAdBlockScript.contains("stopAdTimer"))
         assertTrue(AdBlocker.youtubeAdBlockScript.contains("attachPlayerObserver"))
         assertTrue(AdBlocker.youtubeAdBlockScript.contains("if (document.hidden)"))
+        assertTrue(AdBlocker.youtubeAdBlockScript.contains("savedPlaybackRate"))
+        assertTrue(AdBlocker.youtubeDocumentStartScript.contains("youtube.com"))
 
         // MediaBridge debounces DOM scans and clears its polling interval when not playing
         assertTrue(MediaBridge.script.contains("stopPolling"))

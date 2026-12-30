@@ -212,7 +212,7 @@ class GestureJourneyTest {
     }
 
     private fun addressField(): UiObject2? =
-        device.findObject(By.clazz("android.widget.EditText"))
+        device.findObject(By.desc(MainActivity.ADDRESS_PILL_DESC))
 
     private fun openSidebar() {
         val w = device.displayWidth
@@ -782,11 +782,38 @@ class GestureJourneyTest {
     @Test
     fun growingNestedScroll_preservesGestureAfterLayoutChanges() {
         val f = ScrollFixture()
-        f.load("growing", """<main class="list" id="list"><div id="rows" style="height:100%">Rows</div></main>""")
+        f.load("growing", """
+            <main class="list" id="list"><div id="rows" style="height:100%">Rows</div></main>
+            <script>
+              (function() {
+                var list = document.getElementById('list');
+                window.__growDiag = { expanded: false, ended: false, oldEnd: 0, maxTopBeforeEnd: 0, scrollEvents: 0, touchMoves: 0 };
+                list.addEventListener('touchmove', function() {
+                  if (window.__growDiag.expanded && !window.__growDiag.ended) {
+                    window.__growDiag.touchMoves++;
+                    if (list.scrollTop > window.__growDiag.maxTopBeforeEnd) {
+                      window.__growDiag.maxTopBeforeEnd = list.scrollTop;
+                    }
+                  }
+                }, { passive: true });
+                list.addEventListener('scroll', function() {
+                  if (window.__growDiag.expanded && !window.__growDiag.ended) {
+                    window.__growDiag.scrollEvents++;
+                    if (list.scrollTop > window.__growDiag.maxTopBeforeEnd) {
+                      window.__growDiag.maxTopBeforeEnd = list.scrollTop;
+                    }
+                  }
+                }, { passive: true });
+                list.addEventListener('touchend', function() {
+                  if (window.__growDiag.expanded) window.__growDiag.ended = true;
+                }, { passive: true });
+              })();
+            </script>
+        """.trimIndent())
         val top = "document.getElementById('list').scrollTop"
 
         f.assertNoVisualBounce("Growing list on stale DOWN state", f.swipe {
-            assertEquals("true", f.js("document.getElementById('rows').style.height='400vh'; " +
+            assertEquals("true", f.js("document.getElementById('rows').style.height='300vh'; " +
                 "document.getElementById('list').scrollHeight > document.getElementById('list').clientHeight"))
         })
 
@@ -799,23 +826,42 @@ class GestureJourneyTest {
         var moves = 0
         val list = "document.getElementById('list')"
         val oldEnd = f.maxScroll(list)
-        f.putScrollTop(list, oldEnd)
-        var expanded = false
-        var resumedBeforeUp = false
-        val edge = f.swipe(0.85f, 0.15f, steps = 32, stepDelayMs = 24L, onMove = { y, _ ->
-            if (++moves == 6) {
-                assertEquals("true", f.js("document.getElementById('rows').style.height='800vh'; " +
-                    "$list.scrollHeight > $oldEnd + $list.clientHeight"))
+        // 下端直前に配置して最初の数 MOVE で下端へ到達・そのまま拡張を跨ぐ。
+        // onMove 内の同期 JS ポーリングを廃し、ページ側イベントで非ブロッキング記録する (#112)。
+        val startPos = (oldEnd - 16.0).coerceAtLeast(0.0)
+        f.putScrollTop(list, startPos)
+        var expandVisualMs = 0L
+        var expandedMaxScroll = 0.0
+        val edge = f.swipe(0.85f, 0.15f, steps = 32, stepDelayMs = 24L, onMove = { _, _ ->
+            if (++moves == 4) {
+                val t0 = SystemClock.uptimeMillis()
+                assertEquals(
+                    "true",
+                    f.js(
+                        "document.getElementById('rows').style.height='500vh'; " +
+                            "window.__growDiag.oldEnd=$oldEnd; " +
+                            "window.__growDiag.maxTopBeforeEnd=$list.scrollTop; " +
+                            "window.__growDiag.expanded=true; " +
+                            "$list.scrollHeight > $oldEnd + $list.clientHeight"
+                    )
+                )
                 // scrollHeight の更新だけでは描画側に新しいスクロール範囲が届いたとは限らない。
                 // 指を離さずに反映を待ち、残りの MOVE で進んだかを確認する。
                 f.awaitVisualState()
-                expanded = true
-            } else if (expanded && kotlin.math.abs(y) < density && f.scrollTop(top) > oldEnd + 30.0) {
-                resumedBeforeUp = true
+                expandVisualMs = SystemClock.uptimeMillis() - t0
+                expandedMaxScroll = f.maxScroll(list)
             }
         })
         f.assertNoVisualBounce("list growth at bottom", edge)
-        assertTrue("Growth did not resume before UP: oldEnd=$oldEnd, top=${f.scrollTop(top)}, moves=$moves", resumedBeforeUp)
+        val diagJson = f.js("JSON.stringify(window.__growDiag)")
+        val finalTop = f.scrollTop(top)
+        val maxTopBeforeEnd = f.scrollTop("window.__growDiag.maxTopBeforeEnd")
+        assertTrue(
+            "Growth did not resume before UP: oldEnd=$oldEnd, expandedMax=$expandedMaxScroll, " +
+                "maxTopBeforeEnd=$maxTopBeforeEnd, finalTop=$finalTop, moves=$moves, " +
+                "expandVisualMs=$expandVisualMs, diag=$diagJson",
+            maxTopBeforeEnd > oldEnd + 30.0
+        )
         awaitCondition("native scrolling continued after growth") {
             f.scrollTop(top) > oldEnd + 30.0
         }
@@ -1018,18 +1064,25 @@ class GestureJourneyTest {
             <main class="list" id="list" style="overscroll-behavior-y:contain">
                 <div style="height:1200vh">Rows</div>
             </main>
+            <script>
+              (function() {
+                var el = document.getElementById('list');
+                window.__releaseTop = -1;
+                el.addEventListener('touchend', function() {
+                  window.__releaseTop = el.scrollTop;
+                }, { passive: true });
+              })();
+            </script>
         """.trimIndent())
         val max = f.maxScroll(list)
         val height = f.scrollTop("$list.clientHeight")
 
         // The same real window input is used away from the edge and near it.
-        // Measure normal drag travel and post-UP inertia rather than guessing
-        // a velocity or how far this WebView/emulator will fling.
-        var middleMove = 0
-        var middleReleaseTop = -1.0
-        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
-            if (++middleMove == 6) middleReleaseTop = f.scrollTop("$list.scrollTop")
-        })
+        // Record release scrollTop in the page's touchend handler instead of
+        // calling synchronous evaluateJavascript inside onMove (which stalls
+        // the gap between the last MOVE and UP on SwiftShader and kills fling velocity).
+        f.js("window.__releaseTop = -1; true")
+        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
         f.assertNoVisualBounce("inner fling in middle during touch", middle)
         var middleDisplacement = 0f
         val middleDeadline = SystemClock.uptimeMillis() + 2_000L
@@ -1037,6 +1090,7 @@ class GestureJourneyTest {
             instrumentation.runOnMainSync { middleDisplacement = maxOf(middleDisplacement, kotlin.math.abs(f.view.translationY)) }
             SystemClock.sleep(16)
         }
+        val middleReleaseTop = f.scrollTop("window.__releaseTop")
         val middleTop = f.scrollTop("$list.scrollTop")
         assertTrue("Middle fling really scrolled and did not reach either edge: $middleTop / $max",
             middleTop > 30.0 && middleTop < max - 30.0)
@@ -1050,14 +1104,9 @@ class GestureJourneyTest {
         assertTrue("Adequate calibrated scroll distance: $remaining", remaining < max - height)
         f.putScrollTop(list, max - remaining)
 
-        var lastMove = 0
-        var preReleaseTop = -1.0
-        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
-            if (++lastMove == 6) preReleaseTop = f.scrollTop("$list.scrollTop")
-        })
+        f.js("window.__releaseTop = -1; true")
+        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
         f.assertNoVisualBounce("inner fling before release", drag)
-        assertTrue("Still short of the actual edge on last MOVE: $preReleaseTop / $max",
-            preReleaseTop > max - remaining + 30.0 && preReleaseTop < max - 3.0)
         var minY = 0f
         val deadline = SystemClock.uptimeMillis() + 2_100L
         while (SystemClock.uptimeMillis() < deadline) {
@@ -1065,6 +1114,9 @@ class GestureJourneyTest {
             assertTrue("Inner inertia moved the page: $minY", minY > -density)
             SystemClock.sleep(16)
         }
+        val preReleaseTop = f.scrollTop("window.__releaseTop")
+        assertTrue("Still short of the actual edge on last MOVE: $preReleaseTop / $max",
+            preReleaseTop > max - remaining + 30.0 && preReleaseTop < max - 3.0)
         val finalTop = f.scrollTop("$list.scrollTop")
         val detail = "drag release=$preReleaseTop, final=$finalTop, max=$max, translation=$minY"
         assertTrue("Actual native fling must reach the real inner bottom: $detail", finalTop >= 0.0 && max - finalTop in -1.0..3.0)
@@ -1331,7 +1383,10 @@ class GestureJourneyTest {
                 newTab.getString("url") == URL_CLAUDE && newTab.getString("title") == "Offline Muse"
         }
         assertTrue("Exact favorite URL requested", requests.get() > 0)
-        assertEquals(beforeIds, tabsOf(after).dropLast(1).map { it.getLong("id") }.toSet())
+        assertEquals(
+            beforeIds,
+            tabsOf(after).map { it.getLong("id") }.filter { it != claudeTabId }.toSet()
+        )
         assertEquals(3, favoriteUrls(after).size)
         assertEquals(6, tabUrls(after).size)
         // Opening the favorite as a tab closes the sidebar behind it.
@@ -1508,8 +1563,7 @@ class GestureJourneyTest {
         if (fromFavorite) {
             awaitObject("YouTube favorite") { device.findObject(By.desc("YouTube")) }.click()
         } else instrumentation.runOnMainSync {
-            activity.addressEdit.setText(fixtureUrl)
-            activity.navigateFromAddress()
+            activity.openInActiveTab(fixtureUrl)
         }
 
         val visited = awaitState("specific offline visit recorded in history", 30_000) { s ->

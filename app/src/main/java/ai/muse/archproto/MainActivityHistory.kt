@@ -357,7 +357,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 else -> consumeDown
             }
         }
-        // 履歴行の上は左スワイプ＝アーカイブを優先し、余白やアーカイブタブではページを閉じる。
+        // 履歴行の上は左スワイプ＝アーカイブを優先し、横スクロール可能な QuickShelf 上でも画面閉じを抑止する。
         if (target is RecyclerView) {
             target.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
                 private fun touchesSwipeableHistoryRow(rv: RecyclerView, e: MotionEvent): Boolean {
@@ -366,11 +366,35 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     return child.childCount >= 2 && (child.getChildAt(1) as? HistorySwipeRow)?.swipeEnabled == true
                 }
 
+                private fun containsScrollableHorizontalView(view: View, rawX: Float, rawY: Float): Boolean {
+                    val loc = IntArray(2)
+                    view.getLocationOnScreen(loc)
+                    if (rawX < loc[0] || rawX > loc[0] + view.width ||
+                        rawY < loc[1] || rawY > loc[1] + view.height
+                    ) return false
+                    if (view is android.widget.HorizontalScrollView &&
+                        (view.canScrollHorizontally(1) || view.canScrollHorizontally(-1))
+                    ) {
+                        return true
+                    }
+                    if (view is android.view.ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            if (containsScrollableHorizontalView(view.getChildAt(i), rawX, rawY)) return true
+                        }
+                    }
+                    return false
+                }
+
                 override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
-                    if (e.actionMasked == MotionEvent.ACTION_DOWN && touchesSwipeableHistoryRow(rv, e)) {
-                        swipeMode = HistoryDismissMode.IGNORED
-                        velocity.release()
-                        return false
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                        val child = rv.findChildViewUnder(e.x, e.y)
+                        val ignoreForChild = touchesSwipeableHistoryRow(rv, e) ||
+                            (child != null && containsScrollableHorizontalView(child, e.rawX, e.rawY))
+                        if (ignoreForChild) {
+                            swipeMode = HistoryDismissMode.IGNORED
+                            velocity.release()
+                            return false
+                        }
                     }
                     if (swipeMode == HistoryDismissMode.IGNORED) return false
                     return handle(e)
@@ -407,11 +431,13 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     }
                     if (removed.isNotEmpty()) {
                         activity.state.history.removeAll(removed.toSet())
+                        activity.state.markHistoryModified()
                         activity.saveState()
                         refresh()
                         activity.showUndoSnackbar("${removed.size} 件の履歴を削除しました") {
                             activity.state.history.addAll(0, removed)
                             activity.state.history.sortByDescending { it.time }
+                            activity.state.markHistoryModified()
                             activity.saveState()
                             refresh()
                         }
@@ -428,11 +454,13 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 val removed = activity.state.history.filter { it.time >= startOfDay }
                 if (removed.isNotEmpty()) {
                     activity.state.history.removeAll(removed.toSet())
+                    activity.state.markHistoryModified()
                     activity.saveState()
                     refresh()
                     activity.showUndoSnackbar("今日の履歴（${removed.size} 件）を消去しました") {
                         activity.state.history.addAll(0, removed)
                         activity.state.history.sortByDescending { it.time }
+                        activity.state.markHistoryModified()
                         activity.saveState()
                         refresh()
                     }
@@ -441,11 +469,12 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             actions += "すべての履歴を消去" to {
                 val snapshot = activity.state.history.toList()
                 if (snapshot.isNotEmpty()) {
-                    activity.state.history.clear()
+                    activity.state.clearHistory()
                     activity.saveState()
                     refresh()
                     activity.showUndoSnackbar("すべての履歴を消去しました") {
                         activity.state.history.addAll(snapshot)
+                        activity.state.markHistoryModified()
                         activity.saveState()
                         refresh()
                     }
@@ -502,10 +531,12 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         val idx = activity.state.history.indexOfFirst { it.url == url && it.time == time }
         if (idx < 0) return
         val removed = activity.state.history.removeAt(idx)
+        activity.state.markHistoryModified()
         activity.saveState()
         refresh()
         activity.showUndoSnackbar("履歴を削除しました") {
             activity.state.history.add(idx.coerceIn(0, activity.state.history.size), removed)
+            activity.state.markHistoryModified()
             activity.saveState()
             refresh()
         }

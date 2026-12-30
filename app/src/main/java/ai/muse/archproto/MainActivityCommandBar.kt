@@ -141,7 +141,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         private val velocity = HorizontalSwipeTracker()
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (sidebarOpen || pageAnimBusy || newPagePreview != null || activeSheetOverlay != null) {
+            if ((sidebarOpen && !isTwoPaneActive) || pageAnimBusy || newPagePreview != null || activeSheetOverlay != null) {
                 velocity.release()
                 return super.dispatchTouchEvent(ev)
             }

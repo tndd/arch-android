@@ -81,6 +81,13 @@ class ThemePaletteTest {
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("mail.google.com"))
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("gemini.google.com"))
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("claude.ai"))
+        assertNotNull(ThemePaletteFactory.favoriteBrandTint("x.com"))
+        assertNotNull(ThemePaletteFactory.favoriteBrandTint("mobile.x.com"))
+        // Domain-boundary safety: hosts ending in "x.com" must not match X (Twitter)
+        assertEquals(null, ThemePaletteFactory.favoriteBrandTint("netflix.com"))
+        assertEquals(null, ThemePaletteFactory.favoriteBrandTint("dropbox.com"))
+        assertEquals(null, ThemePaletteFactory.favoriteBrandTint("firefox.com"))
+        assertEquals(null, ThemePaletteFactory.favoriteBrandTint("fedex.com"))
     }
 
     @Test

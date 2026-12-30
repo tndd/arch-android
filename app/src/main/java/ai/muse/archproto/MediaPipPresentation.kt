@@ -82,9 +82,12 @@ internal const val MediaPipPresentation = """
                 requestAnimationFrame(function() {
                   requestAnimationFrame(function() {
                     if (!pipActive) window.dispatchEvent(new Event('resize'));
-                    if (notifyToken && window.ArchMediaBridge &&
-                        typeof window.ArchMediaBridge.onPipLayoutRestored === 'function') {
-                      window.ArchMediaBridge.onPipLayoutRestored(notifyToken);
+                    if (notifyToken && window.ArchMediaBridge) {
+                      if (typeof window.ArchMediaBridge.onPipLayoutRestoredAuth === 'function') {
+                        window.ArchMediaBridge.onPipLayoutRestoredAuth(__archBridgeToken, notifyToken);
+                      } else if (typeof window.ArchMediaBridge.onPipLayoutRestored === 'function') {
+                        window.ArchMediaBridge.onPipLayoutRestored(notifyToken);
+                      }
                     }
                   });
                 });

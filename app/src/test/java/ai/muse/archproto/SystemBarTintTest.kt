@@ -28,6 +28,11 @@ class SystemBarTintTest {
         assertNotNull(parsed)
         assertEquals(0xFF0F766E.toInt(), parsed!!.topColor)
         assertEquals(0xFFFFFFFF.toInt(), parsed.bottomColor)
+
+        val bottomOnly = SystemBarTintParser.parseProbeJson("\"{\\\"top\\\":\\\"\\\",\\\"bottom\\\":\\\"#112233\\\"}\"")
+        assertNotNull(bottomOnly)
+        assertEquals(0xFF112233.toInt(), bottomOnly!!.topColor)
+        assertEquals(0xFF112233.toInt(), bottomOnly.bottomColor)
     }
 
     @Test

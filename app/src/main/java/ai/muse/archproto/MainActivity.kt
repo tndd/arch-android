@@ -25,15 +25,12 @@ import android.view.KeyEvent
 import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
-import java.util.concurrent.Executors
 
 /**
  * Arch Android prototype.
@@ -66,8 +63,13 @@ class MainActivity : Activity() {
     }
 
     internal fun isWebDarkModeEffective(): Boolean {
-        if (!isStateInitialized()) return isSystemDarkMode()
-        return state.darkMode || (state.appThemeMode == THEME_MODE_SYSTEM && isSystemDarkMode())
+        if (!isStateInitialized()) return false
+        return state.darkMode
+    }
+
+    internal fun isWebDarkModeEffectiveForUrl(url: String?): Boolean {
+        if (!isStateInitialized()) return false
+        return state.isDarkModeForUrl(url)
     }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -144,7 +146,12 @@ class MainActivity : Activity() {
     internal lateinit var addressReloadStopBtn: TextView
     internal lateinit var addressSliderIcon: SliderIconView
     internal lateinit var sidebarDividerLine: View
-    internal lateinit var addressEdit: EditText
+    internal lateinit var addressPillText: TextView
+    internal lateinit var sidebarClearBtn: TextView
+    internal lateinit var sidebarNewTabPlus: TextView
+    internal lateinit var sidebarNewTabLabel: TextView
+    internal lateinit var sidebarArchiveIcon: ArchiveBoxIconView
+    internal lateinit var sidebarAddSpaceBtn: TextView
     internal lateinit var favBox: LinearLayout
     internal lateinit var spaceContentBox: LinearLayout
     internal lateinit var spaceHeaderBox: LinearLayout
@@ -172,6 +179,7 @@ class MainActivity : Activity() {
         )
     }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
+    internal var pendingExportIncludeHistory: Boolean = true
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
@@ -184,29 +192,11 @@ class MainActivity : Activity() {
     internal var lastImeInset = 0
     internal var openSwipeView: View? = null
 
-    // Arc-style Command Bar overlay (shown for arch://newtab tabs)
-    internal lateinit var commandBarOverlay: FrameLayout
-    internal lateinit var commandBarCard: LinearLayout
-    internal lateinit var commandBarInputRow: LinearLayout
-    internal lateinit var commandBarSearchIcon: SearchIconView
-    internal lateinit var commandBarModeChip: TextView
-    internal lateinit var commandBarHintRow: TextView
-    internal lateinit var commandBarInput: EditText
-    internal lateinit var commandBarClearBtn: TextView
-    internal lateinit var commandBarResultsBox: LinearLayout
-    internal lateinit var commandBarScroll: ScrollView
-    internal var commandBarMode: CommandSearchMode = CommandSearchMode.NORMAL
-    internal var commandBarUpdatingInput = false
-    internal var commandBarResults: List<CommandResult> = emptyList()
-    internal var commandBarSuggestions: List<String> = emptyList()
-    internal var commandBarSuggestSeq = 0
-    internal val commandBarSuggestHandler = Handler(Looper.getMainLooper())
-    internal var commandBarSuggestRunnable: Runnable? = null
-    internal val commandBarSuggestExecutor = Executors.newSingleThreadExecutor()
-    internal var commandBarVisible = false
-    internal var commandBarOriginSpaceId: Long = -1L
-    internal var commandBarOriginTabId: Long = -1L
-    internal var commandBarOriginFavoriteTabId: Long = -1L
+    // Arc-style Command Bar controller (shown for arch://newtab tabs)
+    internal val commandBar: CommandBarController by lazy { CommandBarController(this) }
+    internal var commandBarVisible: Boolean
+        get() = commandBar.visible
+        set(value) { commandBar.visible = value }
 
     // Shared UI/gesture fields accessed by MainActivity extension files
     internal val drag = DragDropState()
@@ -229,8 +219,6 @@ class MainActivity : Activity() {
     internal var spaceChevronView: ChevronIconView? = null
     internal var stockExpanded = true
     internal var stockToggleAnimator: android.animation.ValueAnimator? = null
-    internal var lastTouchRawX = 0f
-    internal var lastTouchRawY = 0f
     internal var activeRowTouchCount = 0
     internal var sidebarRefreshDeferred = false
     internal val dragInProgress: Boolean get() = drag.ghostDragActive
@@ -245,6 +233,7 @@ class MainActivity : Activity() {
 
     // Lateinit readiness accessors used before startApp() completes (and by instrumentation tests)
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
+    internal fun isWebViewManagerInitialized(): Boolean = ::webViewManager.isInitialized
 
     internal fun ensureNotificationPermissionForMedia() {
         if (notifPermissionRequested || Build.VERSION.SDK_INT < 33) return
@@ -252,7 +241,11 @@ class MainActivity : Activity() {
             PackageManager.PERMISSION_GRANTED
         ) return
         notifPermissionRequested = true
-        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
+        requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
+            if (granted && isWebViewManagerInitialized()) {
+                webViewManager.repostMediaNotificationIfActive()
+            }
+        }
     }
 
     internal fun stopBackgroundMedia() {
@@ -530,16 +523,8 @@ class MainActivity : Activity() {
         webView.visibility = View.VISIBLE
 
         overlayPanels.clear()
-        commandBarOverlay = buildCommandBarOverlay()
-        root.addView(commandBarOverlay, FrameLayout.LayoutParams(-1, -1))
-        overlayPanels += object : OverlayPanel {
-            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
-                updateCommandBarInsets(topInset, bottomInset, imeInset)
-            }
-            override fun applyTheme(palette: ThemePalette) {
-                applyCommandBarTheme()
-            }
-        }
+        commandBar.attachTo(root)
+        overlayPanels += commandBar
 
         findInPageController = FindInPageController(this)
         findInPageController.attachTo(root)
@@ -572,6 +557,7 @@ class MainActivity : Activity() {
         setContentView(root)
         setupEdgeToEdge()
         runAutoCloseTabs()
+        webViewManager.pruneTabStates(state.allValidTabIds())
         applyDarkMode()
         val isExternalIntent = intent?.action == Intent.ACTION_VIEW ||
             intent?.action == Intent.ACTION_SEND ||
@@ -621,7 +607,9 @@ class MainActivity : Activity() {
                 }
             }
             EXPORT_STATE_REQ_CODE -> {
-                if (resultCode == RESULT_OK) data?.data?.let { exportStateToUri(it) }
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { exportStateToUri(it, includeHistory = pendingExportIncludeHistory) }
+                }
             }
             IMPORT_STATE_REQ_CODE -> {
                 if (resultCode == RESULT_OK) data?.data?.let { importStateFromUri(it) }
@@ -683,11 +671,22 @@ class MainActivity : Activity() {
             MediaPlaybackService.stop(this)
         }
         mediaCommandListener = null
-        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
-        commandBarSuggestExecutor.shutdownNow()
+        commandBar.shutdown()
+        barColorAnimator?.cancel()
+        barColorAnimator = null
+        stockToggleAnimator?.cancel()
+        stockToggleAnimator = null
+        drag.favHeightAnimator?.cancel()
+        drag.favHeightAnimator = null
+        exitFullscreenVideo()
+        sheetPresenter?.dismiss()
+        snackbarPresenter?.dismiss()
         hideReaderMode()
         if (::navGestureController.isInitialized) navGestureController.clearAll()
-        if (::webViewManager.isInitialized) webViewManager.destroyAll()
+        if (::webViewManager.isInitialized) {
+            webViewManager.destroyAll()
+            webViewManager.shutdownTabStates()
+        }
         super.onDestroy()
     }
 
@@ -751,10 +750,22 @@ class MainActivity : Activity() {
         Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$isStopped")
         if (isInPictureInPictureMode) {
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
+            if (isTwoPaneActive) {
+                sidebar.visibility = View.GONE
+                (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                    if (lp.leftMargin != 0) {
+                        lp.leftMargin = 0
+                        webContainer.layoutParams = lp
+                    }
+                }
+            }
             dismissActiveSheet()
             hideSettingsPage()
             hideHistoryPage()
             hideFindInPage()
+            hideReaderMode()
+            hideWebErrorOverlay()
+            navGestureController.cleanupImmediate()
             pageProgressBar.visibility = View.GONE
             topBarBackdrop.visibility = View.GONE
             bottomBarBackdrop.visibility = View.GONE
@@ -766,6 +777,7 @@ class MainActivity : Activity() {
             )
         } else {
             state.lastPausedAt = System.currentTimeMillis()
+            sidebar.visibility = View.VISIBLE
             webViewManager.onPipModeChanged(
                 isInPip = false,
                 isChangingConfigurations = isChangingConfigurations,
@@ -865,6 +877,7 @@ class MainActivity : Activity() {
         const val SWIPE_DESC_UNGRID = "グリッドから外す"
         const val SWIPE_DESC_ARCHIVE = "アーカイブ"
         const val SWIPE_DESC_RENAME = "名前を変更"
+        const val ADDRESS_PILL_DESC = "アドレスバー"
         const val FOLDER_BAR_TAG = "arch_folder_bar"
     }
 }

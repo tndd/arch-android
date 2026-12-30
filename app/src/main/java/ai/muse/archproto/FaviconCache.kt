@@ -6,11 +6,9 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
@@ -25,6 +23,7 @@ internal object FaviconDecoder {
         0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
     )
     const val PREFERRED_MIN_PX = 48
+    const val MAX_DECODED_DIM_PX = 192
 
     private fun readU16LE(b: ByteArray, off: Int): Int =
         (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
@@ -93,8 +92,6 @@ internal object FaviconDecoder {
             if (size <= 0L || imgOff < 0L || imgOff + size > bytes.size.toLong()) continue
 
             val isPng = isPngAt(bytes, imgOff.toInt(), size.toInt())
-            // Cap effective dimension at 128 so 256px doesn't dwarf bit-depth preference when both are crisp,
-            // while strongly preferring >=48px and embedded PNG / 32-bit RGBA over 16x16 1-bit icons.
             val dim = minOf(maxOf(w, h), 256).toLong()
             val qualityTier = when {
                 isPng -> 3L
@@ -116,7 +113,6 @@ internal object FaviconDecoder {
         if (bestIsPng) {
             return bytes.copyOfRange(bestImgOffset, bestImgOffset + bestImgSize)
         }
-        // Rebuild a single-entry ICO pointing strictly to the best frame.
         val single = ByteArray(22 + bestImgSize)
         writeU16LE(single, 0, 0)
         writeU16LE(single, 2, 1)
@@ -141,30 +137,43 @@ internal object FaviconDecoder {
         val candidateDim = minOf(candidateWidth, candidateHeight)
         if (candidateDim <= 0) return false
         if (existingDim <= 0) return true
-        // Never downgrade a crisp icon (>= 48px) to a smaller one.
-        if (existingDim >= PREFERRED_MIN_PX && candidateDim < existingDim) return false
-        // Even below 48px, never replace with a strictly smaller bitmap.
         if (candidateDim < existingDim) return false
         return true
+    }
+
+    /** 画像デコード時の OOM を防ぐための 2 の冪ダウンサンプリング係数を計算する。 */
+    fun computeInSampleSize(width: Int, height: Int, maxDim: Int = MAX_DECODED_DIM_PX): Int {
+        if (width <= 0 || height <= 0 || maxDim <= 0) return 1
+        var sample = 1
+        while (maxOf(width / sample, height / sample) > maxDim * 2) {
+            sample *= 2
+        }
+        return sample
     }
 }
 
 /**
- * Memory + disk favicon cache with background fetch, ICO multi-frame decoding,
- * high-resolution preservation, and per-host version tracking so RecyclerView
- * DiffUtil refreshes all rows for a host when a sharper icon arrives.
+ * Memory (byte-bounded LRU) + disk favicon cache with background fetch,
+ * ICO multi-frame decoding, safe downsampling, atomic disk writes,
+ * generation-guarded cache clearing, and per-host version tracking.
  */
 class FaviconCache(context: Context) {
     private val cacheDir = File(context.cacheDir, "favicons").apply { mkdirs() }
-    private val mem = LruCache<String, Bitmap>(160)
+    private val mem = object : LruCache<String, Bitmap>(MAX_MEM_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            value.allocationByteCount.coerceAtLeast(1024)
+    }
     private val exec = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
+    private val diskLock = Any()
     private val inFlight = mutableMapOf<String, MutableList<(Bitmap) -> Unit>>()
     private val failedHostAt = mutableMapOf<String, Long>()
     private val hostVersions = mutableMapOf<String, Int>()
+    private var clearGeneration: Long = 0L
+    private var writesSincePrune: Int = 0
 
-    private fun keyFor(host: String): String = host.lowercase().removePrefix("www.")
+    private fun keyFor(host: String): String = host.trim().lowercase().removePrefix("www.").trimEnd('.')
 
     private fun fileFor(key: String): File {
         val md = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
@@ -174,7 +183,10 @@ class FaviconCache(context: Context) {
 
     fun getCached(host: String?): Bitmap? {
         if (host.isNullOrBlank()) return null
-        return mem.get(keyFor(host))
+        val key = keyFor(host)
+        synchronized(lock) {
+            return mem.get(key)
+        }
     }
 
     fun getVersion(host: String?): Int {
@@ -188,41 +200,40 @@ class FaviconCache(context: Context) {
     fun put(host: String?, bitmap: Bitmap?) {
         if (host.isNullOrBlank() || bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return
         val key = keyFor(host)
-        val existing = mem.get(key)
-        if (existing != null && !FaviconDecoder.shouldReplaceExisting(
-                existing.width, existing.height, bitmap.width, bitmap.height
-            )
-        ) {
-            return
-        }
-        mem.put(key, bitmap)
+        val gen: Long
         synchronized(lock) {
+            val existing = mem.get(key)
+            if (existing != null) {
+                val existingDim = minOf(existing.width, existing.height)
+                val candidateDim = minOf(bitmap.width, bitmap.height)
+                if (!FaviconDecoder.shouldReplaceExisting(
+                        existing.width, existing.height, bitmap.width, bitmap.height
+                    ) || (existingDim >= FaviconDecoder.PREFERRED_MIN_PX && candidateDim == existingDim)
+                ) {
+                    return
+                }
+            }
+            mem.put(key, bitmap)
             failedHostAt.remove(key)
             hostVersions[key] = (hostVersions[key] ?: 0) + 1
+            gen = clearGeneration
         }
-        if (exec.isShutdown) return
-        exec.execute {
-            try {
-                FileOutputStream(fileFor(key)).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
-                }
-                pruneDiskCacheIfNeeded()
-            } catch (_: Exception) {
-                // Disk caching is best-effort.
-            }
+        submitBg {
+            if (synchronized(lock) { clearGeneration != gen }) return@submitBg
+            saveToDiskAtomic(key, bitmap)
         }
     }
 
     fun fetch(host: String?, onReady: (Bitmap) -> Unit) {
         if (host.isNullOrBlank() || exec.isShutdown) return
         val key = keyFor(host)
-        mem.get(key)?.let {
-            onReady(it)
-            return
-        }
         val now = System.currentTimeMillis()
-        val shouldStart: Boolean
+        val gen: Long
         synchronized(lock) {
+            mem.get(key)?.let {
+                onReady(it)
+                return
+            }
             val failedTs = failedHostAt[key]
             if (failedTs != null) {
                 if (now - failedTs < FAILED_RETRY_TTL_MS) return
@@ -234,17 +245,20 @@ class FaviconCache(context: Context) {
                 return
             }
             inFlight[key] = mutableListOf(onReady)
-            shouldStart = true
+            gen = clearGeneration
         }
-        if (!shouldStart) return
 
-        exec.execute {
-            val bmp = loadFromDisk(key) ?: downloadFavicon(key)
+        val accepted = submitBg {
+            val bmp = loadFromDisk(key) ?: downloadFavicon(key, gen)
             val callbacks: List<(Bitmap) -> Unit>
             var resolvedBmp: Bitmap? = bmp
             synchronized(lock) {
                 callbacks = inFlight.remove(key) ?: emptyList()
+                if (clearGeneration != gen) {
+                    return@submitBg
+                }
                 if (bmp == null) {
+                    if (failedHostAt.size > MAX_TRACKED_HOSTS) failedHostAt.clear()
                     failedHostAt[key] = System.currentTimeMillis()
                 } else {
                     val current = mem.get(key)
@@ -255,6 +269,7 @@ class FaviconCache(context: Context) {
                         resolvedBmp = current
                     } else {
                         mem.put(key, bmp)
+                        if (hostVersions.size > MAX_TRACKED_HOSTS) hostVersions.clear()
                         hostVersions[key] = (hostVersions[key] ?: 0) + 1
                     }
                 }
@@ -266,46 +281,117 @@ class FaviconCache(context: Context) {
                 }
             }
         }
+        if (!accepted) {
+            synchronized(lock) { inFlight.remove(key) }
+        }
     }
 
     fun clearAll() {
-        mem.evictAll()
         synchronized(lock) {
+            clearGeneration++
+            mem.evictAll()
             failedHostAt.clear()
             hostVersions.clear()
+            inFlight.clear()
         }
-        if (exec.isShutdown) return
-        exec.execute {
-            try {
-                cacheDir.listFiles()?.forEach { it.delete() }
-            } catch (_: Exception) {
+        submitBg {
+            synchronized(diskLock) {
+                try {
+                    cacheDir.listFiles()?.forEach { it.delete() }
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
     fun shutdown() {
         synchronized(lock) {
+            clearGeneration++
             inFlight.clear()
         }
         exec.shutdownNow()
     }
 
-    private fun loadFromDisk(key: String): Bitmap? {
-        val f = fileFor(key)
-        if (!f.exists()) return null
+    private fun submitBg(task: () -> Unit): Boolean {
+        if (exec.isShutdown) return false
         return try {
-            f.setLastModified(System.currentTimeMillis())
-            BitmapFactory.decodeFile(f.absolutePath)
+            exec.execute(task)
+            true
         } catch (_: Exception) {
-            null
+            false
         }
     }
 
-    private fun pruneDiskCacheIfNeeded() {
+    private fun decodeBoundedBitmap(bytes: ByteArray): Bitmap? {
+        val payload = FaviconDecoder.extractBestIcoPayload(bytes) ?: bytes
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(payload, 0, payload.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = FaviconDecoder.computeInSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        val bmp = BitmapFactory.decodeByteArray(payload, 0, payload.size, opts)
+        return if (bmp != null && bmp.width >= 16 && bmp.height >= 16) bmp else null
+    }
+
+    private fun loadFromDisk(key: String): Bitmap? {
+        val bytes = synchronized(diskLock) {
+            val f = fileFor(key)
+            if (!f.exists()) return null
+            val len = f.length()
+            if (len <= 0L || len > MAX_FAVICON_BYTES) {
+                try { f.delete() } catch (_: Exception) {}
+                return null
+            }
+            try {
+                f.setLastModified(System.currentTimeMillis())
+                f.readBytes()
+            } catch (_: Exception) {
+                try { f.delete() } catch (_: Exception) {}
+                return null
+            }
+        }
+        val bmp = try {
+            decodeBoundedBitmap(bytes)
+        } catch (_: Exception) {
+            null
+        }
+        if (bmp == null) {
+            synchronized(diskLock) {
+                try { fileFor(key).delete() } catch (_: Exception) {}
+            }
+        }
+        return bmp
+    }
+
+    private fun saveToDiskAtomic(key: String, bitmap: Bitmap) {
+        synchronized(diskLock) {
+            try {
+                val target = fileFor(key)
+                val tmp = File(cacheDir, "${target.name}.tmp")
+                FileOutputStream(tmp).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                if (!tmp.renameTo(target)) {
+                    FileOutputStream(target).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    tmp.delete()
+                }
+                writesSincePrune++
+                if (writesSincePrune >= PRUNE_INTERVAL_WRITES) {
+                    writesSincePrune = 0
+                    pruneDiskCacheLocked()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun pruneDiskCacheLocked() {
         val files = cacheDir.listFiles() ?: return
-        // Clean up legacy v1 cache files first so old jagged icons do not waste space.
         for (f in files) {
-            if (!f.name.startsWith("v2_")) {
+            if (!f.name.startsWith("v2_") || f.name.endsWith(".tmp")) {
                 f.delete()
             }
         }
@@ -319,79 +405,46 @@ class FaviconCache(context: Context) {
     }
 
     private fun fetchAndDecode(urlString: String): Bitmap? {
-        var conn: HttpURLConnection? = null
+        val bytes = SafeHttpClient.getBytes(
+            urlString = urlString,
+            maxBytes = MAX_FAVICON_BYTES,
+            connectTimeoutMs = 4_000,
+            readTimeoutMs = 4_000
+        ) ?: return null
         return try {
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
-            if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    total += n
-                    if (total > MAX_FAVICON_BYTES) return null
-                    out.write(buf, 0, n)
-                }
-                out.toByteArray()
-            }
-            val payload = FaviconDecoder.extractBestIcoPayload(bytes) ?: bytes
-            val bmp = BitmapFactory.decodeByteArray(payload, 0, payload.size)
-            if (bmp != null && bmp.width >= 16 && bmp.height >= 16) bmp else null
+            decodeBoundedBitmap(bytes)
         } catch (_: Exception) {
             null
-        } finally {
-            conn?.disconnect()
         }
     }
 
-    private fun downloadFavicon(key: String): Bitmap? {
+    private fun downloadFavicon(key: String, gen: Long): Bitmap? {
         var best: Bitmap? = fetchAndDecode("https://$key/favicon.ico")
         val bestDim = best?.let { minOf(it.width, it.height) } ?: 0
         if (bestDim < FaviconDecoder.PREFERRED_MIN_PX && !isPrivateOrLocalHost(key)) {
-            val highRes = fetchAndDecode("https://www.google.com/s2/favicons?sz=128&domain=$key")
+            val encodedDomain = URLEncoder.encode(key, "UTF-8")
+            val highRes = fetchAndDecode("https://www.google.com/s2/favicons?sz=128&domain=$encodedDomain")
             val highDim = highRes?.let { minOf(it.width, it.height) } ?: 0
             if (highRes != null && highDim > bestDim) {
                 best = highRes
             }
         }
-        if (best != null) {
-            try {
-                FileOutputStream(fileFor(key)).use { out ->
-                    best.compress(Bitmap.CompressFormat.PNG, 95, out)
-                }
-                pruneDiskCacheIfNeeded()
-            } catch (_: Exception) {
-            }
+        if (best != null && synchronized(lock) { clearGeneration == gen }) {
+            saveToDiskAtomic(key, best)
         }
         return best
     }
 
     companion object {
         private const val FAILED_RETRY_TTL_MS = 5 * 60 * 1000L
+        private const val MAX_MEM_CACHE_BYTES = 4 * 1024 * 1024
         private const val MAX_DISK_FILES = 200
         private const val MAX_FAVICON_BYTES = 512 * 1024
-        private val IPV4_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}$")
+        private const val MAX_TRACKED_HOSTS = 512
+        private const val PRUNE_INTERVAL_WRITES = 16
 
-        internal fun isPrivateOrLocalHost(host: String): Boolean {
-            val h = host.trim().lowercase().removeSuffix(".")
-            if (h.isEmpty()) return true
-            if (h == "localhost" || h.endsWith(".localhost") ||
-                h.endsWith(".local") || h.endsWith(".lan") ||
-                h.endsWith(".home.arpa") || h.endsWith(".internal")
-            ) {
-                return true
-            }
-            if (!h.contains('.')) return true // single-label intranet hostname
-            if (h.contains(':')) return true  // IPv6 literal
-            if (IPV4_REGEX.matches(h)) return true
-            return false
-        }
+        /** 外部ルックアップ（Google s2）を控えるべきローカル/プライベート/IPホストか判定する。 */
+        internal fun isPrivateOrLocalHost(host: String): Boolean =
+            UrlPolicy.shouldSkipExternalLookupForHost(host)
     }
 }

@@ -34,6 +34,14 @@ internal class SliderIconView(
         color = initialKnobColor
         style = Paint.Style.FILL
     }
+    var lineColor: Int = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
+        set(value) {
+            if (field != value) {
+                field = value
+                linePaint.color = value
+                invalidate()
+            }
+        }
     var knobColor: Int = initialKnobColor
         set(value) {
             if (field != value) {
@@ -86,15 +94,19 @@ internal class ArcToggleView(
         }
     }
 
+    private var progressAnimator: ValueAnimator? = null
+
     fun setChecked(checked: Boolean, animate: Boolean) {
         if (isChecked == checked && !animate) return
         isChecked = checked
+        progressAnimator?.cancel()
+        progressAnimator = null
         val target = if (checked) 1f else 0f
         if (!animate) {
             progress = target
             invalidate()
         } else {
-            ValueAnimator.ofFloat(progress, target).apply {
+            progressAnimator = ValueAnimator.ofFloat(progress, target).apply {
                 duration = 170
                 addUpdateListener {
                     progress = it.animatedValue as Float
@@ -103,6 +115,12 @@ internal class ArcToggleView(
                 start()
             }
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        progressAnimator?.cancel()
+        progressAnimator = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -184,7 +202,7 @@ internal class AddFolderIconView(
     }
 }
 
-/** Small filled corner triangle indicator for Edge-style tab group pills. */
+/** Plus (+) icon drawn on Canvas. */
 internal class PlusIconView(
     context: Context,
     tint: Int
@@ -215,6 +233,7 @@ internal class PlusIconView(
     }
 }
 
+/** Small filled corner triangle indicator for Edge-style tab group pills. */
 internal class GroupTriangleIconView(
     context: Context,
     tint: Int
@@ -267,6 +286,14 @@ internal class LockIconView(
     context: Context,
     tint: Int
 ) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE
@@ -274,13 +301,14 @@ internal class LockIconView(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val archRect = RectF()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
         val s = resources.displayMetrics.density
-        val archRect = RectF(cx - 2.6f * s, cy - 5f * s, cx + 2.6f * s, cy + 0.2f * s)
+        archRect.set(cx - 2.6f * s, cy - 5f * s, cx + 2.6f * s, cy + 0.2f * s)
         canvas.drawArc(archRect, 180f, 180f, false, paint)
         canvas.drawLine(cx - 2.6f * s, cy - 2.4f * s, cx - 2.6f * s, cy - 0.5f * s, paint)
         canvas.drawLine(cx + 2.6f * s, cy - 2.4f * s, cx + 2.6f * s, cy - 0.5f * s, paint)

@@ -7,7 +7,6 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 
@@ -80,6 +79,14 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
+    val customDarkCount = activity.state.domainDarkModes.size
+    val domainDarkRow = navRow(
+        title = "サイト別のダークモード",
+        valueText = if (customDarkCount == 0) "なし" else "${customDarkCount}件"
+    ) {
+        showDomainDarkModeManager()
+    }
+
     val themeModeValue = when (activity.state.appThemeMode) {
         THEME_MODE_LIGHT -> 1
         THEME_MODE_DARK -> 2
@@ -98,9 +105,7 @@ internal fun SettingsController.refreshDetailedSettings() {
         }
         activity.saveState()
         activity.applyDarkMode()
-        activity.applySpaceThemeBackground()
         activity.refreshSidebarDynamic()
-        refreshDetailedSettings()
     }
 
     detailBody.addView(cardGroup(
@@ -108,12 +113,13 @@ internal fun SettingsController.refreshDetailedSettings() {
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("Web ダークモード", "ページを自動で暗色化（システム連動時もダーク有効）", activity.state.darkMode) { on ->
-            activity.state.darkMode = on
+        toggleRow("Web ダークモード", "ライト専用ページを自動で暗色化（Dark Reader 風・即時反映）", activity.state.darkMode) { on ->
+            activity.state.setDefaultDarkMode(on)
             activity.saveState()
             activity.applyDarkMode()
-            if (activity.isWebViewInitialized()) activity.webView.reload()
-        }
+            refreshDetailedSettings()
+        },
+        domainDarkRow
     ))
 
     // 2. Privacy & Media
@@ -123,6 +129,7 @@ internal fun SettingsController.refreshDetailedSettings() {
         toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
             activity.state.adBlock = on
             activity.saveState()
+            if (activity.isWebViewManagerInitialized()) activity.webViewManager.applyAdBlockSetting()
             if (activity.isWebViewInitialized()) activity.webView.reload()
         },
         toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤー・小窓(PiP)を維持", activity.state.backgroundPlayback) { on ->
@@ -199,21 +206,24 @@ internal fun SettingsController.refreshDetailedSettings() {
     detailBody.addView(sectionLabel("データ"))
     detailBody.addView(cardGroup(
         navRow("設定・スペースを書き出す (JSON)") {
-            activity.launchExportStateBackup()
+            val histCount = activity.state.history.size
+            val archCount = activity.state.archive.size
+            activity.showDarkMenuDialog(
+                "書き出す内容を選択",
+                listOf(
+                    "すべて書き出す（履歴 ${histCount}件・アーカイブ ${archCount}件を含む）",
+                    "設定・スペース・お気に入りのみ（履歴なし・軽量）"
+                )
+            ) { which ->
+                activity.launchExportStateBackup(includeHistory = which == 0)
+            }
         },
         navRow("設定・スペースを読み込む (JSON)") {
-            val msg = TextView(activity).apply {
-                text = "現在のスペース・お気に入り・設定をバックアップファイルの内容で上書きしますか？"
-                textSize = 14.5f
-                setTextColor(activity.muted)
-            }
-            activity.showDarkDialog("バックアップを読み込む", msg, positiveLabel = "ファイルを選択") {
-                activity.launchImportStateBackup()
-            }
+            activity.launchImportStateBackup()
         },
         navRow("閲覧データ・Cookie を消去", danger = true) {
             val msg = TextView(activity).apply {
-                text = "Cookie・キャッシュ・履歴をすべて消去しますか？"
+                text = "Cookie・キャッシュ・履歴・タブの復元データをすべて消去しますか？"
                 textSize = 14.5f
                 setTextColor(activity.muted)
             }
@@ -221,10 +231,16 @@ internal fun SettingsController.refreshDetailedSettings() {
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
-                for (wv in activity.webViewPool.values) wv.clearCache(true)
+                for (wv in activity.webViewPool.values) {
+                    wv.clearCache(true)
+                    wv.clearHistory()
+                    wv.clearFormData()
+                }
+                activity.webViewManager.clearAllTabStates()
+                activity.webViewManager.clearSecuritySessionAllows()
                 if (activity.uiReady) activity.faviconCache.clearAll()
-                activity.state.history.clear()
-                activity.saveState()
+                activity.state.clearHistory()
+                activity.saveState(immediate = true)
                 activity.refreshHistoryPage()
                 if (activity.commandBarVisible) activity.refreshCommandBarResults()
                 activity.showInfoSnackbar("閲覧データを消去しました")
@@ -293,6 +309,30 @@ internal fun SettingsController.showDomainDesktopManager() {
         activity.saveState()
         activity.applyDesktopMode()
         if (activity.isWebViewInitialized()) activity.webView.reload()
+        refreshDetailedSettings()
+    }
+}
+
+internal fun SettingsController.showDomainDarkModeManager() {
+    val entries = activity.state.domainDarkModes.entries.sortedBy { it.key }
+    if (entries.isEmpty()) {
+        activity.showInfoSnackbar("サイト別のダークモード設定はありません")
+        return
+    }
+    val items = entries.map { (domain, enabled) ->
+        "$domain（${if (enabled) "常に ON" else "除外 (OFF)"}）— 全体設定に戻す"
+    } + listOf("すべて消去")
+    activity.showDarkMenuDialog("サイト別のダークモード", items) { which ->
+        if (which == entries.size) {
+            activity.state.domainDarkModes.clear()
+            activity.showInfoSnackbar("サイト別のダークモード設定をリセットしました")
+        } else {
+            val d = entries[which].key
+            activity.state.domainDarkModes.remove(d)
+            activity.showInfoSnackbar("$d を全体設定に戻しました")
+        }
+        activity.saveState()
+        activity.applyDarkMode()
         refreshDetailedSettings()
     }
 }

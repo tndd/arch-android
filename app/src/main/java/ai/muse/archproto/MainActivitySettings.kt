@@ -157,6 +157,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         quickOverlay.animate().alpha(1f).setDuration(180).start()
         quickCard.translationY = activity.dpF(380)
         quickCard.post {
+            if (!quickOpen) return@post
             quickCard.translationY = quickCard.height.toFloat().coerceAtLeast(activity.dpF(260))
             quickCard.animate().translationY(0f).setDuration(220)
                 .setInterpolator(DecelerateInterpolator())

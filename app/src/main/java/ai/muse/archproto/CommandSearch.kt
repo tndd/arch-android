@@ -1,8 +1,6 @@
 package ai.muse.archproto
 
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 const val NEW_TAB_URL = "arch://newtab"
@@ -75,27 +73,42 @@ data class CommandResult(
  */
 object CommandSearch {
 
-    private val schemeRegex = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
-    private val hostLikeRegex = Regex("^([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(:\\d+)?(/.*)?$")
-    private val ipLikeRegex = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?(/.*)?$")
-    private val localhostRegex = Regex("^localhost(:\\d+)?(/.*)?$", RegexOption.IGNORE_CASE)
+    private val httpSchemeRegex = Regex("^https?://[^\\s]+", RegexOption.IGNORE_CASE)
+    private val hostLikeRegex = Regex("^([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(:\\d+)?([/?#].*)?$")
+    private val ipLikeRegex = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?([/?#].*)?$")
+    private val localhostRegex = Regex("^localhost(:\\d+)?([/?#].*)?$", RegexOption.IGNORE_CASE)
+    private val ipv6BracketRegex = Regex("^\\[[0-9a-fA-F:]+\\](:\\d+)?([/?#].*)?$")
+    private val whitespaceRegex = Regex("\\s+")
+    private const val MAX_SUGGEST_BYTES = 64 * 1024
 
     fun looksLikeUrl(raw: String): Boolean {
         val s = raw.trim()
-        if (s.isEmpty() || s.contains(" ") || s.contains("　")) return false
-        return schemeRegex.containsMatchIn(s) ||
-            hostLikeRegex.matches(s) ||
-            ipLikeRegex.matches(s) ||
-            localhostRegex.matches(s)
+        if (s.isEmpty() || s.any { it.isWhitespace() || it == '　' }) return false
+        if (httpSchemeRegex.matches(s)) {
+            return UrlPolicy.extractHost(s) != null
+        }
+        if (ipLikeRegex.matches(s)) {
+            val hostPart = s.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
+            return UrlPolicy.isIpv4Literal(hostPart)
+        }
+        return hostLikeRegex.matches(s) ||
+            localhostRegex.matches(s) ||
+            ipv6BracketRegex.matches(s)
     }
 
     fun normalizeUrl(raw: String): String {
         val s = raw.trim()
-        return when {
-            s.startsWith("http://", ignoreCase = true) ||
-                s.startsWith("https://", ignoreCase = true) -> s
-            localhostRegex.matches(s) || ipLikeRegex.matches(s) -> "http://$s"
-            else -> "https://$s"
+        if (s.startsWith("http://", ignoreCase = true) ||
+            s.startsWith("https://", ignoreCase = true)
+        ) {
+            return s
+        }
+        val hostPart = s.substringBefore('/').substringBefore('?').substringBefore('#')
+            .let { if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':') }
+        return if (UrlPolicy.isStrictlyPrivateOrLocalHost(hostPart)) {
+            "http://$s"
+        } else {
+            "https://$s"
         }
     }
 
@@ -262,20 +275,19 @@ object CommandSearch {
         val q = query.trim()
         if (q.isEmpty() || q.startsWith("@") || looksLikeUrl(q)) return emptyList()
         val encoded = URLEncoder.encode(q, "UTF-8")
+        // プライバシー保護: Kagi / Perplexity 選択時は他社 (Google) へ入力クエリを送信しない。
         val endpoint = when (engineId) {
             "duckduckgo" -> "https://duckduckgo.com/ac/?q=$encoded&type=list"
-            else -> "https://suggestqueries.google.com/complete/search?client=firefox&hl=ja&q=$encoded"
+            "google" -> "https://suggestqueries.google.com/complete/search?client=firefox&hl=ja&ie=utf-8&oe=utf-8&q=$encoded"
+            else -> return emptyList()
         }
-        var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2500
-                readTimeout = 2500
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
-            if (conn.responseCode !in 200..299) return emptyList()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = SafeHttpClient.getTextUtf8(
+                urlString = endpoint,
+                maxBytes = MAX_SUGGEST_BYTES,
+                connectTimeoutMs = 2_500,
+                readTimeoutMs = 2_500
+            ) ?: return emptyList()
             val arr = JSONArray(body)
             val list = arr.optJSONArray(1) ?: return emptyList()
             val out = mutableListOf<String>()
@@ -290,8 +302,6 @@ object CommandSearch {
             out
         } catch (_: Exception) {
             emptyList()
-        } finally {
-            conn?.disconnect()
         }
     }
 
@@ -384,10 +394,10 @@ object CommandSearch {
                 histCount++
             }
 
-            return out
+            return out.take(limit)
         }
 
-        val tokens = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = q.lowercase().split(whitespaceRegex).filter { it.isNotEmpty() }
         val byUrl = mutableMapOf<String, CommandResult>()
 
         fun consider(item: CommandResult) {
@@ -405,13 +415,14 @@ object CommandSearch {
             val isCur = sp.id == currentSpaceId
             for (tab in sp.tabs) {
                 if (tab.id == excludeTabId || tab.url.isBlank() || isNewTabUrl(tab.url)) continue
-                val base = matchScore(tokens, tab.displayTitle, tab.url, sp.name) ?: continue
+                val label = if (tab.pinned) tab.sidebarLabel() else tab.displayTitle
+                val base = matchScore(tokens, label, tab.url, sp.name) ?: continue
                 val kind = if (tab.pinned) CommandItemKind.PINNED else CommandItemKind.TAB
                 val boost = (if (tab.pinned) 35 else 45) + (if (isCur) 15 else 0)
                 consider(
                     CommandResult(
                         kind = kind,
-                        title = tab.displayTitle,
+                        title = label,
                         subtitle = compactUrl(tab.url),
                         url = tab.url,
                         tabId = tab.id,
@@ -423,6 +434,23 @@ object CommandSearch {
                     )
                 )
             }
+        }
+
+        // Favorites
+        for (fav in state.favorites) {
+            val url = fav.effectiveUrl
+            if (fav.tabId == excludeTabId || url.isBlank() || isNewTabUrl(url)) continue
+            val base = matchScore(tokens, fav.displayTitle, url, fav.name) ?: continue
+            consider(
+                CommandResult(
+                    kind = CommandItemKind.FAVORITE,
+                    title = fav.displayTitle,
+                    subtitle = compactUrl(url),
+                    url = url,
+                    tabId = fav.tabId,
+                    score = base + 30
+                )
+            )
         }
 
         // History
@@ -516,7 +544,7 @@ object CommandSearch {
         excludeTabId: Long?,
         limit: Int
     ): List<CommandResult> {
-        val tokens = if (q.isEmpty()) emptyList() else q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = if (q.isEmpty()) emptyList() else q.lowercase().split(whitespaceRegex).filter { it.isNotEmpty() }
         val currentSpaceId = state.currentSpaceId
         val orderedSpaces = state.spaces.sortedByDescending { it.id == currentSpaceId }
 
@@ -557,8 +585,10 @@ object CommandSearch {
             }
             CommandSearchMode.ARCHIVE -> {
                 val out = mutableListOf<CommandResult>()
+                val seen = mutableSetOf<String>()
                 for ((idx, a) in state.archive.withIndex()) {
                     if (a.url.isBlank() || isNewTabUrl(a.url)) continue
+                    if (!seen.add(a.url)) continue
                     val score = if (tokens.isEmpty()) (1000 - idx) else {
                         val base = matchScore(tokens, a.title, a.url) ?: continue
                         base + (20 - idx / 10).coerceAtLeast(0)
@@ -658,7 +688,8 @@ object CommandSearch {
                         score = score,
                         badgeLabel = "操作"
                     )
-                }.take(limit)
+                }.let { list -> if (tokens.isEmpty()) list else list.sortedByDescending { it.score } }
+                    .take(limit)
             }
             CommandSearchMode.NORMAL -> emptyList()
         }

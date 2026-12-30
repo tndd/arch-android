@@ -259,8 +259,8 @@ internal fun MainActivity.showFolderConfigDialog(
     showKeyboard(input)
 }
 
-internal fun MainActivity.showBottomSheet(content: View) {
-    sheetPresenter?.showBottomSheet(content)
+internal fun MainActivity.showBottomSheet(content: View, onDismiss: (() -> Unit)? = null) {
+    sheetPresenter?.showBottomSheet(content, onDismiss)
 }
 
 internal fun MainActivity.showDarkDialog(
@@ -269,8 +269,11 @@ internal fun MainActivity.showDarkDialog(
     positiveLabel: String? = null,
     negativeLabel: String? = "キャンセル",
     danger: Boolean = false,
+    onNegative: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
     onPositive: (() -> Unit)? = null
 ) {
+    var settled = false
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     box.addView(TextView(this).apply {
         text = title
@@ -294,7 +297,11 @@ internal fun MainActivity.showDarkDialog(
                 textSize = 14.5f
                 setTextColor(muted)
                 setPadding(dp(16), dp(10), dp(16), dp(10))
-                setOnClickListener { dismissActiveSheet() }
+                setOnClickListener {
+                    settled = true
+                    onNegative?.invoke()
+                    dismissActiveSheet()
+                }
             })
         }
         if (positiveLabel != null) {
@@ -308,6 +315,7 @@ internal fun MainActivity.showDarkDialog(
                 setPadding(dp(18), dp(10), dp(18), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
                 setOnClickListener {
+                    settled = true
                     val currentOverlay = activeSheetOverlay
                     onPositive?.invoke()
                     if (activeSheetOverlay === currentOverlay) {
@@ -318,7 +326,12 @@ internal fun MainActivity.showDarkDialog(
         }
         box.addView(btnRow)
     }
-    showBottomSheet(box)
+    showBottomSheet(box) {
+        if (!settled) {
+            settled = true
+            onDismiss?.invoke()
+        }
+    }
 }
 
 internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
