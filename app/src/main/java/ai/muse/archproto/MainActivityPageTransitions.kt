@@ -268,7 +268,10 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: Bitmap?) {
     webView.animate().cancel()
     navSnapshotView?.let { old ->
         old.animate().cancel()
+        val oldBmp = (old.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        old.setImageDrawable(null)
         root.removeView(old)
+        if (oldBmp != null && !oldBmp.isRecycled) oldBmp.recycle()
         navSnapshotView = null
     }
     if (snapshot == null) {

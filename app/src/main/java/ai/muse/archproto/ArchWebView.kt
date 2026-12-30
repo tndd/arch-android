@@ -105,7 +105,10 @@ internal class ArchWebView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val restore = pipRestore ?: return
-        canvas.drawColor(((parent as? View)?.background as? ColorDrawable)?.color ?: android.graphics.Color.BLACK)
+        val parentColor = ((parent as? View)?.background as? ColorDrawable)?.color
+            ?.takeIf { android.graphics.Color.alpha(it) > 0 }
+            ?: android.graphics.Color.BLACK
+        canvas.drawColor(parentColor)
         val isVisibleWindowDraw = isAttachedToWindow &&
             windowVisibility == View.VISIBLE &&
             !isActivityStopped() &&

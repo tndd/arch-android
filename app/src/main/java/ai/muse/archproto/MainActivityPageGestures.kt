@@ -58,7 +58,9 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     }
 
     fun move(current: PageGesture, ev: MotionEvent): Boolean {
-        if (current.mode == PageSwipeMode.IGNORED || sidebarOpen || commandBarVisible) return webTouchCancelled
+        val sidebarBlocks = sidebarOpen && !isTwoPaneActive
+        val commandBarBlocks = commandBarVisible && current.mode != PageSwipeMode.NEW_PAGE_DRAG
+        if (current.mode == PageSwipeMode.IGNORED || sidebarBlocks || commandBarBlocks) return webTouchCancelled
         velocity.track(ev)
         val dx = ev.rawX - downX
         val dy = ev.rawY - downY
@@ -67,7 +69,9 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         val previous = current.mode
         val wasArmed = current.armed
         current.move(dx, dy, top, root && targetWebView.url == probeUrl, space.activeTab()?.id == swipeGuardId)
-        if (webTouchCancelled && !current.pulling) {
+        // プル更新から上へ押し戻してページスクロールへ復帰した瞬間のみ WebView へタッチを戻す。
+        // OPEN_SIDEBAR / NEW_PAGE_DRAG 中に毎フレーム ACTION_DOWN を再送しないよう previous を確認する。
+        if (webTouchCancelled && previous == PageSwipeMode.PULL_TO_REFRESH && !current.pulling) {
             resetPullRefreshIndicatorImmediate()
             sendTouch(ev, MotionEvent.ACTION_DOWN)
             webTouchCancelled = false
@@ -82,6 +86,10 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
                 applySidebarDrag(dx)
             }
             PageSwipeMode.NEW_PAGE_DRAG -> {
+                if (!webTouchCancelled) {
+                    sendTouch(ev, MotionEvent.ACTION_CANCEL)
+                    webTouchCancelled = true
+                }
                 if (previous != current.mode) beginNewPageDrag()
                 applyNewPageDrag(dx)
             }

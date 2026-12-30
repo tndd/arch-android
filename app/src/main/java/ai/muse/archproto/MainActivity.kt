@@ -259,7 +259,11 @@ class MainActivity : Activity() {
             PackageManager.PERMISSION_GRANTED
         ) return
         notifPermissionRequested = true
-        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
+        requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
+            if (granted && isWebViewManagerInitialized()) {
+                webViewManager.repostMediaNotificationIfActive()
+            }
+        }
     }
 
     internal fun stopBackgroundMedia() {
@@ -695,6 +699,15 @@ class MainActivity : Activity() {
         mediaCommandListener = null
         commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
         commandBarSuggestExecutor.shutdownNow()
+        barColorAnimator?.cancel()
+        barColorAnimator = null
+        stockToggleAnimator?.cancel()
+        stockToggleAnimator = null
+        drag.favHeightAnimator?.cancel()
+        drag.favHeightAnimator = null
+        exitFullscreenVideo()
+        sheetPresenter?.dismiss()
+        snackbarPresenter?.dismiss()
         hideReaderMode()
         if (::navGestureController.isInitialized) navGestureController.clearAll()
         if (::webViewManager.isInitialized) {
@@ -764,10 +777,22 @@ class MainActivity : Activity() {
         Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$isStopped")
         if (isInPictureInPictureMode) {
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
+            if (isTwoPaneActive) {
+                sidebar.visibility = View.GONE
+                (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                    if (lp.leftMargin != 0) {
+                        lp.leftMargin = 0
+                        webContainer.layoutParams = lp
+                    }
+                }
+            }
             dismissActiveSheet()
             hideSettingsPage()
             hideHistoryPage()
             hideFindInPage()
+            hideReaderMode()
+            hideWebErrorOverlay()
+            navGestureController.cleanupImmediate()
             pageProgressBar.visibility = View.GONE
             topBarBackdrop.visibility = View.GONE
             bottomBarBackdrop.visibility = View.GONE
@@ -779,6 +804,7 @@ class MainActivity : Activity() {
             )
         } else {
             state.lastPausedAt = System.currentTimeMillis()
+            sidebar.visibility = View.VISIBLE
             webViewManager.onPipModeChanged(
                 isInPip = false,
                 isChangingConfigurations = isChangingConfigurations,

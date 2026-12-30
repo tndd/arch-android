@@ -56,6 +56,7 @@ internal class WebViewPoolManager(
     private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val darkDocStartScripts = mutableMapOf<Long, ScriptHandler>()
+    private val ytAdDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val mediaBridgeTokens = mutableMapOf<Long, String>()
     private val renderCrashTracker = mutableMapOf<Long, Pair<Long, Int>>()
     private val tabStateStore = TabWebStateStore(activity.filesDir)
@@ -146,6 +147,26 @@ internal class WebViewPoolManager(
                 setOf("*")
             )
         } catch (_: Exception) {
+        }
+    }
+
+    private fun syncDocumentStartYtAdScript(tabId: Long, wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        ytAdDocStartScripts.remove(tabId)?.remove()
+        if (!activity.isStateInitialized() || !activity.state.adBlock) return
+        try {
+            ytAdDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                AdBlocker.youtubeDocumentStartScript,
+                setOf("*")
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    fun applyAdBlockSetting() {
+        for ((id, wv) in poolReadOnlyView) {
+            syncDocumentStartYtAdScript(id, wv)
         }
     }
 
@@ -326,6 +347,7 @@ internal class WebViewPoolManager(
             }
             syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
             syncDocumentStartDarkScript(tabId, this)
+            syncDocumentStartYtAdScript(tabId, this)
             setDownloadListener { url, ua, cd, mime, _ ->
                 if (url.startsWith("blob:", ignoreCase = true)) {
                     activity.startBlobDownload(this, url, cd, mime)
@@ -836,6 +858,10 @@ internal class WebViewPoolManager(
             darkDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
+        try {
+            ytAdDocStartScripts.remove(tabId)?.remove()
+        } catch (_: Exception) {
+        }
         mediaBridgeTokens.remove(tabId)
         suppressHistoryTabs.remove(tabId)
         loadingTabIds.remove(tabId)
@@ -869,6 +895,7 @@ internal class WebViewPoolManager(
             }
             try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             try { darkDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
+            try { ytAdDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             mediaBridgeTokens.remove(tabId)
             suppressHistoryTabs.remove(tabId)
             loadingTabIds.remove(tabId)
@@ -905,6 +932,10 @@ internal class WebViewPoolManager(
             try { handler.remove() } catch (_: Exception) {}
         }
         darkDocStartScripts.clear()
+        for (handler in ytAdDocStartScripts.values) {
+            try { handler.remove() } catch (_: Exception) {}
+        }
+        ytAdDocStartScripts.clear()
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)

@@ -86,15 +86,19 @@ internal class ArcToggleView(
         }
     }
 
+    private var progressAnimator: ValueAnimator? = null
+
     fun setChecked(checked: Boolean, animate: Boolean) {
         if (isChecked == checked && !animate) return
         isChecked = checked
+        progressAnimator?.cancel()
+        progressAnimator = null
         val target = if (checked) 1f else 0f
         if (!animate) {
             progress = target
             invalidate()
         } else {
-            ValueAnimator.ofFloat(progress, target).apply {
+            progressAnimator = ValueAnimator.ofFloat(progress, target).apply {
                 duration = 170
                 addUpdateListener {
                     progress = it.animatedValue as Float
@@ -103,6 +107,12 @@ internal class ArcToggleView(
                 start()
             }
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        progressAnimator?.cancel()
+        progressAnimator = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {

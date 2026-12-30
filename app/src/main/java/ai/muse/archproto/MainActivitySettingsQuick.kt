@@ -493,6 +493,7 @@ internal fun SettingsController.refreshQuickSheet() {
         ) {
             activity.state.adBlock = !activity.state.adBlock
             activity.saveState()
+            if (activity.isWebViewManagerInitialized()) activity.webViewManager.applyAdBlockSetting()
             if (activity.isWebViewInitialized()) activity.webView.reload()
             refreshQuickSheet()
         },

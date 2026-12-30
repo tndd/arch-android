@@ -14,16 +14,32 @@ internal object SystemBarTintParser {
         val bottomColor: Int?
     )
 
+    private val RGB_CSS_REGEX = Regex("""^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$""")
+
     val PROBE_JS: String = """
         (function() {
           try {
+            function normalizeCssColor(raw) {
+              if (!raw) return null;
+              var el = document.createElement('span');
+              el.style.color = '';
+              el.style.color = raw;
+              if (!el.style.color) return null;
+              var host = document.body || document.documentElement;
+              if (!host) return raw;
+              el.style.display = 'none';
+              host.appendChild(el);
+              var resolved = getComputedStyle(el).color;
+              host.removeChild(el);
+              return resolved || raw;
+            }
             function visibleBg(el) {
               var cur = el;
               while (cur && cur.nodeType === 1) {
                 var cs = getComputedStyle(cur);
                 if (cs && cs.backgroundColor && cs.backgroundColor !== 'transparent' && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
                   var m = cs.backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
-                  if (m && (m[4] === undefined || parseFloat(m[4]) > 0.25)) {
+                  if (m && (m[4] === undefined || parseFloat(m[4]) >= 0.25)) {
                     return cs.backgroundColor;
                   }
                 }
@@ -32,12 +48,15 @@ internal object SystemBarTintParser {
               return null;
             }
             var metaTop = null;
-            var metas = document.querySelectorAll('meta[name="theme-color"]');
+            var metas = document.querySelectorAll('meta[name="theme-color" i]');
             for (var i = 0; i < metas.length; i++) {
               var media = metas[i].getAttribute('media');
               if (!media || (window.matchMedia && window.matchMedia(media).matches)) {
                 var c = metas[i].getAttribute('content');
-                if (c && c.trim()) { metaTop = c.trim(); break; }
+                if (c && c.trim()) {
+                  var norm = normalizeCssColor(c.trim());
+                  if (norm) { metaTop = norm; break; }
+                }
               }
             }
             var w = Math.max(1, window.innerWidth || 360);
@@ -82,7 +101,7 @@ internal object SystemBarTintParser {
                 else -> null
             }
         }
-        val rgbMatch = Regex("""^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$""").matchEntire(s)
+        val rgbMatch = RGB_CSS_REGEX.matchEntire(s)
         if (rgbMatch != null) {
             val r = rgbMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
             val g = rgbMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
@@ -118,7 +137,7 @@ internal object SystemBarTintParser {
             val obj = JSONObject(unquoted)
             val top = parseCssColor(obj.optString("top", ""))
             val bottom = parseCssColor(obj.optString("bottom", ""))
-            if (top == null && bottom == null) null else PageBarColors(top, bottom ?: top)
+            if (top == null && bottom == null) null else PageBarColors(top ?: bottom, bottom ?: top)
         } catch (_: Exception) {
             null
         }

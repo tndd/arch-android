@@ -105,9 +105,7 @@ internal fun SettingsController.refreshDetailedSettings() {
         }
         activity.saveState()
         activity.applyDarkMode()
-        activity.applySpaceThemeBackground()
         activity.refreshSidebarDynamic()
-        refreshDetailedSettings()
     }
 
     detailBody.addView(cardGroup(
@@ -131,6 +129,7 @@ internal fun SettingsController.refreshDetailedSettings() {
         toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
             activity.state.adBlock = on
             activity.saveState()
+            if (activity.isWebViewManagerInitialized()) activity.webViewManager.applyAdBlockSetting()
             if (activity.isWebViewInitialized()) activity.webView.reload()
         },
         toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤー・小窓(PiP)を維持", activity.state.backgroundPlayback) { on ->

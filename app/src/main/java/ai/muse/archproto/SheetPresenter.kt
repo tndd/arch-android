@@ -1,6 +1,5 @@
 package ai.muse.archproto
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
@@ -8,10 +7,11 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * ボトムシートおよび中央ポップアップのライフサイクルとインセットを一元管理する。
+ * ボトムシートおよび中央ポップアップのライフサイクル・インセット・`onDismiss` を一元管理する。
  * [OverlayPanel] として登録することで、IME・システムバー変更時の余白追従を自動化する。
  */
 internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel {
@@ -19,6 +19,7 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         private set
     private var card: View? = null
     private var isCentered: Boolean = false
+    private var onDismissCallback: (() -> Unit)? = null
 
     val isShown: Boolean
         get() = overlay != null
@@ -29,25 +30,31 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         if (isCentered) {
             activeOverlay.setPadding(0, topInset, 0, bottom)
         } else {
-            activeOverlay.setPadding(0, 0, 0, 0)
+            activeOverlay.setPadding(0, topInset, 0, 0)
             card?.setPadding(activity.dp(20), activity.dp(4), activity.dp(20), activity.dp(18) + bottom)
         }
     }
 
-    override fun applyTheme(palette: ThemePalette) = Unit
+    override fun applyTheme(palette: ThemePalette) {
+        overlay?.setBackgroundColor(palette.scrimColor)
+    }
 
     fun dismiss() {
         val currentOverlay = overlay ?: return
         val currentCard = card
         val centered = isCentered
+        val dismissCb = onDismissCallback
         overlay = null
         card = null
         isCentered = false
+        onDismissCallback = null
         // フェードアウト中（150-180ms）のタップを吸い込まないよう即座にクリック判定を切る。
         currentOverlay.isClickable = false
         currentOverlay.setOnClickListener(null)
         currentCard?.setOnTouchListener(null)
         activity.hideKeyboard()
+        dismissCb?.invoke()
+        activity.syncSystemBarAppearance(animate = true)
         currentOverlay.animate().alpha(0f).setDuration(150).start()
         if (currentCard != null) {
             if (centered) {
@@ -65,10 +72,10 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         }
     }
 
-    fun showCenterPopup(content: View) {
+    fun showCenterPopup(content: View, onDismiss: (() -> Unit)? = null) {
         dismiss()
         val sheetOverlay = FrameLayout(activity).apply {
-            setBackgroundColor(Color.argb(0xA6, 8, 9, 22))
+            setBackgroundColor(activity.themePalette.scrimColor)
             elevation = activity.dpF(28)
             alpha = 0f
             setPadding(0, activity.lastTopInset, 0, maxOf(activity.lastBottomInset, activity.lastImeInset))
@@ -95,6 +102,8 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         overlay = sheetOverlay
         card = popupCard
         isCentered = true
+        onDismissCallback = onDismiss
+        activity.syncSystemBarAppearance(animate = true)
 
         sheetOverlay.animate().alpha(1f).setDuration(170).start()
         popupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
@@ -102,13 +111,14 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
             .start()
     }
 
-    fun showBottomSheet(content: View) {
+    fun showBottomSheet(content: View, onDismiss: (() -> Unit)? = null) {
         dismiss()
         isCentered = false
         val sheetOverlay = FrameLayout(activity).apply {
-            setBackgroundColor(Color.argb(0x99, 8, 9, 22))
+            setBackgroundColor(activity.themePalette.scrimColor)
             elevation = activity.dpF(28)
             alpha = 0f
+            setPadding(0, activity.lastTopInset, 0, 0)
             setOnClickListener { dismiss() }
         }
         val sheetCard = BottomSheetCardLayout(activity).apply {
@@ -119,12 +129,26 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
                 activity.dp(20),
                 activity.dp(18) + maxOf(activity.lastBottomInset, activity.lastImeInset)
             )
-            onDismiss = { dismiss() }
+            this.onDismiss = { dismiss() }
         }
         val handle = activity.sheetHandleView()
         sheetCard.handleArea = handle
         sheetCard.addView(handle)
-        sheetCard.addView(content)
+
+        // 項目数が多い一覧ダイアログが画面外へはみ出さないよう ScrollView で包む。
+        val maxScrollH = (activity.resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val scroll = object : ScrollView(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val capped = MeasureSpec.makeMeasureSpec(maxScrollH, MeasureSpec.AT_MOST)
+                super.onMeasure(widthMeasureSpec, capped)
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(content, FrameLayout.LayoutParams(-1, -2))
+        }
+        sheetCard.nestedScrollView = scroll
+        sheetCard.addView(scroll, LinearLayout.LayoutParams(-1, -2))
 
         sheetOverlay.addView(sheetCard, FrameLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.BOTTOM
@@ -132,10 +156,14 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         activity.root.addView(sheetOverlay, FrameLayout.LayoutParams(-1, -1))
         overlay = sheetOverlay
         card = sheetCard
+        onDismissCallback = onDismiss
+        activity.syncSystemBarAppearance(animate = true)
 
         sheetCard.translationY = activity.dpF(360)
         sheetOverlay.animate().alpha(1f).setDuration(180).start()
         sheetCard.post {
+            // post 実行前に閉じられた場合の再アニメ化レースを防ぐ。
+            if (overlay !== sheetOverlay) return@post
             sheetCard.translationY = sheetCard.height.toFloat().coerceAtLeast(activity.dpF(220))
             sheetCard.animate().translationY(0f).setDuration(220)
                 .setInterpolator(DecelerateInterpolator())
@@ -152,7 +180,7 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
     override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
         val bar = view ?: return
         (bar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            lp.bottomMargin = maxOf(bottomInset, activity.dp(12)) + activity.dp(14)
+            lp.bottomMargin = maxOf(bottomInset, imeInset, activity.dp(12)) + activity.dp(14)
             bar.layoutParams = lp
         }
     }
@@ -219,7 +247,7 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             leftMargin = activity.dp(16)
             rightMargin = activity.dp(16)
-            bottomMargin = maxOf(activity.lastBottomInset, activity.dp(12)) + activity.dp(14)
+            bottomMargin = maxOf(activity.lastBottomInset, activity.lastImeInset, activity.dp(12)) + activity.dp(14)
         }
         activity.root.addView(bar, lp)
         view = bar

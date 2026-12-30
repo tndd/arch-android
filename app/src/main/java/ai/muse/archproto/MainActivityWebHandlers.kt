@@ -28,7 +28,6 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -129,45 +128,51 @@ internal fun sanitizeDownloadFileName(raw: String, fallbackExt: String): String 
 }
 
 internal fun MainActivity.saveDataUrlToDownloads(dataUrl: String, suggestedFileName: String? = null) {
-    try {
-        val comma = dataUrl.indexOf(',')
-        if (comma < 0) return
-        val meta = dataUrl.substring(5, comma)
-        val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-        val bytes = if (meta.contains(";base64", ignoreCase = true)) {
-            android.util.Base64.decode(dataUrl.substring(comma + 1), android.util.Base64.DEFAULT)
-        } else {
-            Uri.decode(dataUrl.substring(comma + 1)).toByteArray()
-        }
-        val fileName = if (!suggestedFileName.isNullOrBlank()) {
-            sanitizeDownloadFileName(suggestedFileName, ext)
-        } else {
-            "arch_${System.currentTimeMillis()}.$ext"
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+    val comma = dataUrl.indexOf(',')
+    if (comma < 5) return
+    val meta = dataUrl.substring(5, comma)
+    val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
+    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+    val fileName = if (!suggestedFileName.isNullOrBlank()) {
+        sanitizeDownloadFileName(suggestedFileName, ext)
+    } else {
+        "arch_${System.currentTimeMillis()}.$ext"
+    }
+    val payload = dataUrl.substring(comma + 1)
+    val isBase64 = meta.contains(";base64", ignoreCase = true)
+    val resolver = contentResolver
+    val fallbackDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+    java.util.concurrent.ForkJoinPool.commonPool().execute {
+        val saved = try {
+            val bytes = if (isBase64) {
+                android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            } else {
+                Uri.decode(payload).toByteArray()
             }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                showInfoSnackbar("保存しました: $fileName")
-                return
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    true
+                } else false
+            } else {
+                fallbackDir.mkdirs()
+                val outFile = File(fallbackDir, fileName)
+                FileOutputStream(outFile).use { it.write(bytes) }
+                true
             }
-        } else {
-            val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-            dir.mkdirs()
-            val outFile = File(dir, fileName)
-            FileOutputStream(outFile).use { it.write(bytes) }
-            showInfoSnackbar("保存しました: $fileName")
-            return
+        } catch (_: Exception) {
+            false
         }
-        showInfoSnackbar("保存できませんでした")
-    } catch (_: Exception) {
-        showInfoSnackbar("保存できませんでした")
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            showInfoSnackbar(if (saved) "保存しました: $fileName" else "保存できませんでした")
+        }
     }
 }
 
@@ -321,6 +326,21 @@ internal fun MainActivity.handleWebPermissionRequest(request: PermissionRequest)
         body = msg,
         positiveLabel = "許可",
         negativeLabel = "拒否",
+        onNegative = {
+            if (!handled) {
+                handled = true
+                permKeys.forEach { state.setSitePermission(originHost, it, false) }
+                saveState()
+                try { request.deny() } catch (_: Exception) {}
+            }
+        },
+        onDismiss = {
+            // 背景タップ・戻る・PiP 時は今回限り拒否とし、永続拒否は保存しない。
+            if (!handled) {
+                handled = true
+                try { request.deny() } catch (_: Exception) {}
+            }
+        },
         onPositive = {
             handled = true
             permKeys.forEach { state.setSitePermission(originHost, it, true) }
@@ -337,17 +357,6 @@ internal fun MainActivity.handleWebPermissionRequest(request: PermissionRequest)
             }
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                permKeys.forEach { state.setSitePermission(originHost, it, false) }
-                saveState()
-                try { request.deny() } catch (_: Exception) {}
-            }
-        }
-    })
 }
 
 internal fun MainActivity.handleGeolocationPermissionRequest(
@@ -355,15 +364,25 @@ internal fun MainActivity.handleGeolocationPermissionRequest(
     callback: GeolocationPermissions.Callback
 ) {
     val host = Uri.parse(origin).host?.takeIf { it.isNotBlank() } ?: origin
+    fun hasAnyLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun grantLocationWithRuntimeCheck() {
+        if (hasAnyLocationPermission()) {
+            callback.invoke(origin, true, true)
+            return
+        }
+        requestRuntimePermissions(
+            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+        ) { granted ->
+            callback.invoke(origin, granted || hasAnyLocationPermission(), true)
+        }
+    }
+
     when (state.getSitePermission(host, SITE_PERM_LOCATION)) {
         true -> {
-            requestRuntimePermissions(
-                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
-            ) { granted ->
-                val hasAny = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                callback.invoke(origin, granted || hasAny, true)
-            }
+            grantLocationWithRuntimeCheck()
             return
         }
         false -> {
@@ -383,30 +402,27 @@ internal fun MainActivity.handleGeolocationPermissionRequest(
         body = msg,
         positiveLabel = "許可",
         negativeLabel = "拒否",
-        onPositive = {
-            handled = true
-            state.setSitePermission(host, SITE_PERM_LOCATION, true)
-            saveState()
-            requestRuntimePermissions(
-                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
-            ) { granted ->
-                val hasAny = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                callback.invoke(origin, granted || hasAny, true)
-            }
-        }
-    )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
+        onNegative = {
             if (!handled) {
                 handled = true
                 state.setSitePermission(host, SITE_PERM_LOCATION, false)
                 saveState()
                 callback.invoke(origin, false, false)
             }
+        },
+        onDismiss = {
+            if (!handled) {
+                handled = true
+                callback.invoke(origin, false, false)
+            }
+        },
+        onPositive = {
+            handled = true
+            state.setSitePermission(host, SITE_PERM_LOCATION, true)
+            saveState()
+            grantLocationWithRuntimeCheck()
         }
-    })
+    )
 }
 
 // ---- Custom JS dialogs, SSL & HTTP warning sheets, non-polluting error overlay ----
@@ -428,20 +444,17 @@ internal fun MainActivity.showJsAlertDialog(url: String?, message: String?, resu
         body = body,
         positiveLabel = "OK",
         negativeLabel = null,
+        onDismiss = {
+            if (!handled) {
+                handled = true
+                result.cancel()
+            }
+        },
         onPositive = {
             handled = true
             result.confirm()
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                result.cancel()
-            }
-        }
-    })
 }
 
 internal fun MainActivity.showJsConfirmDialog(url: String?, message: String?, result: JsResult) {
@@ -451,25 +464,24 @@ internal fun MainActivity.showJsConfirmDialog(url: String?, message: String?, re
         setTextColor(textMain)
     }
     var handled = false
+    val cancelOnce = {
+        if (!handled) {
+            handled = true
+            result.cancel()
+        }
+    }
     showDarkDialog(
         title = jsDialogHostTitle(url, "確認"),
         body = body,
         positiveLabel = "OK",
         negativeLabel = "キャンセル",
+        onNegative = cancelOnce,
+        onDismiss = cancelOnce,
         onPositive = {
             handled = true
             result.confirm()
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                result.cancel()
-            }
-        }
-    })
 }
 
 internal fun MainActivity.showJsPromptDialog(
@@ -492,25 +504,24 @@ internal fun MainActivity.showJsPromptDialog(
         addView(input)
     }
     var handled = false
+    val cancelOnce = {
+        if (!handled) {
+            handled = true
+            result.cancel()
+        }
+    }
     showDarkDialog(
         title = jsDialogHostTitle(url, "入力"),
         body = box,
         positiveLabel = "OK",
         negativeLabel = "キャンセル",
+        onNegative = cancelOnce,
+        onDismiss = cancelOnce,
         onPositive = {
             handled = true
             result.confirm(input.text.toString())
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                result.cancel()
-            }
-        }
-    })
     showKeyboard(input)
 }
 
@@ -522,26 +533,25 @@ internal fun MainActivity.showJsBeforeUnloadDialog(url: String?, message: String
         setTextColor(muted)
     }
     var handled = false
+    val cancelOnce = {
+        if (!handled) {
+            handled = true
+            result.cancel()
+        }
+    }
     showDarkDialog(
         title = "${jsDialogHostTitle(url, "ページ")} から移動",
         body = body,
         positiveLabel = "移動する",
         negativeLabel = "留まる",
         danger = true,
+        onNegative = cancelOnce,
+        onDismiss = cancelOnce,
         onPositive = {
             handled = true
             result.confirm()
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                result.cancel()
-            }
-        }
-    })
 }
 
 internal fun MainActivity.showSslErrorDialog(
@@ -564,26 +574,25 @@ internal fun MainActivity.showSslErrorDialog(
         setTextColor(muted)
     }
     var handled = false
+    val cancelOnce = {
+        if (!handled) {
+            handled = true
+            handler.cancel()
+        }
+    }
     showDarkDialog(
         title = "証明書の警告",
         body = body,
         positiveLabel = "危険を理解して続行",
         negativeLabel = "戻る（推奨）",
         danger = true,
+        onNegative = cancelOnce,
+        onDismiss = cancelOnce,
         onPositive = {
             handled = true
             onProceed()
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                handler.cancel()
-            }
-        }
-    })
 }
 
 internal fun MainActivity.showCleartextHttpWarningDialog(
@@ -712,25 +721,24 @@ internal fun MainActivity.showHttpAuthDialog(
         addView(passInput)
     }
     var handled = false
+    val cancelOnce = {
+        if (!handled) {
+            handled = true
+            handler.cancel()
+        }
+    }
     showDarkDialog(
         title = "$host にログイン",
         body = box,
         positiveLabel = "ログイン",
         negativeLabel = "キャンセル",
+        onNegative = cancelOnce,
+        onDismiss = cancelOnce,
         onPositive = {
             handled = true
             handler.proceed(userInput.text.toString(), passInput.text.toString())
         }
     )
-    activeSheetOverlay?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            if (!handled) {
-                handled = true
-                handler.cancel()
-            }
-        }
-    })
     showKeyboard(userInput)
 }
 
@@ -779,6 +787,7 @@ private fun MainActivity.setImmersiveSystemBars(hidden: Boolean) {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
+        if (!hidden) syncSystemBarAppearance(animate = false)
     }
 }
 

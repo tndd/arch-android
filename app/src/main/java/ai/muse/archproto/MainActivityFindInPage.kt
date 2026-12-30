@@ -10,17 +10,22 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 
 // ---- Find in Page floating bar controller ----------------------------------
 
 internal class FindInPageController(private val activity: MainActivity) : OverlayPanel {
 
     val bar: LinearLayout
+    private val searchIcon: SearchIconView
     private val findInput: EditText
     private val findCountText: TextView
+    private val actionButtons = mutableListOf<TextView>()
+    private var attachedTarget: android.webkit.WebView? = null
     var isOpen: Boolean = false
         private set
+
+    private fun currentTargetWebView(): android.webkit.WebView? =
+        activity.readerWebView ?: if (activity.isWebViewInitialized()) activity.webView else null
 
     init {
         bar = LinearLayout(activity).apply {
@@ -33,8 +38,9 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
             setOnTouchListener { _, _ -> true }
         }
 
+        searchIcon = SearchIconView(activity, activity.muted)
         bar.addView(
-            SearchIconView(activity, activity.muted),
+            searchIcon,
             LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
                 rightMargin = activity.dp(8)
             }
@@ -52,8 +58,8 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
-                    if (text.isNotEmpty() && activity.isWebViewInitialized()) {
-                        activity.webView.findNext(true)
+                    if (text.isNotEmpty()) {
+                        currentTargetWebView()?.findNext(true)
                     }
                     true
                 } else {
@@ -90,13 +96,13 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
                 activity.hapticTick(this)
                 onClick()
             }
-        }
+        }.also { actionButtons += it }
 
         bar.addView(actionBtn("▲", "前の候補") {
-            if (findInput.text.isNotEmpty() && activity.isWebViewInitialized()) activity.webView.findNext(false)
+            if (findInput.text.isNotEmpty()) currentTargetWebView()?.findNext(false)
         })
         bar.addView(actionBtn("▼", "次の候補") {
-            if (findInput.text.isNotEmpty() && activity.isWebViewInitialized()) activity.webView.findNext(true)
+            if (findInput.text.isNotEmpty()) currentTargetWebView()?.findNext(true)
         })
         bar.addView(actionBtn("✕", "検索を閉じる") {
             hide()
@@ -142,30 +148,33 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 
     override fun applyTheme(palette: ThemePalette) {
         bar.background = barBackground(palette)
+        searchIcon.tintColor = palette.textMuted
         findInput.setTextColor(palette.textMain)
         findInput.setHintTextColor(palette.textMuted)
         findCountText.setTextColor(palette.textMuted)
+        actionButtons.forEach { it.setTextColor(palette.textMain) }
     }
 
     private fun performFind(query: String) {
-        if (!activity.isWebViewInitialized()) return
+        val target = currentTargetWebView() ?: return
         if (query.isEmpty()) {
-            activity.webView.clearMatches()
+            target.clearMatches()
             findCountText.text = ""
             return
         }
-        activity.webView.findAllAsync(query)
+        target.findAllAsync(query)
     }
 
     fun show() {
-        if (!activity.isWebViewInitialized()) return
+        val target = currentTargetWebView() ?: return
         if (activity.commandBarVisible) {
             activity.showInfoSnackbar("ページを開いてから検索してください")
             return
         }
-        if (activity.sidebarOpen) activity.closeSidebar()
+        if (activity.sidebarOpen && !activity.isTwoPaneActive) activity.closeSidebar()
         isOpen = true
-        activity.webView.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+        attachedTarget = target
+        target.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             activity.runOnUiThread {
                 if (!isOpen) return@runOnUiThread
                 val q = findInput.text?.toString() ?: ""
@@ -195,10 +204,14 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
     fun hide() {
         if (!isOpen) return
         isOpen = false
-        if (activity.isWebViewInitialized()) {
-            activity.webView.clearMatches()
-            activity.webView.setFindListener(null)
+        attachedTarget?.let { target ->
+            try {
+                target.clearMatches()
+                target.setFindListener(null)
+            } catch (_: Exception) {
+            }
         }
+        attachedTarget = null
         findInput.setText("")
         findCountText.text = ""
         bar.animate().cancel()

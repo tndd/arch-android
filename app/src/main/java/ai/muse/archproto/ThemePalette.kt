@@ -214,16 +214,17 @@ internal object ThemePaletteFactory {
         return WHITE
     }
 
-    /** Subtle brand tint for favorite tiles based on host name. */
+    /** Subtle brand tint for favorite tiles based on host name (domain-boundary safe). */
     fun favoriteBrandTint(host: String): Int? {
-        val h = host.lowercase().removePrefix("www.")
+        val h = host.trim().lowercase().removePrefix("www.").trimEnd('.')
+        fun matchesDomain(domain: String): Boolean = h == domain || h.endsWith(".$domain")
         return when {
-            h.contains("youtube.") -> 0xFFFF2E2E.toInt()
-            h.contains("mail.google.") -> 0xFFEA4335.toInt()
-            h.contains("gemini.") -> 0xFF5B8CFF.toInt()
-            h.contains("claude.") || h.contains("anthropic.") -> 0xFFD97757.toInt()
-            h.contains("github.") -> 0xFF8B949E.toInt()
-            h.contains("x.com") || h.contains("twitter.") -> 0xFF1DA1F2.toInt()
+            matchesDomain("youtube.com") || matchesDomain("youtu.be") -> 0xFFFF2E2E.toInt()
+            matchesDomain("mail.google.com") -> 0xFFEA4335.toInt()
+            matchesDomain("gemini.google.com") -> 0xFF5B8CFF.toInt()
+            matchesDomain("claude.ai") || matchesDomain("anthropic.com") -> 0xFFD97757.toInt()
+            matchesDomain("github.com") -> 0xFF8B949E.toInt()
+            matchesDomain("x.com") || matchesDomain("twitter.com") -> 0xFF1DA1F2.toInt()
             else -> null
         }
     }

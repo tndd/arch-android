@@ -21,14 +21,19 @@ internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
     }
     val engineId = state.searchEngine
     val r = Runnable {
-        commandBarSuggestExecutor.execute {
-            val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
-            runOnUiThread {
-                if (seq == commandBarSuggestSeq && commandBarVisible) {
-                    commandBarSuggestions = list
-                    refreshCommandBarResults()
+        if (commandBarSuggestExecutor.isShutdown) return@Runnable
+        try {
+            commandBarSuggestExecutor.execute {
+                if (seq != commandBarSuggestSeq) return@execute
+                val list = CommandSearch.fetchSuggestions(q, engineId, maxCount = 5)
+                runOnUiThread {
+                    if (!isDestroyed && seq == commandBarSuggestSeq && commandBarVisible) {
+                        commandBarSuggestions = list
+                        refreshCommandBarResults()
+                    }
                 }
             }
+        } catch (_: Exception) {
         }
     }
     commandBarSuggestRunnable = r

@@ -34,7 +34,7 @@ internal object PageScrollProbe {
                 while(el){
                   if(el.matches('iframe,frame,object,embed,canvas,video,select,textarea')) return null;
                   var st=getComputedStyle(el);
-                  if(!['auto','manipulation','pan-y','pan-x pan-y','pan-y pinch-zoom'].includes(st.touchAction))
+                  if(!['auto','manipulation','pan-y','pan-down','pan-x pan-y','pan-y pinch-zoom','pan-x pan-y pinch-zoom'].includes(st.touchAction))
                     return null;
                   if(el===root){
                     if(st.overscrollBehaviorY==='none'||['hidden','clip'].includes(st.overflowY)) return null;
