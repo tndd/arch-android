@@ -15,7 +15,7 @@ internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
     val seq = ++commandBarSuggestSeq
     commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
     val q = raw.trim()
-    if (q.isEmpty() || CommandSearch.looksLikeUrl(q)) {
+    if (commandBarMode != CommandSearchMode.NORMAL || q.isEmpty() || CommandSearch.looksLikeUrl(q)) {
         commandBarSuggestions = emptyList()
         return
     }
@@ -38,13 +38,16 @@ internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
 internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = true) {
     if (!uiReady) return
     val query = commandBarInput.text?.toString() ?: ""
+    val mode = commandBarMode
+    updateCommandBarModeChrome()
     val activeId = if (excludeActiveTab) space.activeTab()?.id else null
     val items = CommandSearch.query(
         state,
         query,
         excludeTabId = activeId,
-        suggestions = if (query.isBlank()) emptyList() else commandBarSuggestions,
-        limit = 14
+        suggestions = if (mode != CommandSearchMode.NORMAL || query.isBlank()) emptyList() else commandBarSuggestions,
+        limit = if (mode == CommandSearchMode.NORMAL) 14 else 30,
+        mode = mode
     )
     commandBarResults = items
     commandBarResultsBox.removeAllViews()
@@ -52,7 +55,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
 
     if (items.isEmpty()) {
         commandBarResultsBox.addView(TextView(this).apply {
-            text = "候補がありません"
+            text = if (mode == CommandSearchMode.NORMAL) "候補がありません" else "一致する${mode.label}がありません"
             textSize = 14f
             setTextColor(muted)
             gravity = Gravity.CENTER
@@ -64,8 +67,54 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
     val highlightFirst = query.isNotBlank()
     var lastSpaceSectionId: Long? = null
     var historyHeaderShown = false
+    val curActiveUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.isNotBlank() }
+    if (mode == CommandSearchMode.NORMAL && curActiveUrl != null && query.trim() == curActiveUrl) {
+        val quickUrlBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(2), dp(6), dp(8))
+        }
+        fun pillBtn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rippleRounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x85), 10)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                hapticTick(this)
+                onClick()
+            }
+        }
+        quickUrlBar.addView(
+            pillBtn("URL をコピー") {
+                copyTextToClipboard("URL", curActiveUrl)
+                hideCommandBar()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+        )
+        quickUrlBar.addView(
+            pillBtn("共有") {
+                val curTitle = state.activeDisplayTitle()
+                hideCommandBar()
+                shareUrl(curActiveUrl, curTitle)
+            },
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        commandBarResultsBox.addView(quickUrlBar)
+    }
+    if (mode != CommandSearchMode.NORMAL && mode != CommandSearchMode.PICKER) {
+        commandBarResultsBox.addView(TextView(this).apply {
+            text = "${mode.label}（${items.size}件）"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(commandBarModeColor(mode))
+            setPadding(dp(12), dp(4), dp(12), dp(6))
+        })
+    }
     for ((index, item) in items.withIndex()) {
-        if (query.isBlank()) {
+        if (mode == CommandSearchMode.NORMAL && query.isBlank()) {
             when (item.kind) {
                 CommandItemKind.TAB, CommandItemKind.PINNED -> {
                     if (item.spaceId != lastSpaceSectionId) {
@@ -116,9 +165,9 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(10))
         background = if (isHighlighted) {
-            rounded(palette.tileSelectedBg, 13)
+            rippleRounded(palette.tileSelectedBg, 13)
         } else {
-            rounded(Color.TRANSPARENT, 13)
+            rippleBorderless(13)
         }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = dp(2)
@@ -144,6 +193,27 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
                 ),
                 FrameLayout.LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER }
             )
+        }
+        CommandItemKind.MODE_OPTION -> {
+            val targetMode = CommandSearchMode.fromId(item.url) ?: CommandSearchMode.HISTORY
+            val col = commandBarModeColor(targetMode)
+            FrameLayout(this).apply {
+                background = rounded(ThemePaletteFactory.withAlpha(col, 0x33), 8)
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                val glyph: View = when (targetMode) {
+                    CommandSearchMode.ARCHIVE -> ArchiveBoxIconView(this@commandBarRow, col)
+                    CommandSearchMode.STOCK -> StockStackIconView(this@commandBarRow, col, initialFilled = false)
+                    CommandSearchMode.FAVORITES -> Grid2x2IconView(this@commandBarRow, col, initialFilled = true)
+                    CommandSearchMode.ACTIONS -> SettingsGearIconView(this@commandBarRow, col)
+                    else -> GlobeIconView(this@commandBarRow, col)
+                }
+                addView(glyph, FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER))
+            }
+        }
+        CommandItemKind.ACTION -> FrameLayout(this).apply {
+            background = rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x26), 8)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(SettingsGearIconView(this@commandBarRow, palette.accentColor), FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         }
         CommandItemKind.URL -> FrameLayout(this).apply {
             background = rounded(blendColors(palette.tileBg, palette.accentColor, 0.25f), 8)
@@ -189,11 +259,11 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     val badgeColor: Int
     when (item.kind) {
         CommandItemKind.TAB -> {
-            badgeText = if (item.isCurrentSpace) "Tab" else (item.spaceName ?: "別スペース")
+            badgeText = if (item.isCurrentSpace) "タブ" else (item.spaceName ?: "別スペース")
             badgeColor = item.spaceColor ?: palette.accentColor
         }
         CommandItemKind.PINNED -> {
-            badgeText = if (item.isCurrentSpace) "Stock" else (item.spaceName ?: "Stock")
+            badgeText = if (item.isCurrentSpace) "ストック" else (item.spaceName ?: "ストック")
             badgeColor = Color.rgb(0x2E, 0xC4, 0xB6)
         }
         CommandItemKind.FAVORITE -> {
@@ -224,6 +294,15 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
             badgeText = "開く"
             badgeColor = palette.accentColor
         }
+        CommandItemKind.MODE_OPTION -> {
+            val targetMode = CommandSearchMode.fromId(item.url) ?: CommandSearchMode.HISTORY
+            badgeText = "›"
+            badgeColor = commandBarModeColor(targetMode)
+        }
+        CommandItemKind.ACTION -> {
+            badgeText = item.badgeLabel ?: "操作"
+            badgeColor = palette.accentColor
+        }
     }
     val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION
     val badge = TextView(this).apply {
@@ -247,6 +326,39 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
 }
 
 internal fun MainActivity.executeCommandResult(item: CommandResult) {
+    if (item.kind == CommandItemKind.MODE_OPTION) {
+        val targetMode = CommandSearchMode.fromId(item.url) ?: CommandSearchMode.HISTORY
+        commandBarUpdatingInput = true
+        commandBarInput.setText("")
+        commandBarUpdatingInput = false
+        hapticTick(commandBarInput)
+        setCommandBarMode(targetMode)
+        showKeyboard(commandBarInput)
+        return
+    }
+    if (item.kind == CommandItemKind.ACTION) {
+        hideCommandBar()
+        when (item.url) {
+            "arch://action/reader" -> toggleReaderMode()
+            "arch://action/desktop" -> {
+                val curUrl = state.activeDisplayUrl() ?: ""
+                val domain = normalizeZoomDomain(curUrl)
+                if (domain != null) {
+                    state.toggleDomainDesktopMode(curUrl)
+                } else {
+                    state.desktopMode = !state.desktopMode
+                }
+                saveState()
+                applyDesktopMode()
+                if (isWebViewInitialized()) webView.reload()
+            }
+            "arch://action/find" -> showFindInPage()
+            "arch://action/history" -> if (uiReady) historyController.openAnimated()
+            "arch://action/settings" -> showSettingsPage()
+            "arch://action/new_space" -> promptNewSpace()
+        }
+        return
+    }
     if (item.kind == CommandItemKind.QUICK_SEARCH) {
         val filled = "${item.url} "
         commandBarInput.setText(filled)
@@ -283,13 +395,23 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
             }
         }
         CommandItemKind.QUICK_SEARCH -> Unit
+        CommandItemKind.FAVORITE -> {
+            val fav = item.tabId?.let { state.findFavoriteByTabId(it) }
+            if (fav != null) {
+                hideCommandBar()
+                selectFavorite(fav)
+            } else {
+                openInActiveTab(item.url)
+            }
+        }
         CommandItemKind.URL,
         CommandItemKind.SEARCH,
         CommandItemKind.SUGGESTION,
-        CommandItemKind.FAVORITE,
         CommandItemKind.HISTORY,
         CommandItemKind.ARCHIVE -> {
             openInActiveTab(item.url)
         }
+        CommandItemKind.MODE_OPTION,
+        CommandItemKind.ACTION -> Unit
     }
 }

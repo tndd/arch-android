@@ -4,19 +4,96 @@ import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Environment
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.widget.Toast
 
-// ---- External intents, downloads, clipboard, sharing & link context menu ----
+// ---- External intents, OS integration, downloads, clipboard, sharing & link context menu ----
 
 internal fun MainActivity.handleIncomingIntent(incoming: Intent?) {
-    if (incoming?.action != Intent.ACTION_VIEW) return
-    val url = incoming.dataString ?: return
-    if (url.startsWith("http://") || url.startsWith("https://")) {
-        addTabWithUrl(url, Uri.parse(url).host ?: url)
+    when (incoming?.action) {
+        Intent.ACTION_VIEW -> {
+            val url = incoming.dataString ?: return
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                addTabWithUrl(url, Uri.parse(url).host ?: url)
+            }
+        }
+        Intent.ACTION_SEND -> {
+            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: return
+            if (shared.isEmpty()) return
+            val extractedUrl = Regex("https?://\\S+", RegexOption.IGNORE_CASE).find(shared)?.value
+            if (extractedUrl != null) {
+                addTabWithUrl(extractedUrl, Uri.parse(extractedUrl).host ?: extractedUrl)
+            } else {
+                val target = CommandSearch.resolveNavigationUrl(shared, state.searchEngine)
+                addTabWithUrl(target, shared)
+            }
+        }
+        Intent.ACTION_PROCESS_TEXT -> {
+            val selected = incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim() ?: return
+            if (selected.isEmpty()) return
+            val target = CommandSearch.resolveNavigationUrl(selected, state.searchEngine)
+            addTabWithUrl(target, selected)
+        }
+    }
+}
+
+internal fun MainActivity.printCurrentPage() {
+    if (!isWebViewInitialized() || commandBarVisible) {
+        showInfoSnackbar("ページを開いてから印刷してください")
+        return
+    }
+    try {
+        val pm = getSystemService(PrintManager::class.java) ?: return
+        val jobName = (webView.title?.takeIf { it.isNotBlank() } ?: "arch page")
+        val adapter = webView.createPrintDocumentAdapter(jobName)
+        pm.print(jobName, adapter, PrintAttributes.Builder().build())
+    } catch (_: Exception) {
+        showInfoSnackbar("印刷を開始できませんでした")
+    }
+}
+
+internal fun MainActivity.pinShortcutToHomeScreen() {
+    val curUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.startsWith("http") }
+    if (curUrl == null) {
+        showInfoSnackbar("Webページを開いてから実行してください")
+        return
+    }
+    val sm = getSystemService(ShortcutManager::class.java)
+    if (sm == null || !sm.isRequestPinShortcutSupported) {
+        showInfoSnackbar("このホームアプリではショートカット追加に対応していません")
+        return
+    }
+    val host = Uri.parse(curUrl).host?.removePrefix("www.") ?: curUrl
+    val label = (state.activeDisplayTitle()?.takeIf { it.isNotBlank() } ?: host).take(40)
+    val cachedIcon = if (uiReady) faviconCache.getCached(Uri.parse(curUrl).host ?: "") else null
+    val icon = if (cachedIcon != null) {
+        Icon.createWithBitmap(cachedIcon)
+    } else {
+        Icon.createWithResource(this, R.mipmap.ic_launcher)
+    }
+    val launchIntent = Intent(this, MainActivity::class.java).apply {
+        action = Intent.ACTION_VIEW
+        data = Uri.parse(curUrl)
+    }
+    val info = ShortcutInfo.Builder(this, "arch_pin_${curUrl.hashCode()}")
+        .setShortLabel(label)
+        .setLongLabel(label)
+        .setIcon(icon)
+        .setIntent(launchIntent)
+        .build()
+    try {
+        sm.requestPinShortcut(info, null)
+        showInfoSnackbar("ホーム画面への追加をリクエストしました")
+    } catch (_: Exception) {
+        showInfoSnackbar("ホーム画面に追加できませんでした")
     }
 }
 
@@ -42,7 +119,7 @@ internal fun MainActivity.runAutoCloseTabs() {
 internal fun MainActivity.copyTextToClipboard(label: String, text: String) {
     val cm = getSystemService(ClipboardManager::class.java)
     cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(this, "コピーしました", Toast.LENGTH_SHORT).show()
+    showInfoSnackbar("コピーしました")
 }
 
 internal fun MainActivity.shareUrl(url: String, title: String? = null) {
@@ -122,9 +199,9 @@ internal fun MainActivity.startDownload(
         }
         val dm = getSystemService(DownloadManager::class.java)
         dm?.enqueue(req)
-        Toast.makeText(this, "ダウンロードを開始: $fileName", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ダウンロードを開始: $fileName")
     } catch (_: Exception) {
-        Toast.makeText(this, "ダウンロードを開始できませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ダウンロードを開始できませんでした")
     }
 }
 
@@ -138,7 +215,9 @@ internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
     }
     saveState()
     refreshSidebarDynamic()
-    Toast.makeText(this, "バックグラウンドで開きました", Toast.LENGTH_SHORT).show()
+    showInfoSnackbar("バックグラウンドで開きました", actionLabel = "切り替え") {
+        if (tab in space.tabs) selectTab(tab)
+    }
 }
 
 internal fun MainActivity.showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {

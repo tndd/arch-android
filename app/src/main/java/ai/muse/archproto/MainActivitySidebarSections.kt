@@ -69,9 +69,9 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         tag = fav
         contentDescription = fav.name
         background = if (sel) {
-            rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+            rippleRounded(selTileColor, 15, palette.tileSelectedBorder, 2)
         } else {
-            rounded(baseTileColor, 15, palette.tileBorder, 1)
+            rippleRounded(baseTileColor, 15, palette.tileBorder, 1)
         }
         val inner = LinearLayout(this@favoriteTile).apply {
             orientation = LinearLayout.VERTICAL
@@ -160,7 +160,8 @@ private fun MainActivity.favoriteFallbackGlyph(fav: FavoriteData, host: String):
 
 private fun MainActivity.emptyTile(): View =
     FrameLayout(this).apply {
-        background = rounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
+        contentDescription = "お気に入りを追加"
+        background = rippleRounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
         addView(TextView(this@emptyTile).apply {
             text = "＋"
             textSize = 16f
@@ -168,7 +169,60 @@ private fun MainActivity.emptyTile(): View =
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         })
+        setOnClickListener { promptAddFavoriteFromEmptyTile() }
     }
+
+internal fun MainActivity.promptAddFavoriteFromEmptyTile() {
+    val curUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.startsWith("http") }
+    val curTitle = state.activeDisplayTitle()?.takeIf { it.isNotBlank() }
+    val canAddCurrent = curUrl != null && !state.isFavoriteUrl(curUrl)
+    if (canAddCurrent) {
+        showDarkMenuDialog(
+            "お気に入りに追加",
+            listOf("現在のページを追加", "URL を入力して追加")
+        ) { which ->
+            if (which == 0 && curUrl != null) {
+                val host = Uri.parse(curUrl).host?.removePrefix("www.") ?: curUrl
+                state.favorites += FavoriteData(
+                    name = curTitle ?: host,
+                    url = curUrl,
+                    tabId = state.newId()
+                )
+                saveState()
+                refreshSidebarDynamic()
+                showInfoSnackbar("お気に入りに追加しました")
+            } else {
+                promptAddFavoriteByUrl()
+            }
+        }
+    } else {
+        promptAddFavoriteByUrl()
+    }
+}
+
+private fun MainActivity.promptAddFavoriteByUrl() {
+    showDarkCenterInputDialog(
+        title = "お気に入りを追加",
+        hintText = "https://example.com",
+        positiveLabel = "追加"
+    ) { raw ->
+        if (raw.isEmpty()) return@showDarkCenterInputDialog
+        val normalized = CommandSearch.normalizeUrl(raw)
+        if (state.isFavoriteUrl(normalized)) {
+            showInfoSnackbar("すでにお気に入りに登録されています")
+            return@showDarkCenterInputDialog
+        }
+        val host = Uri.parse(normalized).host?.removePrefix("www.") ?: normalized
+        state.favorites += FavoriteData(
+            name = host,
+            url = normalized,
+            tabId = state.newId()
+        )
+        saveState()
+        refreshSidebarDynamic()
+        showInfoSnackbar("お気に入りに追加しました")
+    }
+}
 
 private fun MainActivity.toggleStockSection() {
     stockExpanded = !stockExpanded

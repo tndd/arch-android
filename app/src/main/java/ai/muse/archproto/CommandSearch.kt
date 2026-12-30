@@ -10,6 +10,30 @@ const val NEW_TAB_TITLE = "新しいタブ"
 
 fun isNewTabUrl(url: String?): Boolean = url == NEW_TAB_URL
 
+enum class CommandSearchMode(
+    val id: String,
+    val label: String,
+    val description: String,
+    val hintText: String
+) {
+    NORMAL("normal", "通常", "Web検索とすべての候補", "検索または URL を入力..."),
+    HISTORY("history", "履歴", "最近見たページをさかのぼって検索", "履歴を検索..."),
+    PICKER("picker", "モード選択", "検索対象を選択", "モードを選ぶか名前で絞り込み..."),
+    ARCHIVE("archive", "アーカイブ", "アーカイブ済みのタブ・履歴から復元", "アーカイブを検索..."),
+    STOCK("stock", "ストック", "固定タブ・フォルダ内ストックを開く", "ストックを検索..."),
+    TABS("tabs", "タブ", "全スペースの開いているタブへ移動", "開いているタブを検索..."),
+    FAVORITES("favorites", "お気に入り", "お気に入りグリッドから即起動", "お気に入りを検索..."),
+    ACTIONS("actions", "操作", "リーダー表示・PC版・設定を実行", "操作を検索...");
+
+    companion object {
+        val selectableModes: List<CommandSearchMode> = listOf(
+            HISTORY, ARCHIVE, STOCK, TABS, FAVORITES, ACTIONS
+        )
+
+        fun fromId(id: String): CommandSearchMode? = values().firstOrNull { it.id == id }
+    }
+}
+
 enum class CommandItemKind {
     URL,
     SEARCH,
@@ -19,7 +43,9 @@ enum class CommandItemKind {
     PINNED,
     FAVORITE,
     HISTORY,
-    ARCHIVE
+    ARCHIVE,
+    MODE_OPTION,
+    ACTION
 }
 
 data class QuickSearchEngine(
@@ -155,6 +181,32 @@ object CommandSearch {
             .removeSuffix("/")
     }
 
+    /** 空欄で空白（半角/全角）を押したときのパターンA状態遷移。 */
+    fun nextModeOnEmptySpace(current: CommandSearchMode): CommandSearchMode = when (current) {
+        CommandSearchMode.NORMAL -> CommandSearchMode.HISTORY
+        CommandSearchMode.HISTORY -> CommandSearchMode.PICKER
+        CommandSearchMode.PICKER -> CommandSearchMode.NORMAL
+        else -> CommandSearchMode.PICKER
+    }
+
+    fun isSingleLeadingSpace(raw: String): Boolean = raw == " " || raw == "　"
+
+    private data class CommandActionDef(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val keywords: String
+    )
+
+    private val builtInActions = listOf(
+        CommandActionDef("arch://action/reader", "リーダー表示を切り替え", "記事本文をすっきり表示", "reader リーダー 記事"),
+        CommandActionDef("arch://action/desktop", "PC版サイト表示を切り替え", "このサイトのPC版/モバイル版を切替", "desktop pc デスクトップ"),
+        CommandActionDef("arch://action/find", "ページ内を検索", "開いているページ内の文字を検索", "find 検索 ページ内"),
+        CommandActionDef("arch://action/history", "履歴・アーカイブを開く", "タイムライン履歴画面を表示", "history archive 履歴 アーカイブ"),
+        CommandActionDef("arch://action/settings", "設定を開く", "サイト設定とすべての設定を表示", "settings 設定"),
+        CommandActionDef("arch://action/new_space", "新しいスペースを作成", "スペース追加ポップアップを開く", "space スペース 追加")
+    )
+
     private fun kindPriority(kind: CommandItemKind): Int = when (kind) {
         CommandItemKind.TAB -> 5
         CommandItemKind.PINNED -> 4
@@ -165,6 +217,8 @@ object CommandSearch {
         CommandItemKind.SEARCH -> 0
         CommandItemKind.QUICK_SEARCH -> 0
         CommandItemKind.SUGGESTION -> 0
+        CommandItemKind.MODE_OPTION -> 0
+        CommandItemKind.ACTION -> 0
     }
 
     private fun matchScore(
@@ -246,10 +300,15 @@ object CommandSearch {
         rawQuery: String,
         excludeTabId: Long? = null,
         suggestions: List<String> = emptyList(),
-        limit: Int = 14
+        limit: Int = 14,
+        mode: CommandSearchMode = CommandSearchMode.NORMAL
     ): List<CommandResult> {
         val q = rawQuery.trim()
         val currentSpaceId = state.currentSpaceId
+
+        if (mode != CommandSearchMode.NORMAL) {
+            return queryScopedMode(state, q, mode, excludeTabId, limit)
+        }
 
         // Quick-search prefix hints when typing `@` or `@y` without a query yet.
         val quickHints = matchingQuickSearchHints(q)
@@ -448,5 +507,160 @@ object CommandSearch {
             result += ranked.take(remaining)
         }
         return result.take(limit)
+    }
+
+    private fun queryScopedMode(
+        state: BrowserState,
+        q: String,
+        mode: CommandSearchMode,
+        excludeTabId: Long?,
+        limit: Int
+    ): List<CommandResult> {
+        val tokens = if (q.isEmpty()) emptyList() else q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val currentSpaceId = state.currentSpaceId
+        val orderedSpaces = state.spaces.sortedByDescending { it.id == currentSpaceId }
+
+        return when (mode) {
+            CommandSearchMode.PICKER -> {
+                CommandSearchMode.selectableModes.mapNotNull { m ->
+                    if (tokens.isNotEmpty() && matchScore(tokens, m.label, m.id, m.description) == null) {
+                        return@mapNotNull null
+                    }
+                    CommandResult(
+                        kind = CommandItemKind.MODE_OPTION,
+                        title = m.label,
+                        subtitle = m.description,
+                        url = m.id,
+                        badgeLabel = "選択"
+                    )
+                }.take(limit)
+            }
+            CommandSearchMode.HISTORY -> {
+                val out = mutableListOf<CommandResult>()
+                val seen = mutableSetOf<String>()
+                for ((idx, h) in state.history.withIndex()) {
+                    if (h.url.isBlank() || isNewTabUrl(h.url)) continue
+                    if (!seen.add(h.url)) continue
+                    val score = if (tokens.isEmpty()) (1000 - idx) else {
+                        val base = matchScore(tokens, h.title, h.url) ?: continue
+                        base + (20 - idx / 10).coerceAtLeast(0)
+                    }
+                    out += CommandResult(
+                        kind = CommandItemKind.HISTORY,
+                        title = h.title.ifBlank { compactUrl(h.url) },
+                        subtitle = compactUrl(h.url),
+                        url = h.url,
+                        score = score
+                    )
+                }
+                (if (tokens.isEmpty()) out else out.sortedByDescending { it.score }).take(limit)
+            }
+            CommandSearchMode.ARCHIVE -> {
+                val out = mutableListOf<CommandResult>()
+                for ((idx, a) in state.archive.withIndex()) {
+                    if (a.url.isBlank() || isNewTabUrl(a.url)) continue
+                    val score = if (tokens.isEmpty()) (1000 - idx) else {
+                        val base = matchScore(tokens, a.title, a.url) ?: continue
+                        base + (20 - idx / 10).coerceAtLeast(0)
+                    }
+                    out += CommandResult(
+                        kind = CommandItemKind.ARCHIVE,
+                        title = a.title.ifBlank { compactUrl(a.url) },
+                        subtitle = compactUrl(a.url),
+                        url = a.url,
+                        score = score
+                    )
+                }
+                (if (tokens.isEmpty()) out else out.sortedByDescending { it.score }).take(limit)
+            }
+            CommandSearchMode.STOCK -> {
+                val out = mutableListOf<CommandResult>()
+                for (sp in orderedSpaces) {
+                    val isCur = sp.id == currentSpaceId
+                    for (tab in sp.tabs) {
+                        if (!tab.pinned || tab.id == excludeTabId || tab.url.isBlank() || isNewTabUrl(tab.url)) continue
+                        val score = if (tokens.isEmpty()) (if (isCur) 100 else 50) else {
+                            val base = matchScore(tokens, tab.sidebarLabel(), tab.url, sp.name) ?: continue
+                            base + if (isCur) 15 else 0
+                        }
+                        out += CommandResult(
+                            kind = CommandItemKind.PINNED,
+                            title = tab.sidebarLabel(),
+                            subtitle = compactUrl(tab.url),
+                            url = tab.url,
+                            tabId = tab.id,
+                            spaceId = sp.id,
+                            spaceName = sp.name,
+                            spaceColor = sp.color,
+                            isCurrentSpace = isCur,
+                            score = score
+                        )
+                    }
+                }
+                (if (tokens.isEmpty()) out else out.sortedByDescending { it.score }).take(limit)
+            }
+            CommandSearchMode.TABS -> {
+                val out = mutableListOf<CommandResult>()
+                for (sp in orderedSpaces) {
+                    val isCur = sp.id == currentSpaceId
+                    val tabs = sp.tabs
+                        .filter { it.id != excludeTabId && it.url.isNotBlank() && !isNewTabUrl(it.url) }
+                        .sortedByDescending { it.lastActiveTime }
+                    for (tab in tabs) {
+                        val score = if (tokens.isEmpty()) (if (isCur) 100 else 50) else {
+                            val base = matchScore(tokens, tab.displayTitle, tab.url, sp.name) ?: continue
+                            base + if (isCur) 15 else 0
+                        }
+                        out += CommandResult(
+                            kind = if (tab.pinned) CommandItemKind.PINNED else CommandItemKind.TAB,
+                            title = tab.displayTitle,
+                            subtitle = compactUrl(tab.url),
+                            url = tab.url,
+                            tabId = tab.id,
+                            spaceId = sp.id,
+                            spaceName = sp.name,
+                            spaceColor = sp.color,
+                            isCurrentSpace = isCur,
+                            score = score
+                        )
+                    }
+                }
+                (if (tokens.isEmpty()) out else out.sortedByDescending { it.score }).take(limit)
+            }
+            CommandSearchMode.FAVORITES -> {
+                val out = mutableListOf<CommandResult>()
+                for ((idx, fav) in state.favorites.withIndex()) {
+                    val url = fav.effectiveUrl
+                    val score = if (tokens.isEmpty()) (1000 - idx) else {
+                        matchScore(tokens, fav.displayTitle, url, fav.name) ?: continue
+                    }
+                    out += CommandResult(
+                        kind = CommandItemKind.FAVORITE,
+                        title = fav.displayTitle,
+                        subtitle = compactUrl(url),
+                        url = url,
+                        tabId = fav.tabId,
+                        score = score
+                    )
+                }
+                (if (tokens.isEmpty()) out else out.sortedByDescending { it.score }).take(limit)
+            }
+            CommandSearchMode.ACTIONS -> {
+                builtInActions.mapNotNull { act ->
+                    val score = if (tokens.isEmpty()) 100 else {
+                        matchScore(tokens, act.title, act.subtitle, act.keywords) ?: return@mapNotNull null
+                    }
+                    CommandResult(
+                        kind = CommandItemKind.ACTION,
+                        title = act.title,
+                        subtitle = act.subtitle,
+                        url = act.id,
+                        score = score,
+                        badgeLabel = "操作"
+                    )
+                }.take(limit)
+            }
+            CommandSearchMode.NORMAL -> emptyList()
+        }
     }
 }

@@ -11,6 +11,7 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
     root.put("currentSpaceId", state.currentSpaceId)
     root.put("adBlock", state.adBlock)
     root.put("darkMode", state.darkMode)
+    root.put("appThemeMode", state.appThemeMode)
     root.put("backgroundPlayback", state.backgroundPlayback)
     root.put("rightEdgeForwardGesture", state.rightEdgeForwardGesture)
     root.put("autoCloseHours", state.autoCloseHours)
@@ -28,6 +29,16 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
         val obj = JSONObject()
         for ((domain, enabled) in state.domainDesktopModes) obj.put(domain, enabled)
         root.put("domainDesktopModes", obj)
+    }
+    if (state.sitePermissions.isNotEmpty()) {
+        val permsObj = JSONObject()
+        for ((domain, perms) in state.sitePermissions) {
+            if (perms.isEmpty()) continue
+            val inner = JSONObject()
+            for ((k, v) in perms) inner.put(k, v)
+            permsObj.put(domain, inner)
+        }
+        if (permsObj.length() > 0) root.put("sitePermissions", permsObj)
     }
     root.put("searchEngine", state.searchEngine)
     root.put("desktopMode", state.desktopMode)
@@ -249,11 +260,31 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
         }
 
+        val sitePermissions = mutableMapOf<String, MutableMap<String, Boolean>>()
+        val permsObj = root.optJSONObject("sitePermissions")
+        if (permsObj != null) {
+            val keys = permsObj.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val key = rawKey.trim().lowercase().removePrefix("www.")
+                val inner = permsObj.optJSONObject(rawKey) ?: continue
+                if (key.isEmpty()) continue
+                val map = mutableMapOf<String, Boolean>()
+                val pKeys = inner.keys()
+                while (pKeys.hasNext()) {
+                    val pk = pKeys.next()
+                    map[pk] = inner.optBoolean(pk, false)
+                }
+                if (map.isNotEmpty()) sitePermissions[key] = map
+            }
+        }
+
         BrowserState(
             spaces = spaces,
             currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
             adBlock = root.optBoolean("adBlock", true),
             darkMode = root.optBoolean("darkMode", false),
+            appThemeMode = root.optString("appThemeMode", THEME_MODE_SYSTEM),
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),
             autoCloseHours = closeHours,
@@ -262,6 +293,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             textZoom = defaultZoom,
             domainTextZooms = domainZooms,
             domainDesktopModes = desktopOverrides,
+            sitePermissions = sitePermissions,
             searchEngine = root.optString("searchEngine", "google"),
             desktopMode = defaultDesktop,
             favorites = favorites,

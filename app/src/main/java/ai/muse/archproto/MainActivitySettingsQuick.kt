@@ -24,14 +24,14 @@ private fun SettingsController.quickActionTile(
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         background = if (highlighted) {
-            activity.rounded(
+            activity.rippleRounded(
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0x3D),
                 12,
                 palette.accentColor,
                 1
             )
         } else {
-            activity.rounded(cardSurfaceColor(0x6E), 12)
+            activity.rippleRounded(cardSurfaceColor(0x6E), 12)
         }
         setPadding(activity.dp(4), activity.dp(11), activity.dp(4), activity.dp(9))
         setOnClickListener { onClick() }
@@ -61,14 +61,14 @@ private fun SettingsController.quickToggleChip(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = if (checked) {
-            activity.rounded(
+            activity.rippleRounded(
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0x33),
                 13,
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0xA8),
                 1
             )
         } else {
-            activity.rounded(cardSurfaceColor(0x5A), 13)
+            activity.rippleRounded(cardSurfaceColor(0x5A), 13)
         }
         setPadding(activity.dp(12), activity.dp(11), activity.dp(12), activity.dp(11))
         setOnClickListener {
@@ -125,7 +125,7 @@ internal fun SettingsController.refreshQuickSheet() {
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
     siteTexts.addView(TextView(activity).apply {
-        text = curTitle?.ifBlank { curHost } ?: "Site Control Center"
+        text = curTitle?.ifBlank { curHost } ?: "サイト設定"
         textSize = 15.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(activity.textMain)
@@ -224,11 +224,9 @@ internal fun SettingsController.refreshQuickSheet() {
     ) {
         if (domainKey != null) {
             val nowDesktop = activity.state.toggleDomainDesktopMode(curUrl) ?: false
-            Toast.makeText(
-                activity,
-                if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました",
-                Toast.LENGTH_SHORT
-            ).show()
+            activity.showInfoSnackbar(
+                if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました"
+            )
         } else {
             activity.state.desktopMode = !activity.state.desktopMode
         }
@@ -308,6 +306,39 @@ internal fun SettingsController.refreshQuickSheet() {
         setTextColor(if (readerActive) palette.accentColor else activity.muted)
     })
     heroCard.addView(readerBtn)
+
+    val osActionRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
+    }
+    fun compactBtn(label: String, onClick: () -> Unit): TextView = TextView(activity).apply {
+        text = label
+        textSize = 12.5f
+        setTextColor(activity.textMain)
+        gravity = Gravity.CENTER
+        background = activity.rippleRounded(cardSurfaceColor(0x6E), 11)
+        setPadding(activity.dp(8), activity.dp(9), activity.dp(8), activity.dp(9))
+        setOnClickListener {
+            activity.hapticTick(this)
+            onClick()
+        }
+    }
+    osActionRow.addView(
+        compactBtn("ホームに追加") {
+            hideQuickSheet()
+            activity.pinShortcutToHomeScreen()
+        },
+        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
+    )
+    osActionRow.addView(
+        compactBtn("印刷 / PDF") {
+            hideQuickSheet()
+            activity.closeSidebar()
+            activity.printCurrentPage()
+        },
+        LinearLayout.LayoutParams(0, -2, 1f)
+    )
+    heroCard.addView(osActionRow)
     quickBody.addView(heroCard)
 
     // 2. Per-domain zoom card
@@ -372,11 +403,9 @@ internal fun SettingsController.refreshQuickSheet() {
                 activity.state.resetDomainTextZoom(curUrl)
                 activity.saveState()
                 activity.applyTextZoom()
-                Toast.makeText(
-                    activity,
-                    "$domainKey の倍率を標準 (${activity.state.textZoom}%) に戻しました",
-                    Toast.LENGTH_SHORT
-                ).show()
+                activity.showInfoSnackbar(
+                    "$domainKey の倍率を標準 (${activity.state.textZoom}%) に戻しました"
+                )
                 refreshQuickSheet()
             }
         } else null

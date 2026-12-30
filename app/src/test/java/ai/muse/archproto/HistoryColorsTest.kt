@@ -52,7 +52,7 @@ class HistoryColorsTest {
         val now = Calendar.getInstance().apply { clear(); set(2026, 11, 29, 0, 15) }.timeInMillis
         val visits = (0..7).map {
             HistoryTimelineBuilder.RawRecord(if (it == 0 || it == 7) "match" else "other",
-                "https://example.org/$it", now - it * 20 * 60_000L, false)
+                "https://example.org/$it", now - it * 5 * 60_000L, false)
         }
         val earlier = HistoryTimelineBuilder.RawRecord("other", "https://example.org/earlier", now - 6 * 3_600_000L, false)
         val items = HistoryTimelineBuilder.build(visits + earlier, false, "match", now, { 0 })

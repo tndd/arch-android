@@ -46,6 +46,48 @@ internal class ArchiveBoxIconView(
     }
 }
 
+/** Two stacked horizontal bars icon for Stock (outline when unstocked, filled when stocked). */
+internal class StockStackIconView(
+    context: Context,
+    tint: Int = Color.WHITE,
+    initialFilled: Boolean = false
+) : View(context) {
+    var filled: Boolean = initialFilled
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val halfW = 7.6f * s
+        val barH = 4.6f * s
+        val gap = 2.6f * s
+        val r = 1.8f * s
+        val top1 = cy - gap / 2f - barH
+        val top2 = cy + gap / 2f
+        val paint = if (filled) fillPaint else strokePaint
+        canvas.drawRoundRect(cx - halfW, top1, cx + halfW, top1 + barH, r, r, paint)
+        canvas.drawRoundRect(cx - halfW, top2, cx + halfW, top2 + barH, r, r, paint)
+    }
+}
+
 /** SF-Symbols-inspired bookmark icon for Stock (outline when unstocked, filled when stocked). */
 internal class BookmarkIconView(
     context: Context,
@@ -360,6 +402,14 @@ internal class BackArrowIconView(
     context: Context,
     tint: Int
 ) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE
@@ -458,5 +508,48 @@ internal class SidebarPinIconView(
         }
         canvas.drawRoundRect(left, top, right, bottom, 2.2f * s, 2.2f * s, strokePaint)
         canvas.drawLine(splitX, top, splitX, bottom, strokePaint)
+    }
+}
+
+/** Compact speaker icon for tabs playing audio (tap to pause/mute). */
+internal class SpeakerIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.55f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val body = Path().apply {
+            moveTo(cx - 6.2f * s, cy - 2.3f * s)
+            lineTo(cx - 3.2f * s, cy - 2.3f * s)
+            lineTo(cx + 0.4f * s, cy - 5.2f * s)
+            lineTo(cx + 0.4f * s, cy + 5.2f * s)
+            lineTo(cx - 3.2f * s, cy + 2.3f * s)
+            lineTo(cx - 6.2f * s, cy + 2.3f * s)
+            close()
+        }
+        canvas.drawPath(body, paint)
+        val innerWave = RectF(cx - 0.5f * s, cy - 3.0f * s, cx + 4.3f * s, cy + 3.0f * s)
+        val outerWave = RectF(cx + 0.4f * s, cy - 5.2f * s, cx + 6.8f * s, cy + 5.2f * s)
+        canvas.drawArc(innerWave, -45f, 90f, false, paint)
+        canvas.drawArc(outerWave, -48f, 96f, false, paint)
     }
 }

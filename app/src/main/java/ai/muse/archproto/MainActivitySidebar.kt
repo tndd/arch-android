@@ -6,6 +6,7 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -14,19 +15,28 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
+private val SIDEBAR_INTERPOLATOR = DecelerateInterpolator(1.6f)
+
 internal fun MainActivity.openSidebar() {
     if (isTwoPaneActive) {
         sidebarOpen = true
         scrim.visibility = View.GONE
         sidebar.translationX = 0f
         refreshSidebarDynamic()
+        syncSystemBarAppearance(animate = true)
         return
     }
-    if (sidebarOpen) return
     sidebarOpen = true
-    scrim.visibility = View.VISIBLE
-    sidebar.animate().translationX(0f).setDuration(220).start()
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    if (scrim.visibility != View.VISIBLE) {
+        scrim.alpha = 0f
+        scrim.visibility = View.VISIBLE
+    }
+    scrim.animate().alpha(1f).setDuration(220).setInterpolator(SIDEBAR_INTERPOLATOR).start()
+    sidebar.animate().translationX(0f).setDuration(240).setInterpolator(SIDEBAR_INTERPOLATOR).start()
     refreshSidebarDynamic()
+    syncSystemBarAppearance(animate = true)
 }
 
 internal fun MainActivity.closeSidebar() {
@@ -36,11 +46,74 @@ internal fun MainActivity.closeSidebar() {
         hideKeyboard()
         return
     }
-    if (!sidebarOpen) return
+    if (!sidebarOpen && scrim.visibility != View.VISIBLE) return
     sidebarOpen = false
-    scrim.visibility = View.GONE
-    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(200).start()
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    scrim.animate().alpha(0f).setDuration(190).setInterpolator(SIDEBAR_INTERPOLATOR)
+        .withEndAction {
+            if (!sidebarOpen) scrim.visibility = View.GONE
+        }
+        .start()
+    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(210)
+        .setInterpolator(SIDEBAR_INTERPOLATOR).start()
     hideKeyboard()
+    syncSystemBarAppearance(animate = true)
+}
+
+internal fun MainActivity.beginSidebarDrag() {
+    if (isTwoPaneActive || sidebarOpen) return
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    if (sidebarDirty) {
+        sidebarOpen = true
+        refreshSidebarDynamic()
+        sidebarOpen = false
+    }
+    scrim.visibility = View.VISIBLE
+    scrim.alpha = 0f
+    sidebar.translationX = -sidebarWidth.toFloat()
+}
+
+internal fun MainActivity.applySidebarDrag(dx: Float) {
+    if (isTwoPaneActive) return
+    val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+    val clamped = dx.coerceIn(0f, w)
+    val progress = (clamped / w).coerceIn(0f, 1f)
+    sidebar.translationX = -w + clamped
+    scrim.alpha = progress
+}
+
+internal fun MainActivity.finishSidebarDrag(dx: Float, vx: Float = 0f) {
+    if (isTwoPaneActive) return
+    val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+    val threshold = minOf(w * 0.28f, dpF(GestureThresholds.PAGE_SIDEBAR_TRIGGER_DP))
+    val commit = HorizontalSwipeDecision.shouldCommit(
+        travelPx = dx,
+        velocityPxPerSec = vx,
+        distanceThresholdPx = threshold,
+        minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+        flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+    )
+    if (commit) {
+        openSidebar()
+    } else {
+        cancelSidebarDrag()
+    }
+}
+
+internal fun MainActivity.cancelSidebarDrag() {
+    if (isTwoPaneActive) return
+    sidebarOpen = false
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    scrim.animate().alpha(0f).setDuration(170).setInterpolator(SIDEBAR_INTERPOLATOR)
+        .withEndAction {
+            if (!sidebarOpen) scrim.visibility = View.GONE
+        }
+        .start()
+    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(180)
+        .setInterpolator(SIDEBAR_INTERPOLATOR).start()
 }
 
 // ---- Sidebar construction ---------------------------------------------
@@ -84,19 +157,32 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(palette.tileBg, 13)
+        background = rippleRounded(palette.tileBg, 13)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
+    addressLockIcon = LockIconView(this, muted).apply {
+        contentDescription = "HTTPS接続"
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply {
+            leftMargin = dp(12)
+        }
+    }
+    addressRow.addView(addressLockIcon)
     addressEdit = EditText(this).apply {
         textSize = 15f
+        includeFontPadding = false
         setTextColor(textMain)
         setHintTextColor(muted)
-        hint = "Search or enter URL..."
+        hint = "検索または URL を入力..."
         isSingleLine = true
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isCursorVisible = false
         imeOptions = EditorInfo.IME_ACTION_GO
         background = null
-        setPadding(dp(15), dp(11), dp(4), dp(11))
+        setPadding(dp(10), dp(9), dp(4), dp(9))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        setOnClickListener { openCommandBarForCurrentUrl() }
         setOnEditorActionListener { _, actionId, ev ->
             val enter = actionId == EditorInfo.IME_ACTION_GO ||
                 (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)
@@ -107,10 +193,33 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
     }
     addressRow.addView(addressEdit)
+    addressReloadStopBtn = TextView(this).apply {
+        text = "↻"
+        contentDescription = "再読み込み"
+        textSize = 16f
+        setTextColor(muted)
+        gravity = Gravity.CENTER
+        background = rippleBorderless(10)
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(34))
+        setOnClickListener {
+            hapticTick(this)
+            if (isWebViewInitialized()) {
+                if (activePageLoading) {
+                    webView.stopLoading()
+                    updatePageProgress(100)
+                } else {
+                    webView.reload()
+                }
+            }
+            if (!isTwoPaneActive) closeSidebar()
+        }
+    }
+    addressRow.addView(addressReloadStopBtn)
     addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
+        background = rippleBorderless(10)
         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-            rightMargin = dp(8)
+            rightMargin = dp(6)
         }
         setOnClickListener { showSettingsPage() }
     }
@@ -141,7 +250,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
     }
     bar.addView(favBox)
 
@@ -178,8 +287,9 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     }
     divider.addView(sidebarDividerLine)
     divider.addView(TextView(this).apply {
-        text = "Clear"
-        textSize = 14f
+        text = "すべて閉じる"
+        textSize = 13f
+        includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(10), 0, 0, 0)
         setOnClickListener { clearUnpinnedTabs() }
@@ -191,19 +301,22 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     val newTabRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(11), dp(10), dp(8), dp(10))
+        background = rippleBorderless(10)
+        setPadding(dp(11), dp(8), dp(8), dp(8))
         setOnClickListener { addTab() }
     }
     newTabRow.addView(TextView(this).apply {
         text = "+"
         textSize = 20f
+        includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
     })
     newTabRow.addView(TextView(this).apply {
-        text = "New Tab"
+        text = "新しいタブ"
         textSize = 15f
+        includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(11), 0, 0, 0)
     })
@@ -270,7 +383,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 }
 
 internal val MainActivity.themePalette: ThemePalette
-    get() = if (isStateInitialized()) ThemePaletteFactory.fromSpaceColor(space.color) else ThemePaletteFactory.DEFAULT
+    get() = if (isStateInitialized()) {
+        ThemePaletteFactory.fromSpaceColor(space.color, light = isLightThemeActive())
+    } else {
+        ThemePaletteFactory.fromSpaceColor(ThemePaletteFactory.DEFAULT_SPACE_COLOR, light = !isSystemDarkMode())
+    }
 
 internal fun MainActivity.applySpaceThemeBackground() {
     val palette = themePalette
@@ -279,15 +396,24 @@ internal fun MainActivity.applySpaceThemeBackground() {
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
-    }
-    if (uiReady) {
-        addressRow.background = rounded(palette.tileBg, 13)
+        scrim.setBackgroundColor(palette.scrimColor)
+        addressRow.background = rippleRounded(palette.tileBg, 13)
+        addressEdit.setTextColor(palette.textMain)
+        addressEdit.setHintTextColor(palette.textMuted)
+        addressReloadStopBtn.setTextColor(palette.textMuted)
         addressSliderIcon.knobColor = palette.tileBg
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
+        pageStopPill.setTextColor(palette.textMain)
+        pageStopPill.background = rippleRounded(
+            ThemePaletteFactory.withAlpha(palette.sheetBg, 0xE6),
+            14,
+            palette.sheetBorder,
+            1
+        )
         root.setBackgroundColor(palette.sidebarBottom)
-        webContainer.setBackgroundColor(palette.sidebarBottom)
-        (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(muted, palette.accentColor)
+        webContainer.setBackgroundColor(Color.TRANSPARENT)
+        (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(palette.textMuted, palette.accentColor)
         val active = isTwoPaneActive
         sidebarPinBtn.background = if (active) {
             rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x33), 10, palette.accentColor, 1)
@@ -295,9 +421,10 @@ internal fun MainActivity.applySpaceThemeBackground() {
             rounded(palette.tileBg, 10)
         }
         sidebarPinIcon.pinned = active
-        sidebarPinIcon.tintColor = if (active) palette.accentColor else muted
+        sidebarPinIcon.tintColor = if (active) palette.accentColor else palette.textMuted
     }
     overlayPanels.forEach { it.applyTheme(palette) }
+    syncSystemBarAppearance(animate = false)
 }
 
 internal fun MainActivity.rebuildSpaceIndicators() {
@@ -402,10 +529,19 @@ internal fun MainActivity.refreshSidebarDynamic() {
     if (displayUrl != null && !addressEdit.hasFocus()) {
         val display = if (isNewTabUrl(displayUrl)) "" else (Uri.parse(displayUrl).host ?: displayUrl)
         addressEdit.setText(display)
+        addressLockIcon.visibility = if (displayUrl.startsWith("https://")) View.VISIBLE else View.GONE
+    } else if (displayUrl == null) {
+        addressLockIcon.visibility = View.GONE
     }
     rebuildFavorites()
     rebuildSpaceHeader()
     rebuildPinned()
     rebuildTabList()
     rebuildSpaceIndicators()
+}
+
+internal fun MainActivity.openCommandBarForCurrentUrl() {
+    val curUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.isNotBlank() } ?: ""
+    if (!isTwoPaneActive && sidebarOpen) closeSidebar()
+    showCommandBar(autoFocus = true, initialText = curUrl, selectAll = true)
 }

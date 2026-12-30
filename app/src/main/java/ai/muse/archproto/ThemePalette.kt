@@ -21,11 +21,16 @@ internal data class ThemePalette(
     val snackbarBg: Int,
     val snackbarBorder: Int,
     val accentColor: Int,
-    val progressBarColor: Int
+    val progressBarColor: Int,
+    val isLight: Boolean = false,
+    val textMain: Int = 0xFFECEEF6.toInt(),
+    val textMuted: Int = 0xFFA3A8C2.toInt(),
+    val scrimColor: Int = 0x8C0A0B1A.toInt(),
+    val rippleColor: Int = 0x36FFFFFF.toInt()
 )
 
 /**
- * Pure-Kotlin ARGB theme derivation from a space's chosen color.
+ * Pure-Kotlin ARGB theme derivation from a space's chosen color (dark and light).
  * Uses bit arithmetic (no Android Color.* runtime calls) so contrast and
  * surface invariants are directly verifiable in JVM unit tests.
  */
@@ -39,12 +44,74 @@ internal object ThemePaletteFactory {
     private const val BASE_ROW_FACE = 0xFF1E2243.toInt()
     private const val BASE_LINE = 0xFF454A6E.toInt()
     private const val BASE_MUTED = 0xFFA3A8C2.toInt()
+    private const val DARK_TEXT_MAIN = 0xFFECEEF6.toInt()
+    private const val DARK_SCRIM = 0x8C0A0B1A.toInt()
+    private const val DARK_RIPPLE = 0x36FFFFFF.toInt()
+
+    private const val LIGHT_SIDEBAR_TOP = 0xFFF5F7FC.toInt()
+    private const val LIGHT_SIDEBAR_BOTTOM = 0xFFEAEFF8.toInt()
+    private const val LIGHT_COMMAND_CARD = 0xFFFFFFFF.toInt()
+    private const val LIGHT_COMMAND_BORDER = 0xFFC8D1E6.toInt()
+    private const val LIGHT_TILE = 0xFFE2E7F4.toInt()
+    private const val LIGHT_TILE_SEL = 0xFFD2DBF2.toInt()
+    private const val LIGHT_ROW_FACE = 0xFFEEF2FA.toInt()
+    private const val LIGHT_LINE = 0xFFC5CEE2.toInt()
+    private const val LIGHT_TEXT_MAIN = 0xFF161A2E.toInt()
+    private const val LIGHT_TEXT_MUTED = 0xFF565E78.toInt()
+    private const val LIGHT_SCRIM = 0x5812182B.toInt()
+    private const val LIGHT_RIPPLE = 0x22161A2E.toInt()
+
     private const val WHITE = 0xFFFFFFFF.toInt()
+    private const val NEAR_BLACK = 0xFF111424.toInt()
     const val DEFAULT_SPACE_COLOR = 0xFF5B8CFF.toInt()
 
-    val DEFAULT: ThemePalette = fromSpaceColor(DEFAULT_SPACE_COLOR)
+    val DEFAULT: ThemePalette = fromSpaceColor(DEFAULT_SPACE_COLOR, light = false)
 
-    fun fromSpaceColor(spaceColor: Int): ThemePalette {
+    fun fromSpaceColor(spaceColor: Int, light: Boolean = false): ThemePalette {
+        if (light) {
+            val sidebarTop = blendArgb(LIGHT_SIDEBAR_TOP, spaceColor, 0.06f)
+            val sidebarBottom = blendArgb(LIGHT_SIDEBAR_BOTTOM, spaceColor, 0.08f)
+            val commandBarTop = blendArgb(LIGHT_SIDEBAR_TOP, spaceColor, 0.08f)
+            val commandBarBottom = blendArgb(LIGHT_SIDEBAR_BOTTOM, spaceColor, 0.10f)
+            val commandBarCard = LIGHT_COMMAND_CARD
+            val commandBarBorder = blendArgb(LIGHT_COMMAND_BORDER, spaceColor, 0.22f)
+            val sheetBg = blendArgb(LIGHT_COMMAND_CARD, spaceColor, 0.04f)
+            val sheetBorder = withAlpha(blendArgb(LIGHT_COMMAND_BORDER, spaceColor, 0.24f), 0xB8)
+            val tileBg = blendArgb(LIGHT_TILE, spaceColor, 0.08f)
+            val tileSelectedBg = blendArgb(LIGHT_TILE_SEL, spaceColor, 0.14f)
+            val tileBorder = withAlpha(blendArgb(LIGHT_LINE, spaceColor, 0.22f), 0x88)
+            val rowSwipeSurface = blendArgb(LIGHT_ROW_FACE, spaceColor, 0.06f)
+            val dividerLine = withAlpha(blendArgb(LIGHT_LINE, spaceColor, 0.18f), 0xC8)
+            val snackbarBg = blendArgb(LIGHT_COMMAND_CARD, spaceColor, 0.05f)
+            val snackbarBorder = withAlpha(blendArgb(LIGHT_COMMAND_BORDER, spaceColor, 0.25f), 0xC8)
+            val accentColor = ensureMinContrastOnLight(spaceColor, commandBarCard, minRatio = 4.0)
+            return ThemePalette(
+                sidebarTop = sidebarTop,
+                sidebarBottom = sidebarBottom,
+                commandBarTop = commandBarTop,
+                commandBarBottom = commandBarBottom,
+                commandBarCard = commandBarCard,
+                commandBarBorder = commandBarBorder,
+                sheetBg = sheetBg,
+                sheetBorder = sheetBorder,
+                tileBg = tileBg,
+                tileSelectedBg = tileSelectedBg,
+                tileBorder = tileBorder,
+                tileSelectedBorder = accentColor,
+                rowSwipeSurface = rowSwipeSurface,
+                dividerLine = dividerLine,
+                snackbarBg = snackbarBg,
+                snackbarBorder = snackbarBorder,
+                accentColor = accentColor,
+                progressBarColor = accentColor,
+                isLight = true,
+                textMain = LIGHT_TEXT_MAIN,
+                textMuted = LIGHT_TEXT_MUTED,
+                scrimColor = LIGHT_SCRIM,
+                rippleColor = LIGHT_RIPPLE
+            )
+        }
+
         val sidebarTop = blendArgb(BASE_SIDEBAR_TOP, spaceColor, 0.16f)
         val sidebarBottom = blendArgb(BASE_SIDEBAR_BOTTOM, spaceColor, 0.09f)
         val commandBarTop = blendArgb(BASE_SIDEBAR_TOP, spaceColor, 0.18f)
@@ -82,8 +149,24 @@ internal object ThemePaletteFactory {
             snackbarBg = snackbarBg,
             snackbarBorder = snackbarBorder,
             accentColor = accentColor,
-            progressBarColor = progressBarColor
+            progressBarColor = progressBarColor,
+            isLight = false,
+            textMain = DARK_TEXT_MAIN,
+            textMuted = BASE_MUTED,
+            scrimColor = DARK_SCRIM,
+            rippleColor = DARK_RIPPLE
         )
+    }
+
+    /** Darkens [fg] toward near-black in small steps until contrast against light [bg] meets [minRatio]. */
+    fun ensureMinContrastOnLight(fg: Int, bg: Int, minRatio: Double = 4.5): Int {
+        val opaqueFg = withAlpha(fg, 0xFF)
+        if (contrastRatio(opaqueFg, bg) >= minRatio) return opaqueFg
+        for (step in 1..20) {
+            val candidate = blendArgb(opaqueFg, NEAR_BLACK, step / 20f)
+            if (contrastRatio(candidate, bg) >= minRatio) return candidate
+        }
+        return NEAR_BLACK
     }
 
     fun blendArgb(base: Int, tint: Int, ratio: Float): Int {

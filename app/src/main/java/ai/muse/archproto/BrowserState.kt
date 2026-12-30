@@ -161,12 +161,22 @@ class SpaceData(
 const val MIN_TEXT_ZOOM = 70
 const val MAX_TEXT_ZOOM = 180
 const val TEXT_ZOOM_STEP = 10
+const val MAX_HISTORY_ENTRIES = 3000
+
+const val SITE_PERM_LOCATION = "location"
+const val SITE_PERM_CAMERA = "camera"
+const val SITE_PERM_MICROPHONE = "microphone"
+
+const val THEME_MODE_SYSTEM = "system"
+const val THEME_MODE_DARK = "dark"
+const val THEME_MODE_LIGHT = "light"
 
 class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
+    var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,
     var autoCloseHours: Int = 24,
@@ -175,6 +185,7 @@ class BrowserState(
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
     val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
+    val sitePermissions: MutableMap<String, MutableMap<String, Boolean>> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
@@ -481,7 +492,31 @@ class BrowserState(
         } else {
             history.add(0, HistoryEntry(title, url, time))
         }
-        while (history.size > 200) history.removeAt(history.lastIndex)
+        while (history.size > MAX_HISTORY_ENTRIES) history.removeAt(history.lastIndex)
+    }
+
+    fun getSitePermission(host: String?, permissionKey: String): Boolean? {
+        val key = host?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: return null
+        return sitePermissions[key]?.get(permissionKey)
+    }
+
+    fun setSitePermission(host: String?, permissionKey: String, granted: Boolean) {
+        val key = host?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: return
+        sitePermissions.getOrPut(key) { mutableMapOf() }[permissionKey] = granted
+    }
+
+    fun removeSitePermission(host: String, permissionKey: String? = null) {
+        val key = host.trim().lowercase().removePrefix("www.")
+        if (permissionKey == null) {
+            sitePermissions.remove(key)
+        } else {
+            sitePermissions[key]?.remove(permissionKey)
+            if (sitePermissions[key].isNullOrEmpty()) sitePermissions.remove(key)
+        }
+    }
+
+    fun clearAllSitePermissions() {
+        sitePermissions.clear()
     }
 
     /** Newest first, capped; the oldest fall off. */

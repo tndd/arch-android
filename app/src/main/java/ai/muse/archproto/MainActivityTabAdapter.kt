@@ -37,6 +37,8 @@ internal sealed class TabListItem {
         val url: String = tab.url,
         val isActive: Boolean = false,
         val isFav: Boolean = false,
+        val isLoading: Boolean = false,
+        val isPlayingMedia: Boolean = false,
         val faviconVersion: Int = 0,
         val themeSpaceColor: Int = ThemePaletteFactory.DEFAULT_SPACE_COLOR
     ) : TabListItem()
@@ -78,6 +80,8 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                             old.url == nw.url &&
                             old.isActive == nw.isActive &&
                             old.isFav == nw.isFav &&
+                            old.isLoading == nw.isLoading &&
+                            old.isPlayingMedia == nw.isPlayingMedia &&
                             old.faviconVersion == nw.faviconVersion &&
                             old.themeSpaceColor == nw.themeSpaceColor
                     else -> false
@@ -215,6 +219,9 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
     val face: LinearLayout = swipeArea.getChildAt(2) as LinearLayout
     val faviconBadge: FaviconBadgeView = face.getChildAt(0) as FaviconBadgeView
     val titleText: TextView = face.getChildAt(1) as TextView
+    val loadingDot: View = face.getChildAt(2)
+    val mediaBtn: FrameLayout = face.getChildAt(3) as FrameLayout
+    val mediaIcon: SpeakerIconView = mediaBtn.getChildAt(0) as SpeakerIconView
     val favIcon: Grid2x2IconView =
         ((swipeArea.getChildAt(1) as LinearLayout).getChildAt(1) as FrameLayout)
             .getChildAt(0) as Grid2x2IconView
@@ -235,7 +242,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
-        face.background = if (isActive) activity.rounded(activity.themePalette.tileSelectedBg, 10) else null
+        face.background = if (isActive) activity.rippleRounded(activity.themePalette.tileSelectedBg, 10) else null
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor
         val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams
@@ -248,6 +255,10 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
         bindFavicon(t.url)
+        loadingDot.visibility = if (it.isLoading) View.VISIBLE else View.GONE
+        loadingDot.background = activity.rounded(activity.themePalette.accentColor, 4)
+        mediaBtn.visibility = if (it.isPlayingMedia) View.VISIBLE else View.GONE
+        mediaIcon.tintColor = activity.themePalette.accentColor
         favIcon.filled = activity.state.isFavoriteUrl(t.url)
         if (barColor != null) {
             val barCol = activity.folderBarColor(barColor)
@@ -295,11 +306,36 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         setPadding(dp(12), 0, dp(6), 0)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     })
+    face.addView(View(this).apply {
+        contentDescription = "読み込み中"
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+            rightMargin = dp(6)
+        }
+    })
+    face.addView(FrameLayout(this).apply {
+        contentDescription = "再生を一時停止"
+        background = rippleBorderless(14)
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+            rightMargin = dp(2)
+        }
+        addView(
+            SpeakerIconView(this@createTabRowView, themePalette.accentColor),
+            FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+        )
+        setOnClickListener {
+            val t = holder()?.tab ?: return@setOnClickListener
+            hapticTick(this)
+            webViewManager.toggleMediaForTab(t.id)
+        }
+    })
     face.addView(TextView(this).apply {
         text = "✕"
         textSize = 13f
         setTextColor(muted)
         gravity = Gravity.CENTER
+        background = rippleBorderless(14)
         layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         setOnClickListener { holder()?.tab?.let { closeTab(it) } }
     })

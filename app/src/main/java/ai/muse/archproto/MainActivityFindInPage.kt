@@ -142,6 +142,9 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 
     override fun applyTheme(palette: ThemePalette) {
         bar.background = barBackground(palette)
+        findInput.setTextColor(palette.textMain)
+        findInput.setHintTextColor(palette.textMuted)
+        findCountText.setTextColor(palette.textMuted)
     }
 
     private fun performFind(query: String) {
@@ -157,7 +160,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
     fun show() {
         if (!activity.isWebViewInitialized()) return
         if (activity.commandBarVisible) {
-            Toast.makeText(activity, "ページを開いてから検索してください", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("ページを開いてから検索してください")
             return
         }
         if (activity.sidebarOpen) activity.closeSidebar()

@@ -20,14 +20,15 @@ internal enum class TimelineLineStyle {
  */
 internal object HistoryTimelineBuilder {
 
-    /** Consecutive same-day entries spaced by >= 1 hour use a dashed rail. */
-    const val TIMELINE_GAP_BREAK_MS: Long = 60L * 60L * 1000L
+    /** Consecutive same-day entries spaced by >= 10 minutes use a dashed rail. */
+    const val TIMELINE_GAP_BREAK_MS: Long = 10L * 60L * 1000L
 
     data class RawRecord(
         val title: String,
         val url: String,
         val time: Long,
-        val isArchive: Boolean
+        val isArchive: Boolean,
+        val isArchived: Boolean = isArchive
     )
 
     data class QuickSiteCard(
@@ -64,6 +65,7 @@ internal object HistoryTimelineBuilder {
             val time: Long,
             val timeLabel: String,
             val isArchive: Boolean,
+            val isArchived: Boolean = isArchive,
             val session: Int,
             val level: Int,
             val firstInDay: Boolean,
@@ -210,6 +212,7 @@ internal object HistoryTimelineBuilder {
                 time = cur.record.time,
                 timeLabel = timeLabel,
                 isArchive = isArchive,
+                isArchived = cur.record.isArchived,
                 session = session,
                 level = level,
                 firstInDay = prev?.bucketKey != cur.bucketKey,

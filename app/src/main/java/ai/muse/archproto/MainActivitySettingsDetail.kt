@@ -80,11 +80,35 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
+    val themeModeValue = when (activity.state.appThemeMode) {
+        THEME_MODE_LIGHT -> 1
+        THEME_MODE_DARK -> 2
+        else -> 0
+    }
+    val appThemeRow = segmentedOptionRow(
+        title = "外観テーマ",
+        subtitle = "アプリUIとシステムダーク設定の連動を選択",
+        options = listOf(0 to "システム", 1 to "ライト", 2 to "ダーク"),
+        selectedValue = themeModeValue
+    ) { modeIdx ->
+        activity.state.appThemeMode = when (modeIdx) {
+            1 -> THEME_MODE_LIGHT
+            2 -> THEME_MODE_DARK
+            else -> THEME_MODE_SYSTEM
+        }
+        activity.saveState()
+        activity.applyDarkMode()
+        activity.applySpaceThemeBackground()
+        activity.refreshSidebarDynamic()
+        refreshDetailedSettings()
+    }
+
     detailBody.addView(cardGroup(
+        appThemeRow,
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("ダークモード", "ページを自動で暗色化", activity.state.darkMode) { on ->
+        toggleRow("Web ダークモード", "ページを自動で暗色化（システム連動時もダーク有効）", activity.state.darkMode) { on ->
             activity.state.darkMode = on
             activity.saveState()
             activity.applyDarkMode()
@@ -94,6 +118,7 @@ internal fun SettingsController.refreshDetailedSettings() {
 
     // 2. Privacy & Media
     detailBody.addView(sectionLabel("プライバシーとメディア"))
+    val sitePermCount = activity.state.sitePermissions.values.sumOf { it.size }
     detailBody.addView(cardGroup(
         toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
             activity.state.adBlock = on
@@ -105,6 +130,12 @@ internal fun SettingsController.refreshDetailedSettings() {
             activity.saveState()
             activity.applyBackgroundPlaybackSetting(on)
             if (activity.isWebViewInitialized()) activity.webView.reload()
+        },
+        navRow(
+            title = "サイトの権限管理",
+            valueText = if (sitePermCount == 0) "なし" else "${sitePermCount}件"
+        ) {
+            showSitePermissionsManager()
         }
     ))
 
@@ -159,7 +190,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             try {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             } catch (_: Exception) {
-                Toast.makeText(activity, "システム設定から変更できます", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("システム設定から変更できます")
             }
         }
     ))
@@ -196,7 +227,7 @@ internal fun SettingsController.refreshDetailedSettings() {
                 activity.saveState()
                 activity.refreshHistoryPage()
                 if (activity.commandBarVisible) activity.refreshCommandBarResults()
-                Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("閲覧データを消去しました")
             }
         }
     ))
@@ -219,7 +250,7 @@ internal fun SettingsController.refreshDetailedSettings() {
 internal fun SettingsController.showDomainZoomManager() {
     val entries = activity.state.domainTextZooms.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        Toast.makeText(activity, "サイト別の倍率設定はありません", Toast.LENGTH_SHORT).show()
+        activity.showInfoSnackbar("サイト別の倍率設定はありません")
         return
     }
     val items = entries.map { (domain, zoom) -> "$domain（$zoom%）— 標準に戻す" } +
@@ -229,13 +260,13 @@ internal fun SettingsController.showDomainZoomManager() {
             activity.state.clearAllDomainTextZooms()
             activity.saveState()
             activity.applyTextZoom()
-            Toast.makeText(activity, "サイト別の倍率をすべてリセットしました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("サイト別の倍率をすべてリセットしました")
         } else {
             val domain = entries[which].key
             activity.state.domainTextZooms.remove(domain)
             activity.saveState()
             activity.applyTextZoom()
-            Toast.makeText(activity, "$domain を標準倍率に戻しました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("$domain を標準倍率に戻しました")
         }
         refreshDetailedSettings()
     }
@@ -244,7 +275,7 @@ internal fun SettingsController.showDomainZoomManager() {
 internal fun SettingsController.showDomainDesktopManager() {
     val entries = activity.state.domainDesktopModes.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        Toast.makeText(activity, "サイト別の PC版設定はありません", Toast.LENGTH_SHORT).show()
+        activity.showInfoSnackbar("サイト別の PC版設定はありません")
         return
     }
     val items = entries.map { (domain, desktop) ->
@@ -253,15 +284,54 @@ internal fun SettingsController.showDomainDesktopManager() {
     activity.showDarkMenuDialog("サイト別の PC版表示", items) { which ->
         if (which == entries.size) {
             activity.state.domainDesktopModes.clear()
-            Toast.makeText(activity, "サイト別の PC版設定をリセットしました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("サイト別の PC版設定をリセットしました")
         } else {
             val d = entries[which].key
             activity.state.domainDesktopModes.remove(d)
-            Toast.makeText(activity, "$d を標準表示に戻しました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("$d を標準表示に戻しました")
         }
         activity.saveState()
         activity.applyDesktopMode()
         if (activity.isWebViewInitialized()) activity.webView.reload()
+        refreshDetailedSettings()
+    }
+}
+
+internal fun SettingsController.showSitePermissionsManager() {
+    val flat = mutableListOf<Triple<String, String, Boolean>>()
+    for ((domain, perms) in activity.state.sitePermissions.entries.sortedBy { it.key }) {
+        for ((key, granted) in perms.entries.sortedBy { it.key }) {
+            flat += Triple(domain, key, granted)
+        }
+    }
+    if (flat.isEmpty()) {
+        activity.showInfoSnackbar("保存されたサイト権限はありません")
+        return
+    }
+    fun permLabel(key: String): String = when (key) {
+        SITE_PERM_LOCATION -> "位置情報"
+        SITE_PERM_CAMERA -> "カメラ"
+        SITE_PERM_MICROPHONE -> "マイク"
+        else -> key
+    }
+    val items = flat.map { (domain, key, granted) ->
+        "$domain · ${permLabel(key)}（${if (granted) "許可" else "拒否"}）— 取り消す"
+    } + listOf("すべて取り消す")
+    activity.showDarkMenuDialog("サイトの権限管理", items) { which ->
+        if (which == flat.size) {
+            activity.state.clearAllSitePermissions()
+            android.webkit.GeolocationPermissions.getInstance().clearAll()
+            activity.showInfoSnackbar("すべてのサイト権限を取り消しました")
+        } else {
+            val (domain, key, _) = flat[which]
+            activity.state.removeSitePermission(domain, key)
+            if (key == SITE_PERM_LOCATION) {
+                android.webkit.GeolocationPermissions.getInstance().clear("https://$domain")
+                android.webkit.GeolocationPermissions.getInstance().clear("http://$domain")
+            }
+            activity.showInfoSnackbar("$domain の${permLabel(key)}権限を取り消しました")
+        }
+        activity.saveState()
         refreshDetailedSettings()
     }
 }

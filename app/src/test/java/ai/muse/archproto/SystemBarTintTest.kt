@@ -1,0 +1,40 @@
+package ai.muse.archproto
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SystemBarTintTest {
+
+    @Test
+    fun parseCssColor_handlesHexRgbRgbaAndKeywords() {
+        assertEquals(0xFFFFFFFF.toInt(), SystemBarTintParser.parseCssColor("#fff"))
+        assertEquals(0xFF0F766E.toInt(), SystemBarTintParser.parseCssColor("#0f766e"))
+        assertEquals(0xFF112233.toInt(), SystemBarTintParser.parseCssColor("rgb(17, 34, 51)"))
+        assertEquals(0xFF112233.toInt(), SystemBarTintParser.parseCssColor("rgba(17, 34, 51, 0.85)"))
+        assertNull(SystemBarTintParser.parseCssColor("rgba(17, 34, 51, 0.1)"))
+        assertNull(SystemBarTintParser.parseCssColor("transparent"))
+        assertEquals(0xFFFFFFFF.toInt(), SystemBarTintParser.parseCssColor("white"))
+        assertEquals(0xFF000000.toInt(), SystemBarTintParser.parseCssColor("black"))
+    }
+
+    @Test
+    fun parseProbeJson_extractsTopAndBottomColors() {
+        val raw = "\"{\\\"top\\\":\\\"#0F766E\\\",\\\"bottom\\\":\\\"rgb(255, 255, 255)\\\"}\""
+        val parsed = SystemBarTintParser.parseProbeJson(raw)
+        assertNotNull(parsed)
+        assertEquals(0xFF0F766E.toInt(), parsed!!.topColor)
+        assertEquals(0xFFFFFFFF.toInt(), parsed.bottomColor)
+    }
+
+    @Test
+    fun shouldUseLightBarIcons_switchesOnLuminanceThreshold() {
+        assertTrue(SystemBarTintParser.shouldUseLightBarIcons(0xFFFFFFFF.toInt()))
+        assertTrue(SystemBarTintParser.shouldUseLightBarIcons(0xFFF3F4F6.toInt()))
+        assertFalse(SystemBarTintParser.shouldUseLightBarIcons(0xFF171A2E.toInt()))
+        assertFalse(SystemBarTintParser.shouldUseLightBarIcons(0xFF0F766E.toInt()))
+    }
+}

@@ -85,4 +85,14 @@ class PageGestureTest {
         assertFalse(gesture.armed)
         assertEquals(PageSwipeMode.IGNORED, gesture.mode)
     }
+
+    @Test
+    fun releaseBelowTriggerAfterOvershootDisarmsRefresh() {
+        val gesture = start()
+        gesture.vertical(108f)
+        assertTrue(gesture.armed)
+        gesture.vertical(100f)
+        assertTrue(gesture.pulling)
+        assertFalse(gesture.armed)
+    }
 }

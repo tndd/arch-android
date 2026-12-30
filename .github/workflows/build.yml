@@ -190,6 +190,7 @@ jobs:
         with:
           name: gesture-test-reports-${{ matrix.shard }}
           path: /tmp/gt/
+          overwrite: true
           if-no-files-found: ignore
 
   # 3 台の実行結果すべてと APK の同一性を確認してから通常の成果物を公開する。

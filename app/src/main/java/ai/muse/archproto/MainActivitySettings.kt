@@ -22,6 +22,8 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
     val detailOverlay: LinearLayout
 
     private val quickCard: BottomSheetCardLayout
+    private val detailBackIcon: BackArrowIconView
+    private val detailTitleView: TextView
     internal val quickBody: LinearLayout
     internal val detailBody: LinearLayout
     private var quickOpen = false
@@ -77,18 +79,20 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             }
             setOnClickListener { hideDetailedSettings() }
         }
+        detailBackIcon = BackArrowIconView(activity, activity.textMain)
         backBtn.addView(
-            BackArrowIconView(activity, activity.textMain),
+            detailBackIcon,
             FrameLayout.LayoutParams(activity.dp(22), activity.dp(22), Gravity.CENTER)
         )
         header.addView(backBtn)
-        header.addView(TextView(activity).apply {
+        detailTitleView = TextView(activity).apply {
             text = "設定"
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(activity.textMain)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
+        }
+        header.addView(detailTitleView)
         detailOverlay.addView(header)
 
         detailBody = LinearLayout(activity).apply {
@@ -127,8 +131,11 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
     }
 
     override fun applyTheme(palette: ThemePalette) {
+        quickOverlay.setBackgroundColor(palette.scrimColor)
         quickCard.background = activity.sheetCardBackground()
         detailOverlay.background = detailBackground()
+        detailBackIcon.tintColor = palette.textMain
+        detailTitleView.setTextColor(palette.textMain)
         if (quickOpen) refreshQuickSheet()
         if (detailOpen) refreshDetailedSettings()
     }
@@ -156,6 +163,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
                 .start()
         }
         activity.hideKeyboard()
+        activity.syncSystemBarAppearance(animate = true)
     }
 
     fun hideQuickSheet(immediate: Boolean = false) {
@@ -167,6 +175,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             quickOverlay.visibility = View.GONE
             quickOverlay.alpha = 0f
             quickCard.translationY = 0f
+            activity.syncSystemBarAppearance(animate = true)
             return
         }
         quickOverlay.animate().alpha(0f).setDuration(160).start()
@@ -175,6 +184,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             .withEndAction {
                 quickOverlay.visibility = View.GONE
                 quickCard.translationY = 0f
+                activity.syncSystemBarAppearance(animate = true)
             }
             .start()
     }
@@ -196,6 +206,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             .setInterpolator(DecelerateInterpolator())
             .start()
         activity.hideKeyboard()
+        activity.syncSystemBarAppearance(animate = true)
     }
 
     fun hideDetailedSettings() {
@@ -211,6 +222,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
                 detailOverlay.visibility = View.GONE
                 detailOverlay.translationX = 0f
                 detailOverlay.alpha = 1f
+                activity.syncSystemBarAppearance(animate = true)
             }
             .start()
     }
@@ -310,6 +322,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = activity.rippleBorderless(12)
             setPadding(activity.dp(14), activity.dp(13), activity.dp(14), activity.dp(13))
             setOnClickListener { onClick() }
         }

@@ -3,6 +3,7 @@ package ai.muse.archproto
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -12,8 +13,11 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -45,7 +49,11 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
+    private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
+    private val tabStateStore = TabWebStateStore(activity.filesDir)
+    internal val allowedHttpHosts = mutableSetOf<String>()
+    internal val allowedSslHosts = mutableSetOf<String>()
     internal val pipMedia = PipMediaController(
         activity = activity,
         poolProvider = { pool },
@@ -65,7 +73,7 @@ internal class WebViewPoolManager(
         fun onBlobError(token: String) {
             activity.runOnUiThread {
                 if (activity.pendingBlobDownloads.remove(token) != null) {
-                    Toast.makeText(activity, "ダウンロードを開始できませんでした", Toast.LENGTH_SHORT).show()
+                    activity.showInfoSnackbar("ダウンロードを開始できませんでした")
                 }
             }
         }
@@ -118,6 +126,20 @@ internal class WebViewPoolManager(
 
     fun isBackgroundMediaPlaying(): Boolean = pipMedia.isBackgroundMediaPlaying()
 
+    fun isTabLoading(tabId: Long): Boolean = tabId in loadingTabIds
+
+    fun isTabPlayingMedia(tabId: Long): Boolean = pipMedia.isTabPlayingMedia(tabId)
+
+    fun toggleMediaForTab(tabId: Long) = pipMedia.toggleMediaForTab(tabId)
+
+    private fun setTabLoading(tabId: Long, loading: Boolean) {
+        val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
+        if (!changed) return
+        // サイドバー操作・ドラッグ・スワイプ中のビューツリー破棄を避けるため、
+        // 読み込み完了・開始のインジケータ反映は安全に次回更新へ寄せる。
+        activity.sidebarDirty = true
+    }
+
     fun canEnterPip(): Boolean = pipMedia.canEnterPip()
 
     fun isActiveMediaPlayingNow(): Boolean = pipMedia.isActiveMediaPlayingNow()
@@ -157,6 +179,9 @@ internal class WebViewPoolManager(
     fun onActivityPause() {
         // 更新やプロセス終了に備え、全タブ共通の Cookie を UI スレッド外で保存する。
         if (pool.isNotEmpty()) {
+            for ((id, wv) in pool) {
+                tabStateStore.save(id, wv)
+            }
             val cookies = CookieManager.getInstance()
             ForkJoinPool.commonPool().execute { cookies.flush() }
         }
@@ -201,8 +226,12 @@ internal class WebViewPoolManager(
             settings.allowFileAccess = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             settings.mediaPlaybackRequiresUserGesture = !activity.state.backgroundPlayback
             val initialUrl = activity.findTabById(tabId)?.url
                 ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
@@ -211,7 +240,7 @@ internal class WebViewPoolManager(
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                settings.isAlgorithmicDarkeningAllowed = activity.state.darkMode
+                settings.isAlgorithmicDarkeningAllowed = activity.isWebDarkModeEffective()
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(
@@ -281,6 +310,20 @@ internal class WebViewPoolManager(
                 if (activity.uiReady) {
                     activity.navGestureController.captureCurrentPage(tabId, view)
                 }
+                if (HttpSecurityPolicy.isPublicCleartextHttp(targetUrl)) {
+                    val host = HttpSecurityPolicy.extractHost(targetUrl)
+                    if (host != null && host !in allowedHttpHosts) {
+                        activity.showCleartextHttpWarningDialog(
+                            httpUrl = targetUrl,
+                            onUpgradeHttps = { view.loadUrl(HttpSecurityPolicy.toHttpsUpgradeUrl(targetUrl)) },
+                            onProceedHttp = {
+                                allowedHttpHosts += host
+                                view.loadUrl(targetUrl)
+                            }
+                        )
+                        return true
+                    }
+                }
                 // メインフレーム送信前にドメイン別の倍率・PC版UAを反映し、初回リクエストから正しいUAで取得する。
                 activity.applyTextZoomForWebView(view, targetUrl)
                 activity.applyDesktopModeForWebView(view, targetUrl)
@@ -305,6 +348,12 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (activity.state.activeDisplayTabId() == tabId) {
+                activity.hideWebErrorOverlay()
+            }
+            if (!isNewTabUrl(url) && !url.startsWith("about:")) {
+                setTabLoading(tabId, true)
+            }
             pipMedia.onTabPageStarted(tabId, view)
             if (activity.uiReady) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
@@ -346,6 +395,7 @@ internal class WebViewPoolManager(
                 activity.saveState()
                 if (activity.state.activeDisplayTabId() == tabId) {
                     activity.refreshSidebarDynamic()
+                    activity.probeWebSystemBarColors(view)
                 }
             }
         }
@@ -359,6 +409,22 @@ internal class WebViewPoolManager(
             activity.showHttpAuthDialog(handler, host, realm)
         }
 
+        override fun onReceivedSslError(
+            view: WebView,
+            handler: SslErrorHandler,
+            error: SslError
+        ) {
+            val host = HttpSecurityPolicy.extractHost(error.url) ?: HttpSecurityPolicy.extractHost(view.url)
+            if (host != null && host in allowedSslHosts) {
+                handler.proceed()
+                return
+            }
+            activity.showSslErrorDialog(error, handler) {
+                if (host != null) allowedSslHosts += host
+                handler.proceed()
+            }
+        }
+
         override fun onReceivedError(
             view: WebView,
             request: WebResourceRequest,
@@ -370,8 +436,17 @@ internal class WebViewPoolManager(
             if (code == ERROR_UNSUPPORTED_SCHEME || code == -3) return
             val failingUrl = request.url?.toString() ?: return
             if (isNewTabUrl(failingUrl) || failingUrl.startsWith("about:")) return
-            val html = WebErrorPage.buildHtml(failingUrl, code, error.description?.toString().orEmpty())
-            view.loadDataWithBaseURL(failingUrl, html, "text/html", "UTF-8", failingUrl)
+            setTabLoading(tabId, false)
+            if (activity.state.activeDisplayTabId() == tabId) {
+                activity.showWebErrorOverlay(
+                    failingUrl = failingUrl,
+                    errorCode = code,
+                    description = error.description?.toString().orEmpty()
+                ) {
+                    activity.hideWebErrorOverlay()
+                    view.loadUrl(failingUrl)
+                }
+            }
         }
 
         override fun onRenderProcessGone(
@@ -388,12 +463,13 @@ internal class WebViewPoolManager(
                 val fresh = acquire(tabId)
                 switchVisibleWebView(fresh)
                 fresh.loadUrl(reloadUrl)
-                Toast.makeText(activity, "ページを復帰しました", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("ページを復帰しました")
             }
             return true
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            setTabLoading(tabId, false)
             if (isNewTabUrl(url)) return
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
@@ -421,6 +497,7 @@ internal class WebViewPoolManager(
             activity.saveState()
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
+                activity.probeWebSystemBarColors(view)
             }
             view.postDelayed({
                 if (!activity.isDestroyed &&
@@ -444,6 +521,7 @@ internal class WebViewPoolManager(
 
     private fun buildWebChromeClient(tabId: Long): WebChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (newProgress >= 100) setTabLoading(tabId, false)
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.updatePageProgress(newProgress)
             }
@@ -523,6 +601,53 @@ internal class WebViewPoolManager(
             return true
         }
 
+        override fun onCloseWindow(window: WebView?) {
+            val targetId = pool.entries.firstOrNull { it.value === window }?.key ?: tabId
+            val tab = activity.findTabById(targetId) ?: return
+            activity.removeTab(tab)
+        }
+
+        override fun onJsAlert(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult
+        ): Boolean {
+            activity.showJsAlertDialog(url, message, result)
+            return true
+        }
+
+        override fun onJsConfirm(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult
+        ): Boolean {
+            activity.showJsConfirmDialog(url, message, result)
+            return true
+        }
+
+        override fun onJsPrompt(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult
+        ): Boolean {
+            activity.showJsPromptDialog(url, message, defaultValue, result)
+            return true
+        }
+
+        override fun onJsBeforeUnload(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult
+        ): Boolean {
+            activity.showJsBeforeUnloadDialog(url, message, result)
+            return true
+        }
+
         override fun onShowFileChooser(
             webView: WebView,
             filePathCallback: ValueCallback<Array<Uri>>,
@@ -578,6 +703,7 @@ internal class WebViewPoolManager(
         } catch (_: Exception) {
         }
         suppressHistoryTabs.remove(tabId)
+        loadingTabIds.remove(tabId)
         container.removeView(wv)
         try { wv.onPause() } catch (_: Exception) {}
         try { wv.destroy() } catch (_: Exception) {}
@@ -588,12 +714,14 @@ internal class WebViewPoolManager(
             val oldest = pool.entries.firstOrNull {
                 it.key != keepId && !pipMedia.isProtectedFromEviction(it.key)
             } ?: break
+            tabStateStore.save(oldest.key, oldest.value)
             pool.remove(oldest.key)
             disposeWebView(oldest.key, oldest.value, clearNavSnapshots = false)
         }
     }
 
     fun destroy(tabId: Long) {
+        tabStateStore.remove(tabId)
         val wv = pool.remove(tabId)
         if (wv != null) {
             disposeWebView(tabId, wv, clearNavSnapshots = true)
@@ -653,6 +781,7 @@ internal class WebViewPoolManager(
             target.translationX = 0f
             target.alpha = 1f
         }
+        activity.probeWebSystemBarColors(target)
     }
 
     /**
@@ -666,12 +795,17 @@ internal class WebViewPoolManager(
         quietInitialLoad: Boolean = false,
         forceLoadIfUrlDiffers: Boolean = false
     ) {
+        activity.hideWebErrorOverlay()
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         if (activity.uiReady) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar(syncPip = false)
         val alreadyPooled = pool.containsKey(tabId)
         val target = acquire(tabId)
+        var restoredFromBundle = false
+        if (!alreadyPooled && !forceLoadIfUrlDiffers && !isNewTabUrl(url)) {
+            restoredFromBundle = tabStateStore.restore(tabId, target)
+        }
         activity.resetPullRefreshIndicatorImmediate()
         switchVisibleWebView(target)
         val activeUrl = if (forceLoadIfUrlDiffers) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
@@ -680,7 +814,7 @@ internal class WebViewPoolManager(
         val shouldLoad = if (forceLoadIfUrlDiffers) {
             !alreadyPooled || target.url != url
         } else {
-            !alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url)
+            !restoredFromBundle && (!alreadyPooled || target.url.isNullOrBlank() || isNewTabUrl(target.url))
         }
         if (shouldLoad) {
             if (quietInitialLoad) suppressHistoryTabs += tabId

@@ -137,6 +137,7 @@ internal class PipMediaController(
                         durationMs = lastMediaDurMs
                     )
                     activity.updatePipParams()
+                    notifySidebarMediaIndicator()
                 } else if (activeMediaTabId == tabId) {
                     if (hasMedia) {
                         activeMediaPlaying = false
@@ -157,6 +158,7 @@ internal class PipMediaController(
                             durationMs = lastMediaDurMs
                         )
                         activity.updatePipParams()
+                        notifySidebarMediaIndicator()
                     } else {
                         stopBackgroundMedia()
                     }
@@ -190,7 +192,27 @@ internal class PipMediaController(
         activeVideoHeight = 0
         MediaPlaybackService.stop(activity)
         activity.updatePipParams()
+        notifySidebarMediaIndicator()
         if (pauseIdleWebViews) pauseBackgroundWebViewsIfIdle()
+    }
+
+    private fun notifySidebarMediaIndicator() {
+        if (!activity.uiReady || !activity.sidebarOpen || activity.sidebarInteractionBusy || activity.openSwipeView != null) return
+        activity.rebuildPinned()
+        activity.rebuildTabList()
+    }
+
+    fun isTabPlayingMedia(tabId: Long): Boolean =
+        activeMediaTabId == tabId && activeMediaPlaying
+
+    fun toggleMediaForTab(tabId: Long) {
+        val targetWv = poolProvider()[tabId] ?: return
+        val js = MediaBridge.mediaControlJs("toggle") ?: return
+        targetWv.evaluateJavascript(js, null)
+        if (activeMediaTabId == tabId && activeMediaPlaying) {
+            activeMediaPlaying = false
+            notifySidebarMediaIndicator()
+        }
     }
 
     fun repostMediaNotificationIfActive() {

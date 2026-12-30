@@ -55,7 +55,8 @@ internal fun MainActivity.roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl:
  * is always built closed, translationX = 0.
  */
 internal fun MainActivity.folderPillTextColor(color: Int): Int =
-    blendColors(color, Color.WHITE, 0.35f)
+    if (themePalette.isLight) blendColors(color, Color.rgb(0x16, 0x1A, 0x2E), 0.45f)
+    else blendColors(color, Color.WHITE, 0.35f)
 
 internal fun MainActivity.folderPillBackground(color: Int): GradientDrawable =
     rounded(
@@ -169,7 +170,7 @@ private fun MainActivity.tabRow(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, dp(8), 0)
-        background = if (isActive) rounded(themePalette.tileSelectedBg, 10) else null
+        background = if (isActive) rippleRounded(themePalette.tileSelectedBg, 10) else null
         tag = tab
         translationX = 0f
         setOnClickListener { v ->
@@ -216,6 +217,32 @@ private fun MainActivity.tabRow(
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(12), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+    }
+    if (uiReady && webViewManager.isTabLoading(tab.id)) {
+        row.addView(View(this).apply {
+            contentDescription = "読み込み中"
+            background = rounded(themePalette.accentColor, 4)
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                rightMargin = dp(6)
+            }
+        })
+    }
+    if (uiReady && webViewManager.isTabPlayingMedia(tab.id)) {
+        row.addView(FrameLayout(this).apply {
+            contentDescription = "再生を一時停止"
+            background = rippleBorderless(14)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                rightMargin = dp(2)
+            }
+            addView(
+                SpeakerIconView(this@tabRow, themePalette.accentColor),
+                FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            )
+            setOnClickListener {
+                hapticTick(this)
+                webViewManager.toggleMediaForTab(tab.id)
+            }
         })
     }
     if (drifted) {
@@ -340,6 +367,8 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             url = tab.url,
             isActive = activeId == tab.id,
             isFav = state.isFavoriteUrl(tab.url),
+            isLoading = uiReady && webViewManager.isTabLoading(tab.id),
+            isPlayingMedia = uiReady && webViewManager.isTabPlayingMedia(tab.id),
             faviconVersion = favVer,
             themeSpaceColor = sp.color
         )

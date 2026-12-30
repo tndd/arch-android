@@ -94,4 +94,41 @@ class WebSecurityTest {
         val oversized = ArtworkDecoder.readBoundedBytes(ByteArrayInputStream(ByteArray(101)), maxBytes = 100)
         assertNull(oversized)
     }
+
+    @Test
+    fun httpSecurityPolicy_flagsPublicCleartextOnlyAndUpgradesToHttps() {
+        assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://example.com/page"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("https://example.com/page"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://localhost:8080/"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://192.168.1.10/status"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://printer.local/"))
+        assertEquals("https://example.com/path?a=1", HttpSecurityPolicy.toHttpsUpgradeUrl("http://example.com/path?a=1"))
+    }
+
+    @Test
+    fun sitePermissions_roundTripThroughBrowserStateJson() {
+        val state = BrowserState.defaults()
+        state.setSitePermission("www.Example.com", SITE_PERM_LOCATION, true)
+        state.setSitePermission("example.com", SITE_PERM_CAMERA, false)
+        assertEquals(true, state.getSitePermission("example.com", SITE_PERM_LOCATION))
+        assertEquals(false, state.getSitePermission("www.example.com", SITE_PERM_CAMERA))
+
+        val restored = BrowserState.fromJson(state.toJson())!!
+        assertEquals(true, restored.getSitePermission("example.com", SITE_PERM_LOCATION))
+        assertEquals(false, restored.getSitePermission("example.com", SITE_PERM_CAMERA))
+
+        restored.removeSitePermission("example.com", SITE_PERM_CAMERA)
+        assertNull(restored.getSitePermission("example.com", SITE_PERM_CAMERA))
+        assertEquals(true, restored.getSitePermission("example.com", SITE_PERM_LOCATION))
+    }
+
+    @Test
+    fun historyCap_holdsMoreThanLegacy200Entries() {
+        val state = BrowserState.defaults()
+        for (i in 1..450) {
+            state.addHistory("Page $i", "https://example.com/$i", 1_700_000_000_000L + i)
+        }
+        assertEquals(450, state.history.size)
+        assertEquals(3000, MAX_HISTORY_ENTRIES)
+    }
 }

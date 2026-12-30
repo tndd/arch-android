@@ -6,10 +6,13 @@ import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -41,14 +44,31 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    // Fixed semantic text & swipe-action colors (surface/accent colors come from ThemePalette)
-    internal val textMain = Color.rgb(0xEC, 0xEE, 0xF6)
-    internal val muted = Color.rgb(0xA3, 0xA8, 0xC2)
-    internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
+    // Dynamic semantic text & swipe-action colors (follow light/dark ThemePalette)
+    internal val textMain: Int get() = themePalette.textMain
+    internal val muted: Int get() = themePalette.textMuted
+    internal val archiveRed = Color.rgb(0xE8, 0x5D, 0x3F)
     internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
     internal val tabRowH: Int get() = dp(TAB_ROW_HEIGHT_DP)
+
+    internal fun isSystemDarkMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    internal fun isLightThemeActive(): Boolean {
+        if (!isStateInitialized()) return !isSystemDarkMode()
+        return when (state.appThemeMode) {
+            THEME_MODE_LIGHT -> true
+            THEME_MODE_DARK -> false
+            else -> !isSystemDarkMode()
+        }
+    }
+
+    internal fun isWebDarkModeEffective(): Boolean {
+        if (!isStateInitialized()) return isSystemDarkMode()
+        return state.darkMode || (state.appThemeMode == THEME_MODE_SYSTEM && isSystemDarkMode())
+    }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     internal fun dpF(v: Int): Float = v * resources.displayMetrics.density
@@ -63,6 +83,21 @@ class MainActivity : Activity() {
         cornerRadius = dpF(radiusDp)
         if (strokeColor != null) setStroke(dp(strokeDp), strokeColor)
     }
+
+    internal fun rippleRounded(
+        color: Int,
+        radiusDp: Int,
+        strokeColor: Int? = null,
+        strokeDp: Int = 2,
+        rippleColor: Int = themePalette.rippleColor
+    ): Drawable {
+        val content = if (color == Color.TRANSPARENT && strokeColor == null) null else rounded(color, radiusDp, strokeColor, strokeDp)
+        val mask = rounded(Color.WHITE, radiusDp)
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
+
+    internal fun rippleBorderless(radiusDp: Int = 10, rippleColor: Int = themePalette.rippleColor): Drawable =
+        RippleDrawable(ColorStateList.valueOf(rippleColor), null, rounded(Color.WHITE, radiusDp))
 
     // ---- State & persistence ----------------------------------------------
     internal lateinit var state: BrowserState
@@ -83,7 +118,18 @@ class MainActivity : Activity() {
     // ---- Views & controllers ----------------------------------------------
     internal lateinit var root: FrameLayout
     internal lateinit var webContainer: FrameLayout
+    internal lateinit var topBarBackdrop: View
+    internal lateinit var bottomBarBackdrop: View
+    internal var pageTopBarColor: Int? = null
+    internal var pageBottomBarColor: Int? = null
+    internal var currentTopBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
+    internal var currentBottomBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
+    internal var lastLightStatusBar: Boolean? = null
+    internal var lastLightNavBar: Boolean? = null
+    internal var barColorAnimator: android.animation.ValueAnimator? = null
     internal lateinit var pageProgressBar: View
+    internal lateinit var pageStopPill: TextView
+    internal var activePageLoading: Boolean = false
     internal lateinit var pullRefreshBadge: FrameLayout
     internal lateinit var pullRefreshIcon: View
     internal lateinit var webView: WebView
@@ -94,6 +140,8 @@ class MainActivity : Activity() {
     internal lateinit var sidebarPinBtn: FrameLayout
     internal lateinit var sidebarPinIcon: SidebarPinIconView
     internal lateinit var addressRow: LinearLayout
+    internal lateinit var addressLockIcon: LockIconView
+    internal lateinit var addressReloadStopBtn: TextView
     internal lateinit var addressSliderIcon: SliderIconView
     internal lateinit var sidebarDividerLine: View
     internal lateinit var addressEdit: EditText
@@ -130,6 +178,7 @@ class MainActivity : Activity() {
         get() = sheetPresenter?.overlay
     internal var readerOverlay: View? = null
     internal var readerWebView: WebView? = null
+    internal var webErrorOverlay: View? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
@@ -140,10 +189,14 @@ class MainActivity : Activity() {
     internal lateinit var commandBarCard: LinearLayout
     internal lateinit var commandBarInputRow: LinearLayout
     internal lateinit var commandBarSearchIcon: SearchIconView
+    internal lateinit var commandBarModeChip: TextView
+    internal lateinit var commandBarHintRow: TextView
     internal lateinit var commandBarInput: EditText
     internal lateinit var commandBarClearBtn: TextView
     internal lateinit var commandBarResultsBox: LinearLayout
     internal lateinit var commandBarScroll: ScrollView
+    internal var commandBarMode: CommandSearchMode = CommandSearchMode.NORMAL
+    internal var commandBarUpdatingInput = false
     internal var commandBarResults: List<CommandResult> = emptyList()
     internal var commandBarSuggestions: List<String> = emptyList()
     internal var commandBarSuggestSeq = 0
@@ -400,8 +453,18 @@ class MainActivity : Activity() {
         val initialPalette = themePalette
         root = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
 
-        webContainer = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
+        topBarBackdrop = View(this).apply {
+            setBackgroundColor(initialPalette.sidebarBottom)
+        }
+        bottomBarBackdrop = View(this).apply {
+            setBackgroundColor(initialPalette.sidebarBottom)
+        }
+        root.addView(topBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
+        root.addView(bottomBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
+        webContainer = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        currentTopBarColor = initialPalette.sidebarBottom
+        currentBottomBarColor = initialPalette.sidebarBottom
         navGestureController = NavigationGestureController(this, webContainer)
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
@@ -412,6 +475,35 @@ class MainActivity : Activity() {
             elevation = dpF(4)
         }
         webContainer.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        pageStopPill = TextView(this).apply {
+            text = "✕ 停止"
+            contentDescription = "読み込みを停止"
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            background = rippleRounded(
+                ThemePaletteFactory.withAlpha(initialPalette.sheetBg, 0xE6),
+                14,
+                initialPalette.sheetBorder,
+                1
+            )
+            elevation = dpF(6)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                hapticTick(this)
+                if (isWebViewInitialized()) webView.stopLoading()
+                updatePageProgress(100)
+            }
+        }
+        webContainer.addView(
+            pageStopPill,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(10)
+                rightMargin = dp(12)
+            }
+        )
         pullRefreshIcon = IOSRefreshSpinnerView(this, muted, initialPalette.accentColor)
         pullRefreshBadge = FrameLayout(this).apply {
             background = rounded(
@@ -481,12 +573,14 @@ class MainActivity : Activity() {
         setupEdgeToEdge()
         runAutoCloseTabs()
         applyDarkMode()
-        val isViewIntent = intent?.action == Intent.ACTION_VIEW
+        val isExternalIntent = intent?.action == Intent.ACTION_VIEW ||
+            intent?.action == Intent.ACTION_SEND ||
+            intent?.action == Intent.ACTION_PROCESS_TEXT
         startupCheckedInCreate = true
         val hasPriorSession = stateStore.loadedFromDisk || state.lastPausedAt > 0L
         if (state.shouldOpenStartupNewTab(
                 now = System.currentTimeMillis(),
-                isViewIntent = isViewIntent,
+                isViewIntent = isExternalIntent,
                 isColdStart = true,
                 hasPriorSession = hasPriorSession
             )
@@ -505,7 +599,10 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) {
+        if (intent.action == Intent.ACTION_VIEW ||
+            intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_PROCESS_TEXT
+        ) {
             pendingViewIntent = true
         }
         if (uiReady) handleIncomingIntent(intent)
@@ -659,6 +756,8 @@ class MainActivity : Activity() {
             hideHistoryPage()
             hideFindInPage()
             pageProgressBar.visibility = View.GONE
+            topBarBackdrop.visibility = View.GONE
+            bottomBarBackdrop.visibility = View.GONE
             webContainer.setPadding(0, 0, 0, 0)
             webViewManager.onPipModeChanged(
                 isInPip = true,
@@ -673,7 +772,10 @@ class MainActivity : Activity() {
                 hasFullscreenView = fullscreenView != null
             )
             pageProgressBar.visibility = View.VISIBLE
+            topBarBackdrop.visibility = View.VISIBLE
+            bottomBarBackdrop.visibility = View.VISIBLE
             webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            syncSystemBarAppearance(animate = false)
             webView.requestLayout()
             applyTwoPaneLayout()
             updatePipParams()
@@ -684,6 +786,12 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         if (!::sidebar.isInitialized) return
         applyTwoPaneLayout()
+        if (uiReady && isStateInitialized()) {
+            applyDarkMode()
+            applySpaceThemeBackground()
+            refreshSidebarDynamic()
+            syncSystemBarAppearance(animate = false)
+        }
     }
 
     private fun hasBlockingOverlayForNavGesture(): Boolean =
@@ -707,8 +815,9 @@ class MainActivity : Activity() {
             isFindInPageShown() -> { hideFindInPage(); true }
             isReaderModeShown() -> { hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
-            commandBarVisible && commandBarInput.text.isNotEmpty() -> {
+            commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {
                 commandBarInput.setText("")
+                setCommandBarMode(CommandSearchMode.NORMAL)
                 true
             }
             !commandBarVisible && webView.canGoBack() -> { goBackAnimated(); true }
