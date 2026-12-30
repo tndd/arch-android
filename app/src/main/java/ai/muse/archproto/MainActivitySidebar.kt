@@ -6,6 +6,7 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -14,19 +15,28 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
+private val SIDEBAR_INTERPOLATOR = DecelerateInterpolator(1.6f)
+
 internal fun MainActivity.openSidebar() {
     if (isTwoPaneActive) {
         sidebarOpen = true
         scrim.visibility = View.GONE
         sidebar.translationX = 0f
         refreshSidebarDynamic()
+        syncSystemBarAppearance(animate = true)
         return
     }
-    if (sidebarOpen) return
     sidebarOpen = true
-    scrim.visibility = View.VISIBLE
-    sidebar.animate().translationX(0f).setDuration(220).start()
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    if (scrim.visibility != View.VISIBLE) {
+        scrim.alpha = 0f
+        scrim.visibility = View.VISIBLE
+    }
+    scrim.animate().alpha(1f).setDuration(220).setInterpolator(SIDEBAR_INTERPOLATOR).start()
+    sidebar.animate().translationX(0f).setDuration(240).setInterpolator(SIDEBAR_INTERPOLATOR).start()
     refreshSidebarDynamic()
+    syncSystemBarAppearance(animate = true)
 }
 
 internal fun MainActivity.closeSidebar() {
@@ -36,11 +46,74 @@ internal fun MainActivity.closeSidebar() {
         hideKeyboard()
         return
     }
-    if (!sidebarOpen) return
+    if (!sidebarOpen && scrim.visibility != View.VISIBLE) return
     sidebarOpen = false
-    scrim.visibility = View.GONE
-    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(200).start()
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    scrim.animate().alpha(0f).setDuration(190).setInterpolator(SIDEBAR_INTERPOLATOR)
+        .withEndAction {
+            if (!sidebarOpen) scrim.visibility = View.GONE
+        }
+        .start()
+    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(210)
+        .setInterpolator(SIDEBAR_INTERPOLATOR).start()
     hideKeyboard()
+    syncSystemBarAppearance(animate = true)
+}
+
+internal fun MainActivity.beginSidebarDrag() {
+    if (isTwoPaneActive || sidebarOpen) return
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    if (sidebarDirty) {
+        sidebarOpen = true
+        refreshSidebarDynamic()
+        sidebarOpen = false
+    }
+    scrim.visibility = View.VISIBLE
+    scrim.alpha = 0f
+    sidebar.translationX = -sidebarWidth.toFloat()
+}
+
+internal fun MainActivity.applySidebarDrag(dx: Float) {
+    if (isTwoPaneActive) return
+    val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+    val clamped = dx.coerceIn(0f, w)
+    val progress = (clamped / w).coerceIn(0f, 1f)
+    sidebar.translationX = -w + clamped
+    scrim.alpha = progress
+}
+
+internal fun MainActivity.finishSidebarDrag(dx: Float, vx: Float = 0f) {
+    if (isTwoPaneActive) return
+    val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
+    val threshold = minOf(w * 0.28f, dpF(GestureThresholds.PAGE_SIDEBAR_TRIGGER_DP))
+    val commit = HorizontalSwipeDecision.shouldCommit(
+        travelPx = dx,
+        velocityPxPerSec = vx,
+        distanceThresholdPx = threshold,
+        minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+        flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+    )
+    if (commit) {
+        openSidebar()
+    } else {
+        cancelSidebarDrag()
+    }
+}
+
+internal fun MainActivity.cancelSidebarDrag() {
+    if (isTwoPaneActive) return
+    sidebarOpen = false
+    sidebar.animate().cancel()
+    scrim.animate().cancel()
+    scrim.animate().alpha(0f).setDuration(170).setInterpolator(SIDEBAR_INTERPOLATOR)
+        .withEndAction {
+            if (!sidebarOpen) scrim.visibility = View.GONE
+        }
+        .start()
+    sidebar.animate().translationX(-sidebarWidth.toFloat()).setDuration(180)
+        .setInterpolator(SIDEBAR_INTERPOLATOR).start()
 }
 
 // ---- Sidebar construction ---------------------------------------------
@@ -181,7 +254,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         text = "Clear"
         textSize = 14f
         setTextColor(muted)
-        setPadding(dp(10), 0, 0, 0)
+        background = rippleBorderless(8)
+        setPadding(dp(10), dp(4), dp(6), dp(4))
         setOnClickListener { clearUnpinnedTabs() }
     })
     spaceContentBox.addView(divider)
@@ -191,6 +265,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     val newTabRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        background = rippleBorderless(10)
         setPadding(dp(11), dp(10), dp(8), dp(10))
         setOnClickListener { addTab() }
     }

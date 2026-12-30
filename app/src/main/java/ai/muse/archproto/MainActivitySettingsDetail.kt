@@ -159,7 +159,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             try {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             } catch (_: Exception) {
-                Toast.makeText(activity, "システム設定から変更できます", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("システム設定から変更できます")
             }
         }
     ))
@@ -196,7 +196,7 @@ internal fun SettingsController.refreshDetailedSettings() {
                 activity.saveState()
                 activity.refreshHistoryPage()
                 if (activity.commandBarVisible) activity.refreshCommandBarResults()
-                Toast.makeText(activity, "閲覧データを消去しました", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("閲覧データを消去しました")
             }
         }
     ))
@@ -219,7 +219,7 @@ internal fun SettingsController.refreshDetailedSettings() {
 internal fun SettingsController.showDomainZoomManager() {
     val entries = activity.state.domainTextZooms.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        Toast.makeText(activity, "サイト別の倍率設定はありません", Toast.LENGTH_SHORT).show()
+        activity.showInfoSnackbar("サイト別の倍率設定はありません")
         return
     }
     val items = entries.map { (domain, zoom) -> "$domain（$zoom%）— 標準に戻す" } +
@@ -229,13 +229,13 @@ internal fun SettingsController.showDomainZoomManager() {
             activity.state.clearAllDomainTextZooms()
             activity.saveState()
             activity.applyTextZoom()
-            Toast.makeText(activity, "サイト別の倍率をすべてリセットしました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("サイト別の倍率をすべてリセットしました")
         } else {
             val domain = entries[which].key
             activity.state.domainTextZooms.remove(domain)
             activity.saveState()
             activity.applyTextZoom()
-            Toast.makeText(activity, "$domain を標準倍率に戻しました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("$domain を標準倍率に戻しました")
         }
         refreshDetailedSettings()
     }
@@ -244,7 +244,7 @@ internal fun SettingsController.showDomainZoomManager() {
 internal fun SettingsController.showDomainDesktopManager() {
     val entries = activity.state.domainDesktopModes.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        Toast.makeText(activity, "サイト別の PC版設定はありません", Toast.LENGTH_SHORT).show()
+        activity.showInfoSnackbar("サイト別の PC版設定はありません")
         return
     }
     val items = entries.map { (domain, desktop) ->
@@ -253,11 +253,11 @@ internal fun SettingsController.showDomainDesktopManager() {
     activity.showDarkMenuDialog("サイト別の PC版表示", items) { which ->
         if (which == entries.size) {
             activity.state.domainDesktopModes.clear()
-            Toast.makeText(activity, "サイト別の PC版設定をリセットしました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("サイト別の PC版設定をリセットしました")
         } else {
             val d = entries[which].key
             activity.state.domainDesktopModes.remove(d)
-            Toast.makeText(activity, "$d を標準表示に戻しました", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("$d を標準表示に戻しました")
         }
         activity.saveState()
         activity.applyDesktopMode()

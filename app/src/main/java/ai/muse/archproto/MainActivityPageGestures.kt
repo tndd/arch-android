@@ -73,7 +73,14 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             webTouchCancelled = false
         }
         when (current.mode) {
-            PageSwipeMode.OPEN_SIDEBAR -> if (current.shouldOpenSidebar(dx)) openSidebar()
+            PageSwipeMode.OPEN_SIDEBAR -> {
+                if (!webTouchCancelled) {
+                    sendTouch(ev, MotionEvent.ACTION_CANCEL)
+                    webTouchCancelled = true
+                }
+                if (previous != current.mode) beginSidebarDrag()
+                applySidebarDrag(dx)
+            }
             PageSwipeMode.NEW_PAGE_DRAG -> {
                 if (previous != current.mode) beginNewPageDrag()
                 applyNewPageDrag(dx)
@@ -101,6 +108,8 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             0f
         }
         when (current.mode) {
+            PageSwipeMode.OPEN_SIDEBAR ->
+                if (released) finishSidebarDrag(ev.rawX - downX, vx) else cancelSidebarDrag()
             PageSwipeMode.NEW_PAGE_DRAG ->
                 if (released) finishNewPageDrag(ev.rawX - downX, vx) else cancelNewPageDrag()
             PageSwipeMode.PULL_TO_REFRESH -> {
@@ -125,6 +134,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 velocity.release()
+                if (current.mode == PageSwipeMode.OPEN_SIDEBAR) cancelSidebarDrag()
                 if (current.mode == PageSwipeMode.NEW_PAGE_DRAG) abortNewPageDrag()
                 if (current.pulling) resetPullRefreshIndicatorImmediate()
                 current.ignore()

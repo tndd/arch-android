@@ -169,7 +169,7 @@ private fun MainActivity.tabRow(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, dp(8), 0)
-        background = if (isActive) rounded(themePalette.tileSelectedBg, 10) else null
+        background = if (isActive) rippleRounded(themePalette.tileSelectedBg, 10) else rippleBorderless(10)
         tag = tab
         translationX = 0f
         setOnClickListener { v ->

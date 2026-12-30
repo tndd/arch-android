@@ -105,7 +105,7 @@ internal fun MainActivity.showDarkCenterInputDialog(
         text = negativeLabel
         textSize = 14.5f
         setTextColor(muted)
-        background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
+        background = rippleRounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
         setPadding(dp(16), dp(10), dp(16), dp(10))
         setOnClickListener { dismissActiveSheet() }
     })
@@ -114,7 +114,7 @@ internal fun MainActivity.showDarkCenterInputDialog(
         textSize = 14.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
-        background = rounded(themePalette.accentColor, 11)
+        background = rippleRounded(themePalette.accentColor, 11)
         setPadding(dp(20), dp(10), dp(20), dp(10))
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
         setOnClickListener { submit() }
@@ -352,6 +352,7 @@ internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>,
             text = label
             textSize = 15.5f
             setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+            background = rippleBorderless(12)
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 dismissActiveSheet()

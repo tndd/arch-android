@@ -65,7 +65,7 @@ internal class WebViewPoolManager(
         fun onBlobError(token: String) {
             activity.runOnUiThread {
                 if (activity.pendingBlobDownloads.remove(token) != null) {
-                    Toast.makeText(activity, "ダウンロードを開始できませんでした", Toast.LENGTH_SHORT).show()
+                    activity.showInfoSnackbar("ダウンロードを開始できませんでした")
                 }
             }
         }
@@ -346,6 +346,7 @@ internal class WebViewPoolManager(
                 activity.saveState()
                 if (activity.state.activeDisplayTabId() == tabId) {
                     activity.refreshSidebarDynamic()
+                    activity.probeWebSystemBarColors(view)
                 }
             }
         }
@@ -388,7 +389,7 @@ internal class WebViewPoolManager(
                 val fresh = acquire(tabId)
                 switchVisibleWebView(fresh)
                 fresh.loadUrl(reloadUrl)
-                Toast.makeText(activity, "ページを復帰しました", Toast.LENGTH_SHORT).show()
+                activity.showInfoSnackbar("ページを復帰しました")
             }
             return true
         }
@@ -421,6 +422,7 @@ internal class WebViewPoolManager(
             activity.saveState()
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.refreshSidebarDynamic()
+                activity.probeWebSystemBarColors(view)
             }
             view.postDelayed({
                 if (!activity.isDestroyed &&
@@ -653,6 +655,7 @@ internal class WebViewPoolManager(
             target.translationX = 0f
             target.alpha = 1f
         }
+        activity.probeWebSystemBarColors(target)
     }
 
     /**

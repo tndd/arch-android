@@ -160,7 +160,7 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
             webViewManager.switchVisibleWebView(target)
             target.loadUrl(home)
             hapticTick(favBox)
-            Toast.makeText(this, "ホームに戻しました", Toast.LENGTH_SHORT).show()
+            showInfoSnackbar("ホームに戻しました")
             saveState()
             refreshSidebarDynamic()
         }
@@ -189,7 +189,7 @@ internal fun MainActivity.resetStockTabToHome(tab: TabData) {
         destroyTabWebView(tab.id)
     }
     hapticTick(pinnedBox)
-    Toast.makeText(this, "登録ページに戻しました", Toast.LENGTH_SHORT).show()
+    showInfoSnackbar("登録ページに戻しました")
     saveState()
     refreshSidebarDynamic()
 }

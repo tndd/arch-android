@@ -223,6 +223,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         page.translationX = -pageWidth()
         isOpen = true
         page.animate().translationX(0f).setDuration(200).start()
+        activity.syncSystemBarAppearance(animate = true)
     }
 
     fun beginDrag() {
@@ -262,6 +263,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             .withEndAction {
                 page.visibility = View.GONE
                 page.translationX = 0f
+                activity.syncSystemBarAppearance(animate = true)
             }
             .start()
     }

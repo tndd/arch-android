@@ -42,7 +42,7 @@ internal fun MainActivity.runAutoCloseTabs() {
 internal fun MainActivity.copyTextToClipboard(label: String, text: String) {
     val cm = getSystemService(ClipboardManager::class.java)
     cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(this, "コピーしました", Toast.LENGTH_SHORT).show()
+    showInfoSnackbar("コピーしました")
 }
 
 internal fun MainActivity.shareUrl(url: String, title: String? = null) {
@@ -122,9 +122,9 @@ internal fun MainActivity.startDownload(
         }
         val dm = getSystemService(DownloadManager::class.java)
         dm?.enqueue(req)
-        Toast.makeText(this, "ダウンロードを開始: $fileName", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ダウンロードを開始: $fileName")
     } catch (_: Exception) {
-        Toast.makeText(this, "ダウンロードを開始できませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ダウンロードを開始できませんでした")
     }
 }
 
@@ -138,7 +138,9 @@ internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
     }
     saveState()
     refreshSidebarDynamic()
-    Toast.makeText(this, "バックグラウンドで開きました", Toast.LENGTH_SHORT).show()
+    showInfoSnackbar("バックグラウンドで開きました", actionLabel = "切り替え") {
+        if (tab in space.tabs) selectTab(tab)
+    }
 }
 
 internal fun MainActivity.showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {

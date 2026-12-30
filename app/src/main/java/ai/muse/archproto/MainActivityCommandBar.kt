@@ -584,6 +584,7 @@ internal fun MainActivity.showCommandBar(autoFocus: Boolean, initialText: String
         refreshCommandBarResults()
     }
     updatePipParams()
+    syncSystemBarAppearance(animate = true)
 }
 
 internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
@@ -595,6 +596,7 @@ internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
     commandBarOverlay.translationX = 0f
     commandBarOverlay.visibility = View.GONE
     hideKeyboard()
+    syncSystemBarAppearance(animate = true)
     if (!syncPip) return
     syncActiveTabPipState(forceReportMedia = false)
 }

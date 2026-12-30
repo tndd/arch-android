@@ -48,6 +48,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                     closeSidebar()
                 } else {
                     sidebar.animate().translationX(0f).setDuration(150).start()
+                    scrim.animate().alpha(1f).setDuration(150).start()
                 }
             }
             SidebarSwipeMode.UNDECIDED, SidebarSwipeMode.IGNORED -> Unit
@@ -102,7 +103,10 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                                 } else if (!isTwoPaneActive) {
                                     mode = SidebarSwipeMode.CLOSE_SIDEBAR
                                     sidebar.animate().cancel()
-                                    sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                                    scrim.animate().cancel()
+                                    val tx = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                                    sidebar.translationX = tx
+                                    scrim.alpha = (1f + tx / sidebarWidth.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                                 } else {
                                     mode = SidebarSwipeMode.IGNORED
                                 }
@@ -128,7 +132,9 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                         true
                     }
                     SidebarSwipeMode.CLOSE_SIDEBAR -> {
-                        sidebar.translationX = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                        val tx = dx.coerceIn(-sidebarWidth.toFloat(), 0f)
+                        sidebar.translationX = tx
+                        scrim.alpha = (1f + tx / sidebarWidth.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                         true
                     }
                     SidebarSwipeMode.IGNORED -> consumeDown

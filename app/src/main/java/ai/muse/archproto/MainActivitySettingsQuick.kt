@@ -24,14 +24,14 @@ private fun SettingsController.quickActionTile(
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         background = if (highlighted) {
-            activity.rounded(
+            activity.rippleRounded(
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0x3D),
                 12,
                 palette.accentColor,
                 1
             )
         } else {
-            activity.rounded(cardSurfaceColor(0x6E), 12)
+            activity.rippleRounded(cardSurfaceColor(0x6E), 12)
         }
         setPadding(activity.dp(4), activity.dp(11), activity.dp(4), activity.dp(9))
         setOnClickListener { onClick() }
@@ -61,14 +61,14 @@ private fun SettingsController.quickToggleChip(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = if (checked) {
-            activity.rounded(
+            activity.rippleRounded(
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0x33),
                 13,
                 ThemePaletteFactory.withAlpha(palette.accentColor, 0xA8),
                 1
             )
         } else {
-            activity.rounded(cardSurfaceColor(0x5A), 13)
+            activity.rippleRounded(cardSurfaceColor(0x5A), 13)
         }
         setPadding(activity.dp(12), activity.dp(11), activity.dp(12), activity.dp(11))
         setOnClickListener {
@@ -224,11 +224,9 @@ internal fun SettingsController.refreshQuickSheet() {
     ) {
         if (domainKey != null) {
             val nowDesktop = activity.state.toggleDomainDesktopMode(curUrl) ?: false
-            Toast.makeText(
-                activity,
-                if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました",
-                Toast.LENGTH_SHORT
-            ).show()
+            activity.showInfoSnackbar(
+                if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました"
+            )
         } else {
             activity.state.desktopMode = !activity.state.desktopMode
         }
@@ -372,11 +370,9 @@ internal fun SettingsController.refreshQuickSheet() {
                 activity.state.resetDomainTextZoom(curUrl)
                 activity.saveState()
                 activity.applyTextZoom()
-                Toast.makeText(
-                    activity,
-                    "$domainKey の倍率を標準 (${activity.state.textZoom}%) に戻しました",
-                    Toast.LENGTH_SHORT
-                ).show()
+                activity.showInfoSnackbar(
+                    "$domainKey の倍率を標準 (${activity.state.textZoom}%) に戻しました"
+                )
                 refreshQuickSheet()
             }
         } else null

@@ -148,7 +148,7 @@ internal fun MainActivity.saveDataUrlToDownloads(dataUrl: String, suggestedFileN
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
                 contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                Toast.makeText(this, "保存しました: $fileName", Toast.LENGTH_SHORT).show()
+                showInfoSnackbar("保存しました: $fileName")
                 return
             }
         } else {
@@ -156,12 +156,12 @@ internal fun MainActivity.saveDataUrlToDownloads(dataUrl: String, suggestedFileN
             dir.mkdirs()
             val outFile = File(dir, fileName)
             FileOutputStream(outFile).use { it.write(bytes) }
-            Toast.makeText(this, "保存しました: $fileName", Toast.LENGTH_SHORT).show()
+            showInfoSnackbar("保存しました: $fileName")
             return
         }
-        Toast.makeText(this, "保存できませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("保存できませんでした")
     } catch (_: Exception) {
-        Toast.makeText(this, "保存できませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("保存できませんでした")
     }
 }
 
@@ -467,7 +467,7 @@ internal fun MainActivity.launchExportStateBackup() {
         @Suppress("DEPRECATION")
         startActivityForResult(intent, MainActivity.EXPORT_STATE_REQ_CODE)
     } catch (_: Exception) {
-        Toast.makeText(this, "ファイル保存画面を開けませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ファイル保存画面を開けませんでした")
     }
 }
 
@@ -481,7 +481,7 @@ internal fun MainActivity.launchImportStateBackup() {
         @Suppress("DEPRECATION")
         startActivityForResult(intent, MainActivity.IMPORT_STATE_REQ_CODE)
     } catch (_: Exception) {
-        Toast.makeText(this, "ファイル選択画面を開けませんでした", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("ファイル選択画面を開けませんでした")
     }
 }
 
@@ -491,9 +491,9 @@ internal fun MainActivity.exportStateToUri(uri: Uri) {
         contentResolver.openOutputStream(uri)?.use { out ->
             out.write(json.toByteArray(Charsets.UTF_8))
         } ?: throw IllegalStateException("OutputStream unavailable")
-        Toast.makeText(this, "バックアップを保存しました", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("バックアップを保存しました")
     } catch (_: Exception) {
-        Toast.makeText(this, "バックアップの保存に失敗しました", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("バックアップの保存に失敗しました")
     }
 }
 
@@ -502,7 +502,7 @@ internal fun MainActivity.importStateFromUri(uri: Uri) {
         val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
         val imported = raw?.let { BrowserState.fromJson(org.json.JSONObject(it)) }
         if (imported == null) {
-            Toast.makeText(this, "バックアップファイルが不正です", Toast.LENGTH_SHORT).show()
+            showInfoSnackbar("バックアップファイルが不正です")
             return
         }
         stopBackgroundMedia()
@@ -524,8 +524,8 @@ internal fun MainActivity.importStateFromUri(uri: Uri) {
         applyDesktopMode()
         refreshSidebarDynamic()
         syncSettingsSwitches()
-        Toast.makeText(this, "バックアップを復元しました", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("バックアップを復元しました")
     } catch (_: Exception) {
-        Toast.makeText(this, "バックアップの読み込みに失敗しました", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("バックアップの読み込みに失敗しました")
     }
 }

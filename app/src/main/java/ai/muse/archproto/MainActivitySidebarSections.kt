@@ -69,9 +69,9 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         tag = fav
         contentDescription = fav.name
         background = if (sel) {
-            rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+            rippleRounded(selTileColor, 15, palette.tileSelectedBorder, 2)
         } else {
-            rounded(baseTileColor, 15, palette.tileBorder, 1)
+            rippleRounded(baseTileColor, 15, palette.tileBorder, 1)
         }
         val inner = LinearLayout(this@favoriteTile).apply {
             orientation = LinearLayout.VERTICAL
@@ -160,7 +160,7 @@ private fun MainActivity.favoriteFallbackGlyph(fav: FavoriteData, host: String):
 
 private fun MainActivity.emptyTile(): View =
     FrameLayout(this).apply {
-        background = rounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
+        background = rippleRounded(Color.argb(0x59, 0x36, 0x3C, 0x5F), 15)
         addView(TextView(this@emptyTile).apply {
             text = "＋"
             textSize = 16f

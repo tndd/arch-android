@@ -165,9 +165,9 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
     }
     val active = isFaceActiveTab(face)
     face.background = when {
-        active -> rounded(themePalette.tileSelectedBg, 10)
+        active -> rippleRounded(themePalette.tileSelectedBg, 10)
         visible -> rounded(rowOpaqueSwipeColor(), 10)
-        else -> null
+        else -> rippleBorderless(10)
     }
 }
 
@@ -183,16 +183,32 @@ internal fun MainActivity.closeSwipeRow(v: View) {
     if (openSwipeView === v) openSwipeView = null
 }
 
-internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int) {
+internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int, vx: Float = 0f) {
     val tx = face.translationX
+    val minFling = dpF(16)
+    val flingVel = dpF(480)
     face.animate().cancel()
+    val openRight = HorizontalSwipeDecision.shouldCommit(
+        travelPx = tx,
+        velocityPxPerSec = vx,
+        distanceThresholdPx = revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO,
+        minFlingDistancePx = minFling,
+        flingVelocityPxPerSec = flingVel
+    )
+    val openLeft = HorizontalSwipeDecision.shouldCommit(
+        travelPx = -tx,
+        velocityPxPerSec = -vx,
+        distanceThresholdPx = archiveW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO,
+        minFlingDistancePx = minFling,
+        flingVelocityPxPerSec = flingVel
+    )
     when {
-        tx > revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO -> {
+        openRight -> {
             face.animate().translationX(revealW.toFloat())
                 .setDuration(MainActivity.SWIPE_ANIM_DURATION_MS).start()
             openSwipeView = face
         }
-        tx < -archiveW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO -> {
+        openLeft -> {
             face.animate().translationX(-archiveW.toFloat())
                 .setDuration(MainActivity.SWIPE_ANIM_DURATION_MS).start()
             openSwipeView = face
@@ -223,6 +239,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
     var horizontal = false
     var dragging = false
     var trackingTouch = false
+    val velocity = HorizontalSwipeTracker()
 
     fun beginTouch() {
         if (!trackingTouch) {
@@ -249,12 +266,13 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
         }
     })
 
-    fun swipeEnd() = settleSwipeRow(face, revealW, archiveW)
+    fun swipeEnd(vx: Float = 0f) = settleSwipeRow(face, revealW, archiveW, vx)
 
     face.setOnTouchListener { v, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 beginTouch()
+                velocity.begin(ev)
                 v.animate().cancel()
                 openSwipeView?.let { if (it !== v) closeSwipeRow(it) }
                 downRawX = ev.rawX
@@ -274,6 +292,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
+                velocity.track(ev)
                 lastTouchRawX = ev.rawX
                 lastTouchRawY = ev.rawY
                 val dx = ev.rawX - downRawX
@@ -323,6 +342,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 }
             }
             MotionEvent.ACTION_UP -> {
+                val vx = velocity.finishAndGetXVelocity(ev)
                 when {
                     dragging -> {
                         dragging = false
@@ -336,7 +356,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                     }
                     horizontal -> {
                         endTouch(triggerDeferred = false)
-                        swipeEnd()
+                        swipeEnd(vx)
                         true
                     }
                     else -> {
@@ -346,6 +366,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                velocity.release()
                 when {
                     dragging -> {
                         dragging = false
@@ -359,7 +380,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                     }
                     horizontal -> {
                         endTouch(triggerDeferred = false)
-                        swipeEnd()
+                        swipeEnd(0f)
                         true
                     }
                     else -> {

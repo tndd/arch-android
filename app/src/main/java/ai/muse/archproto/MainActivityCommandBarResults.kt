@@ -128,9 +128,9 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(10))
         background = if (isHighlighted) {
-            rounded(palette.tileSelectedBg, 13)
+            rippleRounded(palette.tileSelectedBg, 13)
         } else {
-            rounded(Color.TRANSPARENT, 13)
+            rippleBorderless(13)
         }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = dp(2)

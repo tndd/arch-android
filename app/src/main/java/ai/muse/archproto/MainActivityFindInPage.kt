@@ -157,7 +157,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
     fun show() {
         if (!activity.isWebViewInitialized()) return
         if (activity.commandBarVisible) {
-            Toast.makeText(activity, "ページを開いてから検索してください", Toast.LENGTH_SHORT).show()
+            activity.showInfoSnackbar("ページを開いてから検索してください")
             return
         }
         if (activity.sidebarOpen) activity.closeSidebar()

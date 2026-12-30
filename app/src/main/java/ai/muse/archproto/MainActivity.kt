@@ -6,10 +6,13 @@ import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -64,6 +67,21 @@ class MainActivity : Activity() {
         if (strokeColor != null) setStroke(dp(strokeDp), strokeColor)
     }
 
+    internal fun rippleRounded(
+        color: Int,
+        radiusDp: Int,
+        strokeColor: Int? = null,
+        strokeDp: Int = 2,
+        rippleColor: Int = Color.argb(0x36, 0xFF, 0xFF, 0xFF)
+    ): Drawable {
+        val content = if (color == Color.TRANSPARENT && strokeColor == null) null else rounded(color, radiusDp, strokeColor, strokeDp)
+        val mask = rounded(Color.WHITE, radiusDp)
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
+
+    internal fun rippleBorderless(radiusDp: Int = 10, rippleColor: Int = Color.argb(0x33, 0xFF, 0xFF, 0xFF)): Drawable =
+        RippleDrawable(ColorStateList.valueOf(rippleColor), null, rounded(Color.WHITE, radiusDp))
+
     // ---- State & persistence ----------------------------------------------
     internal lateinit var state: BrowserState
     internal fun isStateInitialized(): Boolean = ::state.isInitialized
@@ -83,6 +101,13 @@ class MainActivity : Activity() {
     // ---- Views & controllers ----------------------------------------------
     internal lateinit var root: FrameLayout
     internal lateinit var webContainer: FrameLayout
+    internal lateinit var topBarBackdrop: View
+    internal lateinit var bottomBarBackdrop: View
+    internal var pageTopBarColor: Int? = null
+    internal var pageBottomBarColor: Int? = null
+    internal var currentTopBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
+    internal var currentBottomBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
+    internal var barColorAnimator: android.animation.ValueAnimator? = null
     internal lateinit var pageProgressBar: View
     internal lateinit var pullRefreshBadge: FrameLayout
     internal lateinit var pullRefreshIcon: View
@@ -406,6 +431,16 @@ class MainActivity : Activity() {
 
         webContainer = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
+        topBarBackdrop = View(this).apply {
+            setBackgroundColor(initialPalette.sidebarBottom)
+        }
+        bottomBarBackdrop = View(this).apply {
+            setBackgroundColor(initialPalette.sidebarBottom)
+        }
+        root.addView(topBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
+        root.addView(bottomBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
+        currentTopBarColor = initialPalette.sidebarBottom
+        currentBottomBarColor = initialPalette.sidebarBottom
         navGestureController = NavigationGestureController(this, webContainer)
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
@@ -663,6 +698,8 @@ class MainActivity : Activity() {
             hideHistoryPage()
             hideFindInPage()
             pageProgressBar.visibility = View.GONE
+            topBarBackdrop.visibility = View.GONE
+            bottomBarBackdrop.visibility = View.GONE
             webContainer.setPadding(0, 0, 0, 0)
             webViewManager.onPipModeChanged(
                 isInPip = true,
@@ -677,7 +714,10 @@ class MainActivity : Activity() {
                 hasFullscreenView = fullscreenView != null
             )
             pageProgressBar.visibility = View.VISIBLE
+            topBarBackdrop.visibility = View.VISIBLE
+            bottomBarBackdrop.visibility = View.VISIBLE
             webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            syncSystemBarAppearance(animate = false)
             webView.requestLayout()
             applyTwoPaneLayout()
             updatePipParams()

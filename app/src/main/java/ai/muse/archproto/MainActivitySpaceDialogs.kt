@@ -122,3 +122,11 @@ internal fun MainActivity.showUndoSnackbar(
 ) {
     snackbarPresenter?.show(message, actionLabel, onUndo)
 }
+
+internal fun MainActivity.showInfoSnackbar(
+    message: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    snackbarPresenter?.show(message = message, actionLabel = actionLabel, onAction = onAction)
+}

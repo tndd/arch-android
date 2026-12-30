@@ -170,7 +170,12 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
             .start()
     }
 
-    fun show(message: String, actionLabel: String = "元に戻す", onUndo: () -> Unit) {
+    fun show(
+        message: String,
+        actionLabel: String? = null,
+        durationMs: Long = if (actionLabel != null) 4_000L else 2_600L,
+        onAction: (() -> Unit)? = null
+    ) {
         dismiss()
         val palette = activity.themePalette
         val bar = LinearLayout(activity).apply {
@@ -186,23 +191,30 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
             text = message
             textSize = 13.5f
             setTextColor(activity.textMain)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(12) }
-        })
-        bar.addView(TextView(activity).apply {
-            text = actionLabel
-            textSize = 13.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(palette.accentColor)
-            setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
-            background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x28), 8)
-            setOnClickListener {
-                activity.hapticTick(this)
-                dismiss()
-                onUndo()
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (actionLabel != null) rightMargin = activity.dp(12)
             }
         })
+        if (actionLabel != null && onAction != null) {
+            bar.addView(TextView(activity).apply {
+                text = actionLabel
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(palette.accentColor)
+                setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
+                background = activity.rippleRounded(
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0x28),
+                    8
+                )
+                setOnClickListener {
+                    activity.hapticTick(this)
+                    dismiss()
+                    onAction()
+                }
+            })
+        }
         val lp = FrameLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             leftMargin = activity.dp(16)
@@ -216,6 +228,10 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
             .start()
         val task = Runnable { dismiss() }
         dismissRunnable = task
-        activity.root.postDelayed(task, 4_000L)
+        activity.root.postDelayed(task, durationMs)
+    }
+
+    fun show(message: String, actionLabel: String = "元に戻す", onUndo: () -> Unit) {
+        show(message = message, actionLabel = actionLabel, durationMs = 4_000L, onAction = onUndo)
     }
 }

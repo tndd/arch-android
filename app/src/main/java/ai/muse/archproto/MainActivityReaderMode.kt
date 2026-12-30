@@ -277,12 +277,12 @@ internal fun MainActivity.toggleReaderMode() {
         return
     }
     if (!isWebViewInitialized() || commandBarVisible) {
-        Toast.makeText(this, "記事ページを開いてから実行してください", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("記事ページを開いてから実行してください")
         return
     }
     val pageUrl = webView.url?.takeIf { it.startsWith("http") }
     if (pageUrl == null) {
-        Toast.makeText(this, "このページではリーダー表示を使えません", Toast.LENGTH_SHORT).show()
+        showInfoSnackbar("このページではリーダー表示を使えません")
         return
     }
     val sourceTabId = state.activeDisplayTabId()
@@ -291,7 +291,7 @@ internal fun MainActivity.toggleReaderMode() {
             if (isDestroyed || isFinishing) return@runOnUiThread
             if (state.activeDisplayTabId() != sourceTabId || commandBarVisible) return@runOnUiThread
             if (rawResult.isNullOrBlank() || rawResult == "null") {
-                Toast.makeText(this, "この記事から本文を抽出できませんでした", Toast.LENGTH_SHORT).show()
+                showInfoSnackbar("この記事から本文を抽出できませんでした")
                 return@runOnUiThread
             }
             try {
@@ -300,14 +300,14 @@ internal fun MainActivity.toggleReaderMode() {
                 val payload = JSONObject(unquoted)
                 val bodyHtml = payload.optString("html", "")
                 if (bodyHtml.isBlank()) {
-                    Toast.makeText(this, "本文が見つかりませんでした", Toast.LENGTH_SHORT).show()
+                    showInfoSnackbar("本文が見つかりませんでした")
                     return@runOnUiThread
                 }
                 val title = payload.optString("title", webView.title ?: "")
                 val byline = payload.optString("byline", "")
                 showReaderOverlay(pageUrl, title, byline, bodyHtml)
             } catch (_: Exception) {
-                Toast.makeText(this, "リーダー表示の作成に失敗しました", Toast.LENGTH_SHORT).show()
+                showInfoSnackbar("リーダー表示の作成に失敗しました")
             }
         }
     }

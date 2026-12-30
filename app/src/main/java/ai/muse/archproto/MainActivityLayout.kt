@@ -1,5 +1,6 @@
 package ai.muse.archproto
 
+import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
@@ -7,8 +8,11 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.WindowInsetsController
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -101,6 +105,18 @@ internal fun MainActivity.setupEdgeToEdge() {
         } else {
             webContainer.setPadding(0, topInset, 0, bottomInset)
         }
+        (topBarBackdrop.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            if (lp.height != topInset) {
+                lp.height = topInset
+                topBarBackdrop.layoutParams = lp
+            }
+        }
+        (bottomBarBackdrop.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            if (lp.height != bottomInset) {
+                lp.height = bottomInset
+                bottomBarBackdrop.layoutParams = lp
+            }
+        }
         (pageProgressBar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.topMargin != 0) {
                 lp.topMargin = 0
@@ -109,7 +125,108 @@ internal fun MainActivity.setupEdgeToEdge() {
         }
         sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
         overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
+        syncSystemBarAppearance(animate = false)
         insets
+    }
+    if (Build.VERSION.SDK_INT >= 30) {
+        root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(
+            DISPATCH_MODE_CONTINUE_ON_SUBTREE
+        ) {
+            override fun onProgress(
+                insets: WindowInsets,
+                runningAnimations: MutableList<WindowInsetsAnimation>
+            ): WindowInsets {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                lastImeInset = ime.bottom
+                overlayPanels.forEach { it.applyInsets(bars.top, bars.bottom, ime.bottom) }
+                return insets
+            }
+        })
+    }
+}
+
+internal fun MainActivity.probeWebSystemBarColors(target: WebView) {
+    if (!uiReady || isDestroyed || isFinishing) return
+    val url = target.url
+    if (url.isNullOrBlank() || isNewTabUrl(url) || url.startsWith("about:")) {
+        pageTopBarColor = null
+        pageBottomBarColor = null
+        syncSystemBarAppearance(animate = true)
+        return
+    }
+    target.evaluateJavascript(SystemBarTintParser.PROBE_JS) { raw ->
+        if (isDestroyed || isFinishing || !isWebViewInitialized() || webView !== target) return@evaluateJavascript
+        val parsed = SystemBarTintParser.parseProbeJson(raw)
+        pageTopBarColor = parsed?.topColor
+        pageBottomBarColor = parsed?.bottomColor
+        syncSystemBarAppearance(animate = true)
+    }
+}
+
+internal fun MainActivity.syncSystemBarAppearance(animate: Boolean = true) {
+    if (!uiReady || isDestroyed || isFinishing) return
+    val palette = themePalette
+    val overlayActive =
+        (sidebarOpen && !isTwoPaneActive) ||
+            commandBarVisible ||
+            isSettingsPageShown() ||
+            isHistoryPageShown() ||
+            activeSheetOverlay != null ||
+            isReaderModeShown()
+    val targetTop = if (overlayActive) palette.sidebarTop else (pageTopBarColor ?: palette.sidebarBottom)
+    val targetBottom = if (overlayActive) palette.sidebarBottom else (pageBottomBarColor ?: pageTopBarColor ?: palette.sidebarBottom)
+
+    applySystemBarIconContrast(
+        lightStatusBar = SystemBarTintParser.shouldUseLightBarIcons(targetTop),
+        lightNavBar = SystemBarTintParser.shouldUseLightBarIcons(targetBottom)
+    )
+
+    barColorAnimator?.cancel()
+    if (!animate || (currentTopBarColor == targetTop && currentBottomBarColor == targetBottom)) {
+        currentTopBarColor = targetTop
+        currentBottomBarColor = targetBottom
+        topBarBackdrop.setBackgroundColor(targetTop)
+        bottomBarBackdrop.setBackgroundColor(targetBottom)
+        return
+    }
+    val startTop = currentTopBarColor
+    val startBottom = currentBottomBarColor
+    barColorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 220L
+        interpolator = DecelerateInterpolator()
+        addUpdateListener { anim ->
+            val f = anim.animatedFraction
+            val t = ThemePaletteFactory.blendArgb(startTop, targetTop, f)
+            val b = ThemePaletteFactory.blendArgb(startBottom, targetBottom, f)
+            currentTopBarColor = t
+            currentBottomBarColor = b
+            topBarBackdrop.setBackgroundColor(t)
+            bottomBarBackdrop.setBackgroundColor(b)
+        }
+        start()
+    }
+}
+
+private fun MainActivity.applySystemBarIconContrast(lightStatusBar: Boolean, lightNavBar: Boolean) {
+    if (Build.VERSION.SDK_INT >= 30) {
+        var appearance = 0
+        if (lightStatusBar) appearance = appearance or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        if (lightNavBar) appearance = appearance or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(
+            appearance,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (lightStatusBar) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        if (lightNavBar) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = flags
     }
 }
 
