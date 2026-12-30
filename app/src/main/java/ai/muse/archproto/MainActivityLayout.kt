@@ -233,16 +233,32 @@ private fun MainActivity.applySystemBarIconContrast(lightStatusBar: Boolean, lig
 internal fun MainActivity.updatePageProgress(progress: Int) {
     if (!uiReady) return
     val p = progress.coerceIn(0, 100)
+    val loading = p in 1..99 && !commandBarVisible
+    activePageLoading = loading
+    addressReloadStopBtn.text = if (loading) "✕" else "↻"
+    addressReloadStopBtn.contentDescription = if (loading) "読み込みを停止" else "再読み込み"
     pageProgressBar.animate().cancel()
     if (p < 100) {
         pageProgressBar.alpha = 1f
         pageProgressBar.animate().scaleX((p / 100f).coerceAtLeast(0.08f)).setDuration(120).start()
+        if (loading && !isInPictureInPictureMode && pageStopPill.visibility != View.VISIBLE) {
+            pageStopPill.animate().cancel()
+            pageStopPill.visibility = View.VISIBLE
+            pageStopPill.alpha = 0f
+            pageStopPill.animate().alpha(1f).setDuration(150).start()
+        }
     } else {
         pageProgressBar.animate().scaleX(1f).setDuration(100).withEndAction {
             pageProgressBar.animate().alpha(0f).setDuration(220).withEndAction {
                 pageProgressBar.scaleX = 0f
             }.start()
         }.start()
+        if (pageStopPill.visibility == View.VISIBLE) {
+            pageStopPill.animate().cancel()
+            pageStopPill.animate().alpha(0f).setDuration(160).withEndAction {
+                if (!activePageLoading) pageStopPill.visibility = View.GONE
+            }.start()
+        }
     }
 }
 

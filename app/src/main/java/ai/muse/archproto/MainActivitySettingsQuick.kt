@@ -125,7 +125,7 @@ internal fun SettingsController.refreshQuickSheet() {
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
     siteTexts.addView(TextView(activity).apply {
-        text = curTitle?.ifBlank { curHost } ?: "Site Control Center"
+        text = curTitle?.ifBlank { curHost } ?: "サイト設定"
         textSize = 15.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(activity.textMain)

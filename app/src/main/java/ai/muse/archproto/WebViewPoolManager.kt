@@ -45,6 +45,7 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val suppressHistoryTabs = mutableSetOf<Long>()
+    private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     internal val pipMedia = PipMediaController(
         activity = activity,
@@ -117,6 +118,23 @@ internal class WebViewPoolManager(
     fun dispatchMediaCommand(cmd: String) = pipMedia.dispatchMediaCommand(cmd)
 
     fun isBackgroundMediaPlaying(): Boolean = pipMedia.isBackgroundMediaPlaying()
+
+    fun isTabLoading(tabId: Long): Boolean = tabId in loadingTabIds
+
+    fun isTabPlayingMedia(tabId: Long): Boolean = pipMedia.isTabPlayingMedia(tabId)
+
+    fun toggleMediaForTab(tabId: Long) = pipMedia.toggleMediaForTab(tabId)
+
+    private fun setTabLoading(tabId: Long, loading: Boolean) {
+        val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
+        if (!changed) return
+        if (!activity.uiReady || !activity.sidebarOpen || activity.sidebarInteractionBusy || activity.openSwipeView != null) {
+            activity.sidebarDirty = true
+            return
+        }
+        activity.rebuildPinned()
+        activity.rebuildTabList()
+    }
 
     fun canEnterPip(): Boolean = pipMedia.canEnterPip()
 
@@ -305,6 +323,9 @@ internal class WebViewPoolManager(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (!isNewTabUrl(url) && !url.startsWith("about:")) {
+                setTabLoading(tabId, true)
+            }
             pipMedia.onTabPageStarted(tabId, view)
             if (activity.uiReady) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
@@ -395,6 +416,7 @@ internal class WebViewPoolManager(
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            setTabLoading(tabId, false)
             if (isNewTabUrl(url)) return
             activity.applyTextZoomForWebView(view, url)
             injectScripts(view, url)
@@ -446,6 +468,7 @@ internal class WebViewPoolManager(
 
     private fun buildWebChromeClient(tabId: Long): WebChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (newProgress >= 100) setTabLoading(tabId, false)
             if (activity.state.activeDisplayTabId() == tabId) {
                 activity.updatePageProgress(newProgress)
             }
@@ -580,6 +603,7 @@ internal class WebViewPoolManager(
         } catch (_: Exception) {
         }
         suppressHistoryTabs.remove(tabId)
+        loadingTabIds.remove(tabId)
         container.removeView(wv)
         try { wv.onPause() } catch (_: Exception) {}
         try { wv.destroy() } catch (_: Exception) {}

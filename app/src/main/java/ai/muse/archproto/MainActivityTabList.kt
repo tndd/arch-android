@@ -218,6 +218,32 @@ private fun MainActivity.tabRow(
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
     }
+    if (uiReady && webViewManager.isTabLoading(tab.id)) {
+        row.addView(View(this).apply {
+            contentDescription = "読み込み中"
+            background = rounded(themePalette.accentColor, 4)
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                rightMargin = dp(6)
+            }
+        })
+    }
+    if (uiReady && webViewManager.isTabPlayingMedia(tab.id)) {
+        row.addView(FrameLayout(this).apply {
+            contentDescription = "再生を一時停止"
+            background = rippleBorderless(14)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                rightMargin = dp(2)
+            }
+            addView(
+                SpeakerIconView(this@tabRow, themePalette.accentColor),
+                FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            )
+            setOnClickListener {
+                hapticTick(this)
+                webViewManager.toggleMediaForTab(tab.id)
+            }
+        })
+    }
     if (drifted) {
         row.addView(TextView(this).apply {
             text = "−"
@@ -340,6 +366,8 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             url = tab.url,
             isActive = activeId == tab.id,
             isFav = state.isFavoriteUrl(tab.url),
+            isLoading = uiReady && webViewManager.isTabLoading(tab.id),
+            isPlayingMedia = uiReady && webViewManager.isTabPlayingMedia(tab.id),
             faviconVersion = favVer,
             themeSpaceColor = sp.color
         )

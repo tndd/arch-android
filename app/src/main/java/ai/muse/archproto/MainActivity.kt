@@ -109,6 +109,8 @@ class MainActivity : Activity() {
     internal var currentBottomBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
     internal var barColorAnimator: android.animation.ValueAnimator? = null
     internal lateinit var pageProgressBar: View
+    internal lateinit var pageStopPill: TextView
+    internal var activePageLoading: Boolean = false
     internal lateinit var pullRefreshBadge: FrameLayout
     internal lateinit var pullRefreshIcon: View
     internal lateinit var webView: WebView
@@ -119,6 +121,8 @@ class MainActivity : Activity() {
     internal lateinit var sidebarPinBtn: FrameLayout
     internal lateinit var sidebarPinIcon: SidebarPinIconView
     internal lateinit var addressRow: LinearLayout
+    internal lateinit var addressLockIcon: LockIconView
+    internal lateinit var addressReloadStopBtn: TextView
     internal lateinit var addressSliderIcon: SliderIconView
     internal lateinit var sidebarDividerLine: View
     internal lateinit var addressEdit: EditText
@@ -451,6 +455,35 @@ class MainActivity : Activity() {
             elevation = dpF(4)
         }
         webContainer.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
+        pageStopPill = TextView(this).apply {
+            text = "✕ 停止"
+            contentDescription = "読み込みを停止"
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            background = rippleRounded(
+                ThemePaletteFactory.withAlpha(initialPalette.sheetBg, 0xE6),
+                14,
+                initialPalette.sheetBorder,
+                1
+            )
+            elevation = dpF(6)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                hapticTick(this)
+                if (isWebViewInitialized()) webView.stopLoading()
+                updatePageProgress(100)
+            }
+        }
+        webContainer.addView(
+            pageStopPill,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(10)
+                rightMargin = dp(12)
+            }
+        )
         pullRefreshIcon = IOSRefreshSpinnerView(this, muted, initialPalette.accentColor)
         pullRefreshBadge = FrameLayout(this).apply {
             background = rounded(

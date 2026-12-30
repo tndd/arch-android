@@ -67,6 +67,43 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
     val highlightFirst = query.isNotBlank()
     var lastSpaceSectionId: Long? = null
     var historyHeaderShown = false
+    val curActiveUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.isNotBlank() }
+    if (mode == CommandSearchMode.NORMAL && curActiveUrl != null && query.trim() == curActiveUrl) {
+        val quickUrlBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(2), dp(6), dp(8))
+        }
+        fun pillBtn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+            gravity = Gravity.CENTER
+            background = rippleRounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x85), 10)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                hapticTick(this)
+                onClick()
+            }
+        }
+        quickUrlBar.addView(
+            pillBtn("URL をコピー") {
+                copyTextToClipboard("URL", curActiveUrl)
+                hideCommandBar()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+        )
+        quickUrlBar.addView(
+            pillBtn("共有") {
+                val curTitle = state.activeDisplayTitle()
+                hideCommandBar()
+                shareUrl(curActiveUrl, curTitle)
+            },
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        commandBarResultsBox.addView(quickUrlBar)
+    }
     if (mode != CommandSearchMode.NORMAL && mode != CommandSearchMode.PICKER) {
         commandBarResultsBox.addView(TextView(this).apply {
             text = "${mode.label}（${items.size}件）"
@@ -222,11 +259,11 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     val badgeColor: Int
     when (item.kind) {
         CommandItemKind.TAB -> {
-            badgeText = if (item.isCurrentSpace) "Tab" else (item.spaceName ?: "別スペース")
+            badgeText = if (item.isCurrentSpace) "タブ" else (item.spaceName ?: "別スペース")
             badgeColor = item.spaceColor ?: palette.accentColor
         }
         CommandItemKind.PINNED -> {
-            badgeText = if (item.isCurrentSpace) "Stock" else (item.spaceName ?: "Stock")
+            badgeText = if (item.isCurrentSpace) "ストック" else (item.spaceName ?: "ストック")
             badgeColor = Color.rgb(0x2E, 0xC4, 0xB6)
         }
         CommandItemKind.FAVORITE -> {

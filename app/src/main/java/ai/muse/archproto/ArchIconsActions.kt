@@ -502,3 +502,46 @@ internal class SidebarPinIconView(
         canvas.drawLine(splitX, top, splitX, bottom, strokePaint)
     }
 }
+
+/** Compact speaker icon for tabs playing audio (tap to pause/mute). */
+internal class SpeakerIconView(
+    context: Context,
+    tint: Int
+) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = Paint.Style.STROKE
+        strokeWidth = 1.55f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = resources.displayMetrics.density
+        val body = Path().apply {
+            moveTo(cx - 6.2f * s, cy - 2.3f * s)
+            lineTo(cx - 3.2f * s, cy - 2.3f * s)
+            lineTo(cx + 0.4f * s, cy - 5.2f * s)
+            lineTo(cx + 0.4f * s, cy + 5.2f * s)
+            lineTo(cx - 3.2f * s, cy + 2.3f * s)
+            lineTo(cx - 6.2f * s, cy + 2.3f * s)
+            close()
+        }
+        canvas.drawPath(body, paint)
+        val innerWave = RectF(cx - 0.5f * s, cy - 3.0f * s, cx + 4.3f * s, cy + 3.0f * s)
+        val outerWave = RectF(cx + 0.4f * s, cy - 5.2f * s, cx + 6.8f * s, cy + 5.2f * s)
+        canvas.drawArc(innerWave, -45f, 90f, false, paint)
+        canvas.drawArc(outerWave, -48f, 96f, false, paint)
+    }
+}

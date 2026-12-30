@@ -157,19 +157,31 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(palette.tileBg, 13)
+        background = rippleRounded(palette.tileBg, 13)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
+    addressLockIcon = LockIconView(this, muted).apply {
+        contentDescription = "HTTPS接続"
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply {
+            leftMargin = dp(12)
+        }
+    }
+    addressRow.addView(addressLockIcon)
     addressEdit = EditText(this).apply {
         textSize = 15f
         setTextColor(textMain)
         setHintTextColor(muted)
-        hint = "Search or enter URL..."
+        hint = "検索または URL を入力..."
         isSingleLine = true
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isCursorVisible = false
         imeOptions = EditorInfo.IME_ACTION_GO
         background = null
-        setPadding(dp(15), dp(11), dp(4), dp(11))
+        setPadding(dp(10), dp(11), dp(4), dp(11))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        setOnClickListener { openCommandBarForCurrentUrl() }
         setOnEditorActionListener { _, actionId, ev ->
             val enter = actionId == EditorInfo.IME_ACTION_GO ||
                 (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)
@@ -180,10 +192,33 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
     }
     addressRow.addView(addressEdit)
+    addressReloadStopBtn = TextView(this).apply {
+        text = "↻"
+        contentDescription = "再読み込み"
+        textSize = 16f
+        setTextColor(muted)
+        gravity = Gravity.CENTER
+        background = rippleBorderless(10)
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(34))
+        setOnClickListener {
+            hapticTick(this)
+            if (isWebViewInitialized()) {
+                if (activePageLoading) {
+                    webView.stopLoading()
+                    updatePageProgress(100)
+                } else {
+                    webView.reload()
+                }
+            }
+            if (!isTwoPaneActive) closeSidebar()
+        }
+    }
+    addressRow.addView(addressReloadStopBtn)
     addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
+        background = rippleBorderless(10)
         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-            rightMargin = dp(8)
+            rightMargin = dp(6)
         }
         setOnClickListener { showSettingsPage() }
     }
@@ -251,8 +286,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     }
     divider.addView(sidebarDividerLine)
     divider.addView(TextView(this).apply {
-        text = "Clear"
-        textSize = 14f
+        text = "すべて閉じる"
+        textSize = 13f
         setTextColor(muted)
         background = rippleBorderless(8)
         setPadding(dp(10), dp(4), dp(6), dp(4))
@@ -277,7 +312,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
     })
     newTabRow.addView(TextView(this).apply {
-        text = "New Tab"
+        text = "新しいタブ"
         textSize = 15f
         setTextColor(muted)
         setPadding(dp(11), 0, 0, 0)
@@ -477,10 +512,19 @@ internal fun MainActivity.refreshSidebarDynamic() {
     if (displayUrl != null && !addressEdit.hasFocus()) {
         val display = if (isNewTabUrl(displayUrl)) "" else (Uri.parse(displayUrl).host ?: displayUrl)
         addressEdit.setText(display)
+        addressLockIcon.visibility = if (displayUrl.startsWith("https://")) View.VISIBLE else View.GONE
+    } else if (displayUrl == null) {
+        addressLockIcon.visibility = View.GONE
     }
     rebuildFavorites()
     rebuildSpaceHeader()
     rebuildPinned()
     rebuildTabList()
     rebuildSpaceIndicators()
+}
+
+internal fun MainActivity.openCommandBarForCurrentUrl() {
+    val curUrl = state.activeDisplayUrl()?.takeIf { !isNewTabUrl(it) && it.isNotBlank() } ?: ""
+    if (!isTwoPaneActive && sidebarOpen) closeSidebar()
+    showCommandBar(autoFocus = true, initialText = curUrl, selectAll = true)
 }
