@@ -318,9 +318,11 @@ class MainActivity : Activity() {
             // ただし縮小直前の一時停止誤発火だけは CSS を触らずに保護する。
             webViewManager.preparePipEnter()
             val entered = enterPictureInPictureMode(buildPipParams())
+            if (!entered) webViewManager.setPipVideoPresentation(false)
             Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipDebugState()}")
             entered
         } catch (e: Exception) {
+            webViewManager.setPipVideoPresentation(false)
             Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipDebugState()}")
             false
         }
