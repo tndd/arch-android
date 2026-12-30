@@ -55,6 +55,7 @@ internal class WebViewPoolManager(
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
+    private val darkDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val mediaBridgeTokens = mutableMapOf<Long, String>()
     private val renderCrashTracker = mutableMapOf<Long, Pair<Long, Int>>()
     private val tabStateStore = TabWebStateStore(activity.filesDir)
@@ -127,6 +128,48 @@ internal class WebViewPoolManager(
         } else {
             mediaDocStartScripts.remove(tabId)?.remove()
         }
+    }
+
+    private fun syncDocumentStartDarkScript(tabId: Long, wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        darkDocStartScripts.remove(tabId)?.remove()
+        if (!activity.isStateInitialized()) return
+        val hasAnyDark = activity.state.darkMode || activity.state.domainDarkModes.values.any { it }
+        if (!hasAnyDark) return
+        try {
+            darkDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                WebDarkModeEngine.buildDocumentStartScript(
+                    defaultEnabled = activity.state.darkMode,
+                    domainOverrides = activity.state.domainDarkModes
+                ),
+                setOf("*")
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 全体・サイト別ダークモード設定をプール内全 WebView へリロード不要で即時反映する。 */
+    fun applyDarkModeSettings() {
+        if (!activity.isStateInitialized()) return
+        for ((id, wv) in poolReadOnlyView) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                wv.settings.isAlgorithmicDarkeningAllowed = false
+            }
+            syncDocumentStartDarkScript(id, wv)
+            val url = wv.url
+            if (!url.isNullOrBlank() && !isNewTabUrl(url) && !url.startsWith("about:")) {
+                val enabled = activity.state.isDarkModeForUrl(url)
+                wv.evaluateJavascript(WebDarkModeEngine.buildApplyJs(enabled), null)
+            }
+        }
+    }
+
+    fun applyDarkModeForWebView(wv: WebView, url: String?) {
+        if (!activity.isStateInitialized()) return
+        if (url.isNullOrBlank() || isNewTabUrl(url) || url.startsWith("about:")) return
+        val enabled = activity.state.isDarkModeForUrl(url)
+        wv.evaluateJavascript(WebDarkModeEngine.buildApplyJs(enabled), null)
     }
 
     /**
@@ -272,7 +315,8 @@ internal class WebViewPoolManager(
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                settings.isAlgorithmicDarkeningAllowed = activity.isWebDarkModeEffective()
+                // 自前 Dark Reader エンジンとの二重反転を防ぐため Chromium 自動暗色化はオフにする。
+                settings.isAlgorithmicDarkeningAllowed = false
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(
@@ -281,6 +325,7 @@ internal class WebViewPoolManager(
                 )
             }
             syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
+            syncDocumentStartDarkScript(tabId, this)
             setDownloadListener { url, ua, cd, mime, _ ->
                 if (url.startsWith("blob:", ignoreCase = true)) {
                     activity.startBlobDownload(this, url, cd, mime)
@@ -580,6 +625,12 @@ internal class WebViewPoolManager(
     }
 
     private fun injectScripts(view: WebView, url: String) {
+        if (activity.isStateInitialized() && !isNewTabUrl(url) && !url.startsWith("about:")) {
+            val darkEnabled = activity.state.isDarkModeForUrl(url)
+            if (darkEnabled) {
+                view.evaluateJavascript(WebDarkModeEngine.buildApplyJs(true), null)
+            }
+        }
         if (activity.state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
             view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
         }
@@ -781,6 +832,10 @@ internal class WebViewPoolManager(
             mediaDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
+        try {
+            darkDocStartScripts.remove(tabId)?.remove()
+        } catch (_: Exception) {
+        }
         mediaBridgeTokens.remove(tabId)
         suppressHistoryTabs.remove(tabId)
         loadingTabIds.remove(tabId)
@@ -813,6 +868,7 @@ internal class WebViewPoolManager(
                 activity.navGestureController.clearTab(tabId)
             }
             try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
+            try { darkDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             mediaBridgeTokens.remove(tabId)
             suppressHistoryTabs.remove(tabId)
             loadingTabIds.remove(tabId)
@@ -845,6 +901,10 @@ internal class WebViewPoolManager(
             try { handler.remove() } catch (_: Exception) {}
         }
         mediaDocStartScripts.clear()
+        for (handler in darkDocStartScripts.values) {
+            try { handler.remove() } catch (_: Exception) {}
+        }
+        darkDocStartScripts.clear()
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)

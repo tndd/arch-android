@@ -1,9 +1,7 @@
 package ai.muse.archproto
 
 import android.net.Uri
-import android.os.Build
 import android.view.View
-import android.widget.Toast
 
 internal fun MainActivity.showFolderMenu(folder: FolderData) {
     val placeholder = pickRandomFolderName(space.folders.filter { it.id != folder.id })
@@ -134,13 +132,15 @@ internal fun MainActivity.showMoveToFolder(tab: TabData) {
     }
 }
 
-/** Algorithmic darkening only (API 33+); follows manual toggle or system dark theme. */
+/** 軽量 Dark Reader エンジンを全 WebView へリロード不要で即時反映する。 */
 internal fun MainActivity.applyDarkMode() {
-    if (Build.VERSION.SDK_INT >= 33) {
-        val enabled = isWebDarkModeEffective()
-        for (wv in webViewPool.values) {
-            wv.settings.isAlgorithmicDarkeningAllowed = enabled
-        }
+    if (isWebViewManagerInitialized()) {
+        webViewManager.applyDarkModeSettings()
+    }
+    if (uiReady && isWebViewInitialized() && !commandBarVisible) {
+        webView.postDelayed({
+            if (!isDestroyed && isWebViewInitialized()) probeWebSystemBarColors(webView)
+        }, 120L)
     }
 }
 

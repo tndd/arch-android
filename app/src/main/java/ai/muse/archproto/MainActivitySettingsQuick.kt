@@ -9,7 +9,6 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 
 // ---- Stage 1: Compact Quick Sheet (Site Control Center) --------------------
 
@@ -17,6 +16,7 @@ private fun SettingsController.quickActionTile(
     icon: View,
     label: String,
     highlighted: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ): View {
     val palette = activity.themePalette
@@ -31,10 +31,12 @@ private fun SettingsController.quickActionTile(
                 1
             )
         } else {
-            activity.rippleRounded(cardSurfaceColor(0x6E), 12)
+            activity.rippleRounded(cardSurfaceColor(if (enabled) 0x6E else 0x3A), 12)
         }
+        alpha = if (enabled) 1f else 0.45f
+        isEnabled = enabled
         setPadding(activity.dp(4), activity.dp(11), activity.dp(4), activity.dp(9))
-        setOnClickListener { onClick() }
+        if (enabled) setOnClickListener { onClick() }
     }
     tileBox.addView(icon, LinearLayout.LayoutParams(activity.dp(20), activity.dp(20)).apply {
         bottomMargin = activity.dp(4)
@@ -103,8 +105,10 @@ internal fun SettingsController.refreshQuickSheet() {
     val palette = activity.themePalette
     val curUrl = activity.state.activeDisplayUrl() ?: ""
     val curTitle = activity.state.activeDisplayTitle()
-    val curHost = Uri.parse(curUrl).host?.ifBlank { null } ?: curUrl
-    val isHttps = curUrl.startsWith("https://")
+    val isRealWebPage = curUrl.startsWith("http://", ignoreCase = true) ||
+        curUrl.startsWith("https://", ignoreCase = true)
+    val curHost = if (isRealWebPage) (Uri.parse(curUrl).host?.ifBlank { null } ?: curUrl) else "新しいタブ"
+    val isHttps = curUrl.startsWith("https://", ignoreCase = true)
     val iconTint = ThemePaletteFactory.withAlpha(activity.textMain, 0xDC)
 
     // 1. Site hero card + 4 quick tiles + Find in Page + Reader Mode
@@ -203,16 +207,16 @@ internal fun SettingsController.refreshQuickSheet() {
             if (!isLast) rightMargin = activity.dp(8)
         }
     }
-    quickRow.addView(quickActionTile(ReloadIconView(activity, iconTint), "再読込") {
+    quickRow.addView(quickActionTile(ReloadIconView(activity, iconTint), "再読込", enabled = isRealWebPage) {
         if (activity.isWebViewInitialized()) activity.webView.reload()
         hideQuickSheet()
     }, quickLp(false))
-    quickRow.addView(quickActionTile(CopyIconView(activity, iconTint), "コピー") {
-        if (curUrl.isNotBlank()) activity.copyTextToClipboard("URL", curUrl)
+    quickRow.addView(quickActionTile(CopyIconView(activity, iconTint), "コピー", enabled = isRealWebPage) {
+        if (isRealWebPage) activity.copyTextToClipboard("URL", curUrl)
         hideQuickSheet()
     }, quickLp(false))
-    quickRow.addView(quickActionTile(ShareIconView(activity, iconTint), "共有") {
-        if (curUrl.isNotBlank()) activity.shareUrl(curUrl, curTitle)
+    quickRow.addView(quickActionTile(ShareIconView(activity, iconTint), "共有", enabled = isRealWebPage) {
+        if (isRealWebPage) activity.shareUrl(curUrl, curTitle)
         hideQuickSheet()
     }, quickLp(false))
     val domainKey = normalizeZoomDomain(curUrl)
@@ -220,7 +224,8 @@ internal fun SettingsController.refreshQuickSheet() {
     quickRow.addView(quickActionTile(
         DesktopIconView(activity, if (effectiveDesktop) activity.textMain else iconTint),
         "PC版",
-        highlighted = effectiveDesktop
+        highlighted = effectiveDesktop,
+        enabled = isRealWebPage
     ) {
         if (domainKey != null) {
             val nowDesktop = activity.state.toggleDomainDesktopMode(curUrl) ?: false
@@ -228,7 +233,7 @@ internal fun SettingsController.refreshQuickSheet() {
                 if (nowDesktop) "$domainKey を PC版表示にしました" else "$domainKey をモバイル表示に戻しました"
             )
         } else {
-            activity.state.desktopMode = !activity.state.desktopMode
+            activity.state.setDefaultDesktopMode(!activity.state.desktopMode)
         }
         activity.saveState()
         activity.applyDesktopMode()
@@ -237,108 +242,110 @@ internal fun SettingsController.refreshQuickSheet() {
     }, quickLp(true))
     heroCard.addView(quickRow)
 
-    val findBtn = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = activity.rounded(cardSurfaceColor(0x6E), 12)
-        setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
-        setOnClickListener {
-            hideQuickSheet()
-            activity.showFindInPage()
+    if (isRealWebPage) {
+        val findBtn = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = activity.rounded(cardSurfaceColor(0x6E), 12)
+            setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
+            setOnClickListener {
+                hideQuickSheet()
+                activity.showFindInPage()
+            }
         }
-    }
-    findBtn.addView(SearchIconView(activity, iconTint), LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
-        rightMargin = activity.dp(10)
-    })
-    findBtn.addView(TextView(activity).apply {
-        text = "ページ内を検索"
-        textSize = 13.5f
-        setTextColor(activity.textMain)
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-    })
-    findBtn.addView(TextView(activity).apply {
-        text = "›"
-        textSize = 16f
-        setTextColor(activity.muted)
-    })
-    heroCard.addView(findBtn)
-
-    val readerActive = activity.isReaderModeShown()
-    val readerBtn = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = if (readerActive) {
-            activity.rounded(
-                ThemePaletteFactory.withAlpha(palette.accentColor, 0x33),
-                12,
-                ThemePaletteFactory.withAlpha(palette.accentColor, 0xA8),
-                1
-            )
-        } else {
-            activity.rounded(cardSurfaceColor(0x6E), 12)
-        }
-        setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
-        setOnClickListener {
-            hideQuickSheet()
-            activity.closeSidebar()
-            activity.toggleReaderMode()
-        }
-    }
-    readerBtn.addView(
-        ReaderIconView(activity, if (readerActive) palette.accentColor else iconTint),
-        LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
+        findBtn.addView(SearchIconView(activity, iconTint), LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
             rightMargin = activity.dp(10)
-        }
-    )
-    readerBtn.addView(TextView(activity).apply {
-        text = if (readerActive) "リーダー表示を終了" else "リーダー表示"
-        textSize = 13.5f
-        typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        setTextColor(activity.textMain)
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-    })
-    readerBtn.addView(TextView(activity).apply {
-        text = if (readerActive) "ON" else "›"
-        textSize = if (readerActive) 11f else 16f
-        typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        setTextColor(if (readerActive) palette.accentColor else activity.muted)
-    })
-    heroCard.addView(readerBtn)
+        })
+        findBtn.addView(TextView(activity).apply {
+            text = "ページ内を検索"
+            textSize = 13.5f
+            setTextColor(activity.textMain)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        findBtn.addView(TextView(activity).apply {
+            text = "›"
+            textSize = 16f
+            setTextColor(activity.muted)
+        })
+        heroCard.addView(findBtn)
 
-    val osActionRow = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
-    }
-    fun compactBtn(label: String, onClick: () -> Unit): TextView = TextView(activity).apply {
-        text = label
-        textSize = 12.5f
-        setTextColor(activity.textMain)
-        gravity = Gravity.CENTER
-        background = activity.rippleRounded(cardSurfaceColor(0x6E), 11)
-        setPadding(activity.dp(8), activity.dp(9), activity.dp(8), activity.dp(9))
-        setOnClickListener {
-            activity.hapticTick(this)
-            onClick()
+        val readerActive = activity.isReaderModeShown()
+        val readerBtn = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = if (readerActive) {
+                activity.rounded(
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0x33),
+                    12,
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0xA8),
+                    1
+                )
+            } else {
+                activity.rounded(cardSurfaceColor(0x6E), 12)
+            }
+            setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
+            setOnClickListener {
+                hideQuickSheet()
+                activity.closeSidebar()
+                activity.toggleReaderMode()
+            }
         }
+        readerBtn.addView(
+            ReaderIconView(activity, if (readerActive) palette.accentColor else iconTint),
+            LinearLayout.LayoutParams(activity.dp(16), activity.dp(16)).apply {
+                rightMargin = activity.dp(10)
+            }
+        )
+        readerBtn.addView(TextView(activity).apply {
+            text = if (readerActive) "リーダー表示を終了" else "リーダー表示"
+            textSize = 13.5f
+            typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(activity.textMain)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        readerBtn.addView(TextView(activity).apply {
+            text = if (readerActive) "ON" else "›"
+            textSize = if (readerActive) 11f else 16f
+            typeface = if (readerActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(if (readerActive) palette.accentColor else activity.muted)
+        })
+        heroCard.addView(readerBtn)
+
+        val osActionRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
+        }
+        fun compactBtn(label: String, onClick: () -> Unit): TextView = TextView(activity).apply {
+            text = label
+            textSize = 12.5f
+            setTextColor(activity.textMain)
+            gravity = Gravity.CENTER
+            background = activity.rippleRounded(cardSurfaceColor(0x6E), 11)
+            setPadding(activity.dp(8), activity.dp(9), activity.dp(8), activity.dp(9))
+            setOnClickListener {
+                activity.hapticTick(this)
+                onClick()
+            }
+        }
+        osActionRow.addView(
+            compactBtn("ホームに追加") {
+                hideQuickSheet()
+                activity.pinShortcutToHomeScreen()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
+        )
+        osActionRow.addView(
+            compactBtn("印刷 / PDF") {
+                hideQuickSheet()
+                activity.closeSidebar()
+                activity.printCurrentPage()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        heroCard.addView(osActionRow)
     }
-    osActionRow.addView(
-        compactBtn("ホームに追加") {
-            hideQuickSheet()
-            activity.pinShortcutToHomeScreen()
-        },
-        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
-    )
-    osActionRow.addView(
-        compactBtn("印刷 / PDF") {
-            hideQuickSheet()
-            activity.closeSidebar()
-            activity.printCurrentPage()
-        },
-        LinearLayout.LayoutParams(0, -2, 1f)
-    )
-    heroCard.addView(osActionRow)
     quickBody.addView(heroCard)
 
     // 2. Per-domain zoom card
@@ -410,12 +417,70 @@ internal fun SettingsController.refreshQuickSheet() {
             }
         } else null
     ))
-    val zoomCard = cardGroup(zoomRow).apply {
+    val siteCardRows = mutableListOf<View>(zoomRow)
+    if (domainKey != null) {
+        val siteDarkEffective = activity.state.isDarkModeForUrl(curUrl)
+        val siteDarkCustom = activity.state.domainDarkModeForUrl(curUrl) != null
+        val siteDarkRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = activity.rippleBorderless(10)
+            setPadding(activity.dp(14), activity.dp(11), activity.dp(14), activity.dp(11))
+            setOnClickListener {
+                activity.hapticTick(this)
+                val nowDark = activity.state.toggleDomainDarkMode(curUrl) ?: return@setOnClickListener
+                activity.saveState()
+                activity.applyDarkMode()
+                activity.showInfoSnackbar(
+                    if (nowDark) "$domainKey でダークモードを有効にしました"
+                    else "$domainKey をダークモード対象外にしました"
+                )
+                refreshQuickSheet()
+            }
+        }
+        val siteDarkTexts = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
+        }
+        siteDarkTexts.addView(TextView(activity).apply {
+            text = "このサイトのダークモード"
+            textSize = 14.5f
+            setTextColor(activity.textMain)
+        })
+        siteDarkTexts.addView(TextView(activity).apply {
+            text = when {
+                siteDarkCustom && siteDarkEffective -> "カスタム ON · 全体設定に関わらず暗色化"
+                siteDarkCustom -> "カスタム OFF · このサイトを除外中"
+                siteDarkEffective -> "全体設定に連動（ON） · タップでこのサイトを除外"
+                else -> "全体設定に連動（OFF） · タップでこのサイトだけ暗色化"
+            }
+            textSize = 11.5f
+            setTextColor(if (siteDarkCustom) palette.accentColor else activity.muted)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, activity.dp(2), 0, 0)
+        })
+        siteDarkRow.addView(siteDarkTexts)
+        siteDarkRow.addView(TextView(activity).apply {
+            text = if (siteDarkEffective) "ON" else "OFF"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (siteDarkEffective) palette.accentColor else activity.muted)
+            background = activity.rounded(
+                if (siteDarkEffective) ThemePaletteFactory.withAlpha(palette.accentColor, 0x2A)
+                else cardSurfaceColor(0x55),
+                8
+            )
+            setPadding(activity.dp(10), activity.dp(5), activity.dp(10), activity.dp(5))
+        })
+        siteCardRows += siteDarkRow
+    }
+    val zoomCard = cardGroup(*siteCardRows.toTypedArray()).apply {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
     }
     quickBody.addView(zoomCard)
 
-    // 3. Compact 2-column quick toggles (Ad Block + Dark Mode)
+    // 3. Compact 2-column quick toggles (Ad Block + Global Dark Mode)
     val toggleChipRow = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
@@ -439,10 +504,9 @@ internal fun SettingsController.refreshQuickSheet() {
             label = "ダークモード",
             checked = activity.state.darkMode
         ) {
-            activity.state.darkMode = !activity.state.darkMode
+            activity.state.setDefaultDarkMode(!activity.state.darkMode)
             activity.saveState()
             activity.applyDarkMode()
-            if (activity.isWebViewInitialized()) activity.webView.reload()
             refreshQuickSheet()
         },
         LinearLayout.LayoutParams(0, -2, 1f)

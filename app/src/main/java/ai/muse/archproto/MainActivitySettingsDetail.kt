@@ -7,7 +7,6 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 
@@ -80,6 +79,14 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
+    val customDarkCount = activity.state.domainDarkModes.size
+    val domainDarkRow = navRow(
+        title = "サイト別のダークモード",
+        valueText = if (customDarkCount == 0) "なし" else "${customDarkCount}件"
+    ) {
+        showDomainDarkModeManager()
+    }
+
     val themeModeValue = when (activity.state.appThemeMode) {
         THEME_MODE_LIGHT -> 1
         THEME_MODE_DARK -> 2
@@ -108,12 +115,13 @@ internal fun SettingsController.refreshDetailedSettings() {
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("Web ダークモード", "ページを自動で暗色化（システム連動時もダーク有効）", activity.state.darkMode) { on ->
-            activity.state.darkMode = on
+        toggleRow("Web ダークモード", "ライト専用ページを自動で暗色化（Dark Reader 風・即時反映）", activity.state.darkMode) { on ->
+            activity.state.setDefaultDarkMode(on)
             activity.saveState()
             activity.applyDarkMode()
-            if (activity.isWebViewInitialized()) activity.webView.reload()
-        }
+            refreshDetailedSettings()
+        },
+        domainDarkRow
     ))
 
     // 2. Privacy & Media
@@ -302,6 +310,30 @@ internal fun SettingsController.showDomainDesktopManager() {
         activity.saveState()
         activity.applyDesktopMode()
         if (activity.isWebViewInitialized()) activity.webView.reload()
+        refreshDetailedSettings()
+    }
+}
+
+internal fun SettingsController.showDomainDarkModeManager() {
+    val entries = activity.state.domainDarkModes.entries.sortedBy { it.key }
+    if (entries.isEmpty()) {
+        activity.showInfoSnackbar("サイト別のダークモード設定はありません")
+        return
+    }
+    val items = entries.map { (domain, enabled) ->
+        "$domain（${if (enabled) "常に ON" else "除外 (OFF)"}）— 全体設定に戻す"
+    } + listOf("すべて消去")
+    activity.showDarkMenuDialog("サイト別のダークモード", items) { which ->
+        if (which == entries.size) {
+            activity.state.domainDarkModes.clear()
+            activity.showInfoSnackbar("サイト別のダークモード設定をリセットしました")
+        } else {
+            val d = entries[which].key
+            activity.state.domainDarkModes.remove(d)
+            activity.showInfoSnackbar("$d を全体設定に戻しました")
+        }
+        activity.saveState()
+        activity.applyDarkMode()
         refreshDetailedSettings()
     }
 }
