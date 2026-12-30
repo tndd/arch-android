@@ -6,7 +6,7 @@ import android.view.View
 // ---- Hit testing -----------------------------------------------------------
 
 private fun MainActivity.favInsertIndexAt(rawX: Float, rawY: Float): Int? {
-    if (!isFavBoxInitialized() || !favBox.isAttachedToWindow) return null
+    if (!uiReady || !favBox.isAttachedToWindow) return null
     if (!screenRect(favBox).contains(rawX.toInt(), rawY.toInt())) return null
     val n = drag.favSlotRects.size
     if (n == 0) return 0
@@ -43,7 +43,7 @@ private fun MainActivity.folderInsertTargetAt(rawX: Float, adjY: Float): Pair<Fo
 }
 
 internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
-    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+    if (!uiReady || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
         return null
     }
     val r = screenRect(pinnedBox)
@@ -51,7 +51,7 @@ internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
     // Shift back into snapshot coordinates so all comparisons use adjY consistently.
     r.offset(0, -offset)
     val top = maxOf(r.top, drag.shelfUnfiledTopY)
-    val maxBottom = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
+    val maxBottom = if (uiReady && tabScrollWrap.isAttachedToWindow) {
         screenRect(tabScrollWrap).top - offset
     } else {
         Int.MAX_VALUE
@@ -88,7 +88,7 @@ private fun MainActivity.shelfInsertIndexAt(rawX: Float, adjY: Float): Int? {
 }
 
 internal fun MainActivity.flowUnfiledDropRect(): Rect? {
-    if (!isTabScrollWrapInitialized() || !tabScrollWrap.isAttachedToWindow) return null
+    if (!uiReady || !tabScrollWrap.isAttachedToWindow) return null
     val r = screenRect(tabScrollWrap)
     r.offset(0, -favExpansionOffsetY())
     val top = maxOf(r.top, drag.flowUnfiledTopY)
@@ -136,12 +136,12 @@ private fun MainActivity.folderSectionInsertIndexAt(
 
 internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
     if (drag.dragFolder != null) {
-        val shelfRect = if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
+        val shelfRect = if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
             screenRect(pinnedBox).apply {
                 if (height() == 0) bottom = top + tabRowH
             }
         } else null
-        val flowRect = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) {
+        val flowRect = if (uiReady && tabScrollWrap.isAttachedToWindow) {
             screenRect(tabScrollWrap)
         } else null
 

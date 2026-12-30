@@ -148,7 +148,7 @@ internal class HistoryAdapter(
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.QuickShelf) {
             val palette = activity.themePalette
-            val cache = if (activity.isFaviconCacheInitialized()) activity.faviconCache else null
+            val cache = if (activity.uiReady) activity.faviconCache else null
             titleView.text = item.sectionTitle
             cardRow.removeAllViews()
             item.cards.forEachIndexed { idx, card ->
@@ -377,7 +377,7 @@ internal class HistoryAdapter(
 
 
             timeText.text = item.timeLabel
-            fav.bind(item.url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
+            fav.bind(item.url, if (activity.uiReady) activity.faviconCache else null)
             titleText.text = highlightQuery(item.title, item.query, palette.accentColor)
             hostText.text = highlightQuery(item.host, item.query, palette.accentColor)
 

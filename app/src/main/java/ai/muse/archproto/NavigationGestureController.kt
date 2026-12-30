@@ -369,7 +369,7 @@ internal class NavigationGestureController(
             layoutParams = LinearLayout.LayoutParams(activity.dp(40), activity.dp(40)).apply {
                 bottomMargin = activity.dp(12)
             }
-            bind(url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
+            bind(url, if (activity.uiReady) activity.faviconCache else null)
         }
         card.addView(badge)
         card.addView(TextView(activity).apply {

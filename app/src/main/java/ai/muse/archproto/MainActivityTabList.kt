@@ -330,7 +330,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
     val activeId = if (state.activeFavoriteTabId == -1L) sp.activeTab()?.id else null
     fun makeTabItem(tab: TabData, indent: Int, folderColor: Int? = null, isLastInFolder: Boolean = false): TabListItem.TabItem {
         val host = Uri.parse(tab.url).host ?: ""
-        val favVer = if (isFaviconCacheInitialized()) faviconCache.getVersion(host) else 0
+        val favVer = if (uiReady) faviconCache.getVersion(host) else 0
         return TabListItem.TabItem(
             tab = tab,
             indent = indent,

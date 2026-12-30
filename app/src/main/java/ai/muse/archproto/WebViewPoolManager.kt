@@ -278,7 +278,7 @@ internal class WebViewPoolManager(
         ): Boolean {
             val targetUrl = request.url.toString()
             if (request.isForMainFrame && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
-                if (activity.isNavGestureControllerInitialized()) {
+                if (activity.uiReady) {
                     activity.navGestureController.captureCurrentPage(tabId, view)
                 }
             }
@@ -303,7 +303,7 @@ internal class WebViewPoolManager(
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
             pipMedia.onTabPageStarted(tabId, view)
-            if (activity.isNavGestureControllerInitialized()) {
+            if (activity.uiReady) {
                 activity.navGestureController.captureCurrentPage(tabId, view)
             }
             activity.applyTextZoomForWebView(view, url)
@@ -421,7 +421,7 @@ internal class WebViewPoolManager(
             }
             view.postDelayed({
                 if (!activity.isDestroyed &&
-                    activity.isNavGestureControllerInitialized() &&
+                    activity.uiReady &&
                     pool[tabId] === view
                 ) {
                     activity.navGestureController.captureCurrentPage(tabId, view)
@@ -562,7 +562,7 @@ internal class WebViewPoolManager(
     }
 
     private fun disposeWebView(tabId: Long, wv: WebView, clearNavSnapshots: Boolean) {
-        if (clearNavSnapshots && activity.isNavGestureControllerInitialized()) {
+        if (clearNavSnapshots && activity.uiReady) {
             activity.navGestureController.clearTab(tabId)
         }
         pipMedia.onWebViewDisposed(tabId, wv)
@@ -591,7 +591,7 @@ internal class WebViewPoolManager(
         if (wv != null) {
             disposeWebView(tabId, wv, clearNavSnapshots = true)
         } else {
-            if (activity.isNavGestureControllerInitialized()) {
+            if (activity.uiReady) {
                 activity.navGestureController.clearTab(tabId)
             }
             mediaDocStartScripts.remove(tabId)?.remove()
@@ -660,7 +660,7 @@ internal class WebViewPoolManager(
     ) {
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
-        if (activity.isNavGestureControllerInitialized()) activity.navGestureController.cleanupImmediate()
+        if (activity.uiReady) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar(syncPip = false)
         val alreadyPooled = pool.containsKey(tabId)
         val target = acquire(tabId)

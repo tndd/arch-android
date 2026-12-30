@@ -437,18 +437,18 @@ internal fun SettingsController.refreshQuickSheet() {
 // ---- MainActivity compatibility entry points -------------------------------
 
 internal fun MainActivity.showSettingsPage() {
-    if (isSettingsControllerInitialized()) settingsController.showQuickSheet()
+    if (uiReady) settingsController.showQuickSheet()
 }
 
 internal fun MainActivity.hideSettingsPage() {
-    if (isSettingsControllerInitialized()) settingsController.dismissActive()
+    if (uiReady) settingsController.dismissActive()
 }
 
 internal fun MainActivity.isSettingsPageShown(): Boolean =
-    isSettingsControllerInitialized() && settingsController.isShown()
+    uiReady && settingsController.isShown()
 
 internal fun MainActivity.syncSettingsSwitches() {
-    if (isSettingsControllerInitialized()) settingsController.syncIfVisible()
+    if (uiReady) settingsController.syncIfVisible()
 }
 
 internal fun MainActivity.applyTextZoomForWebView(wv: WebView, url: String?) {

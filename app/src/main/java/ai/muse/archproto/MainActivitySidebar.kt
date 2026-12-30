@@ -271,19 +271,19 @@ internal val MainActivity.themePalette: ThemePalette
 
 internal fun MainActivity.applySpaceThemeBackground() {
     val palette = themePalette
-    if (isSidebarInitialized()) {
+    if (uiReady) {
         sidebar.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
     }
-    if (isPageProgressBarInitialized()) {
+    if (uiReady) {
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
     }
-    if (isWebContainerInitialized()) {
+    if (uiReady) {
         webContainer.setBackgroundColor(palette.sidebarBottom)
     }
-    if (isSidebarPinInitialized()) {
+    if (uiReady) {
         val active = isTwoPaneActive
         sidebarPinBtn.background = if (active) {
             rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x33), 10, palette.accentColor, 1)
@@ -297,7 +297,7 @@ internal fun MainActivity.applySpaceThemeBackground() {
 }
 
 internal fun MainActivity.rebuildSpaceIndicators() {
-    if (!isSpaceIndicatorBoxInitialized()) return
+    if (!uiReady) return
     spaceIndicatorBox.removeAllViews()
     if (state.spaces.size <= 1) {
         spaceIndicatorBox.visibility = View.GONE
@@ -336,7 +336,7 @@ internal fun MainActivity.rebuildSpaceIndicators() {
 internal fun MainActivity.switchSpaceAnimated(target: SpaceData, direction: Int) {
     if (target.id == state.currentSpaceId) return
     hapticTick(sidebar)
-    val w = (if (isSpaceContentBoxInitialized() && spaceContentBox.width > 0) {
+    val w = (if (uiReady && spaceContentBox.width > 0) {
         spaceContentBox.width
     } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
     val outX = if (direction >= 0) -w * 0.35f else w * 0.35f
@@ -361,7 +361,7 @@ internal fun MainActivity.switchSpaceAnimated(target: SpaceData, direction: Int)
 }
 
 private fun MainActivity.openHistoryPageAnimated() {
-    if (isHistoryControllerInitialized()) historyController.openAnimated()
+    if (uiReady) historyController.openAnimated()
 }
 
 internal fun MainActivity.refreshSidebarDynamic() {
