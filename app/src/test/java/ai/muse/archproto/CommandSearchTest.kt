@@ -121,4 +121,21 @@ class CommandSearchTest {
         assertEquals(1, actions.size)
         assertEquals(CommandItemKind.ACTION, actions.first().kind)
     }
+
+    @Test
+    fun normalQuery_includesFavoritesAndSafeUrlNormalization() {
+        val state = BrowserState.defaults()
+        val favHits = CommandSearch.query(state, "youtube")
+        assertTrue(favHits.any { it.kind == CommandItemKind.FAVORITE && it.url.contains("youtube.com") })
+
+        // Public IPv4 upgrades to https:// while private IPv4 stays http://
+        assertEquals("https://93.184.216.34", CommandSearch.normalizeUrl("93.184.216.34"))
+        assertEquals("http://192.168.1.10:8080", CommandSearch.normalizeUrl("192.168.1.10:8080"))
+        assertFalse(CommandSearch.looksLikeUrl("file:///etc/hosts"))
+        assertFalse(CommandSearch.looksLikeUrl("http://"))
+
+        // Privacy: Kagi / Perplexity do not send queries to Google suggest
+        assertEquals(emptyList<String>(), CommandSearch.fetchSuggestions("secret query", "kagi"))
+        assertEquals(emptyList<String>(), CommandSearch.fetchSuggestions("secret query", "perplexity"))
+    }
 }

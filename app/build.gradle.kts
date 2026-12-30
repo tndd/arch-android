@@ -86,7 +86,7 @@ android {
 
 // CI ではコンパイル結果をキャッシュするが、単体テストは毎回実行する。
 tasks.withType<Test>().configureEach {
-    outputs.doNotCacheIf("Unit tests must execute in CI") { true }
+    outputs.doNotCacheIf("Unit tests must execute in CI") { System.getenv("CI") != null }
 }
 
 dependencies {

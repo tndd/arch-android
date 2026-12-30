@@ -782,11 +782,38 @@ class GestureJourneyTest {
     @Test
     fun growingNestedScroll_preservesGestureAfterLayoutChanges() {
         val f = ScrollFixture()
-        f.load("growing", """<main class="list" id="list"><div id="rows" style="height:100%">Rows</div></main>""")
+        f.load("growing", """
+            <main class="list" id="list"><div id="rows" style="height:100%">Rows</div></main>
+            <script>
+              (function() {
+                var list = document.getElementById('list');
+                window.__growDiag = { expanded: false, ended: false, oldEnd: 0, maxTopBeforeEnd: 0, scrollEvents: 0, touchMoves: 0 };
+                list.addEventListener('touchmove', function() {
+                  if (window.__growDiag.expanded && !window.__growDiag.ended) {
+                    window.__growDiag.touchMoves++;
+                    if (list.scrollTop > window.__growDiag.maxTopBeforeEnd) {
+                      window.__growDiag.maxTopBeforeEnd = list.scrollTop;
+                    }
+                  }
+                }, { passive: true });
+                list.addEventListener('scroll', function() {
+                  if (window.__growDiag.expanded && !window.__growDiag.ended) {
+                    window.__growDiag.scrollEvents++;
+                    if (list.scrollTop > window.__growDiag.maxTopBeforeEnd) {
+                      window.__growDiag.maxTopBeforeEnd = list.scrollTop;
+                    }
+                  }
+                }, { passive: true });
+                list.addEventListener('touchend', function() {
+                  if (window.__growDiag.expanded) window.__growDiag.ended = true;
+                }, { passive: true });
+              })();
+            </script>
+        """.trimIndent())
         val top = "document.getElementById('list').scrollTop"
 
         f.assertNoVisualBounce("Growing list on stale DOWN state", f.swipe {
-            assertEquals("true", f.js("document.getElementById('rows').style.height='400vh'; " +
+            assertEquals("true", f.js("document.getElementById('rows').style.height='300vh'; " +
                 "document.getElementById('list').scrollHeight > document.getElementById('list').clientHeight"))
         })
 
@@ -799,23 +826,42 @@ class GestureJourneyTest {
         var moves = 0
         val list = "document.getElementById('list')"
         val oldEnd = f.maxScroll(list)
-        f.putScrollTop(list, oldEnd)
-        var expanded = false
-        var resumedBeforeUp = false
-        val edge = f.swipe(0.85f, 0.15f, steps = 32, stepDelayMs = 24L, onMove = { y, _ ->
-            if (++moves == 6) {
-                assertEquals("true", f.js("document.getElementById('rows').style.height='800vh'; " +
-                    "$list.scrollHeight > $oldEnd + $list.clientHeight"))
+        // 下端直前に配置して最初の数 MOVE で下端へ到達・そのまま拡張を跨ぐ。
+        // onMove 内の同期 JS ポーリングを廃し、ページ側イベントで非ブロッキング記録する (#112)。
+        val startPos = (oldEnd - 16.0).coerceAtLeast(0.0)
+        f.putScrollTop(list, startPos)
+        var expandVisualMs = 0L
+        var expandedMaxScroll = 0.0
+        val edge = f.swipe(0.85f, 0.15f, steps = 32, stepDelayMs = 24L, onMove = { _, _ ->
+            if (++moves == 4) {
+                val t0 = SystemClock.uptimeMillis()
+                assertEquals(
+                    "true",
+                    f.js(
+                        "document.getElementById('rows').style.height='500vh'; " +
+                            "window.__growDiag.oldEnd=$oldEnd; " +
+                            "window.__growDiag.maxTopBeforeEnd=$list.scrollTop; " +
+                            "window.__growDiag.expanded=true; " +
+                            "$list.scrollHeight > $oldEnd + $list.clientHeight"
+                    )
+                )
                 // scrollHeight の更新だけでは描画側に新しいスクロール範囲が届いたとは限らない。
                 // 指を離さずに反映を待ち、残りの MOVE で進んだかを確認する。
                 f.awaitVisualState()
-                expanded = true
-            } else if (expanded && kotlin.math.abs(y) < density && f.scrollTop(top) > oldEnd + 30.0) {
-                resumedBeforeUp = true
+                expandVisualMs = SystemClock.uptimeMillis() - t0
+                expandedMaxScroll = f.maxScroll(list)
             }
         })
         f.assertNoVisualBounce("list growth at bottom", edge)
-        assertTrue("Growth did not resume before UP: oldEnd=$oldEnd, top=${f.scrollTop(top)}, moves=$moves", resumedBeforeUp)
+        val diagJson = f.js("JSON.stringify(window.__growDiag)")
+        val finalTop = f.scrollTop(top)
+        val maxTopBeforeEnd = f.scrollTop("window.__growDiag.maxTopBeforeEnd")
+        assertTrue(
+            "Growth did not resume before UP: oldEnd=$oldEnd, expandedMax=$expandedMaxScroll, " +
+                "maxTopBeforeEnd=$maxTopBeforeEnd, finalTop=$finalTop, moves=$moves, " +
+                "expandVisualMs=$expandVisualMs, diag=$diagJson",
+            maxTopBeforeEnd > oldEnd + 30.0
+        )
         awaitCondition("native scrolling continued after growth") {
             f.scrollTop(top) > oldEnd + 30.0
         }

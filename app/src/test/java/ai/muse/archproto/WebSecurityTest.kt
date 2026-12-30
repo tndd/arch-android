@@ -98,11 +98,50 @@ class WebSecurityTest {
     @Test
     fun httpSecurityPolicy_flagsPublicCleartextOnlyAndUpgradesToHttps() {
         assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://example.com/page"))
+        assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://93.184.216.34/page"))
+        assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://[2606:2800:220:1:248:1893:25c8:1946]/"))
+        assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://example.com/?q=日本語"))
+        assertTrue(HttpSecurityPolicy.isPublicCleartextHttp("http://sub_a.example.com/"))
         assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("https://example.com/page"))
         assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://localhost:8080/"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://127.0.0.1:8080/"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://10.0.0.1/status"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://172.16.5.4/status"))
         assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://192.168.1.10/status"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://[fc00::1]/"))
+        assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://[::1]:8080/"))
         assertFalse(HttpSecurityPolicy.isPublicCleartextHttp("http://printer.local/"))
         assertEquals("https://example.com/path?a=1", HttpSecurityPolicy.toHttpsUpgradeUrl("http://example.com/path?a=1"))
+    }
+
+    @Test
+    fun readerModeSanitizer_stripsDangerousTagsEventsAndProtocolRelativeUrls() {
+        val dirty = """
+            <p onclick="alert(1)">Hello</p>
+            <script>evil()</script>
+            <iframe src="https://evil.example"></iframe>
+            <meta http-equiv="refresh" content="0;url=https://evil.example" />
+            <a href="javascript:alert(1)">bad</a>
+            <img src="//evil.example/tracker.png" />
+            <a href="https://safe.example/doc">good</a>
+        """.trimIndent()
+        val clean = ReaderModeSanitizer.sanitize(dirty)
+        assertFalse(clean.contains("<script"))
+        assertFalse(clean.contains("<iframe"))
+        assertFalse(clean.contains("<meta"))
+        assertFalse(clean.contains("onclick"))
+        assertFalse(clean.contains("javascript:"))
+        assertFalse(clean.contains("//evil.example"))
+        assertTrue(clean.contains("https://safe.example/doc"))
+        assertTrue(clean.contains("Hello"))
+    }
+
+    @Test
+    fun faviconDecoder_computeInSampleSize_boundsLargeImages() {
+        assertEquals(1, FaviconDecoder.computeInSampleSize(128, 128))
+        assertEquals(1, FaviconDecoder.computeInSampleSize(384, 384))
+        assertEquals(2, FaviconDecoder.computeInSampleSize(512, 512))
+        assertEquals(16, FaviconDecoder.computeInSampleSize(4096, 4096))
     }
 
     @Test
