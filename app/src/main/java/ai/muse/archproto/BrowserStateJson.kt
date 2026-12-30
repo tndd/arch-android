@@ -29,6 +29,16 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
         for ((domain, enabled) in state.domainDesktopModes) obj.put(domain, enabled)
         root.put("domainDesktopModes", obj)
     }
+    if (state.sitePermissions.isNotEmpty()) {
+        val permsObj = JSONObject()
+        for ((domain, perms) in state.sitePermissions) {
+            if (perms.isEmpty()) continue
+            val inner = JSONObject()
+            for ((k, v) in perms) inner.put(k, v)
+            permsObj.put(domain, inner)
+        }
+        if (permsObj.length() > 0) root.put("sitePermissions", permsObj)
+    }
     root.put("searchEngine", state.searchEngine)
     root.put("desktopMode", state.desktopMode)
     if (state.activeFavoriteTabId > 0L) root.put("activeFavoriteTabId", state.activeFavoriteTabId)
@@ -249,6 +259,25 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
         }
 
+        val sitePermissions = mutableMapOf<String, MutableMap<String, Boolean>>()
+        val permsObj = root.optJSONObject("sitePermissions")
+        if (permsObj != null) {
+            val keys = permsObj.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val key = rawKey.trim().lowercase().removePrefix("www.")
+                val inner = permsObj.optJSONObject(rawKey) ?: continue
+                if (key.isEmpty()) continue
+                val map = mutableMapOf<String, Boolean>()
+                val pKeys = inner.keys()
+                while (pKeys.hasNext()) {
+                    val pk = pKeys.next()
+                    map[pk] = inner.optBoolean(pk, false)
+                }
+                if (map.isNotEmpty()) sitePermissions[key] = map
+            }
+        }
+
         BrowserState(
             spaces = spaces,
             currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
@@ -262,6 +291,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             textZoom = defaultZoom,
             domainTextZooms = domainZooms,
             domainDesktopModes = desktopOverrides,
+            sitePermissions = sitePermissions,
             searchEngine = root.optString("searchEngine", "google"),
             desktopMode = defaultDesktop,
             favorites = favorites,

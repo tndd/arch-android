@@ -159,6 +159,7 @@ class MainActivity : Activity() {
         get() = sheetPresenter?.overlay
     internal var readerOverlay: View? = null
     internal var readerWebView: WebView? = null
+    internal var webErrorOverlay: View? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
     internal var lastImeInset = 0

@@ -94,6 +94,7 @@ internal fun SettingsController.refreshDetailedSettings() {
 
     // 2. Privacy & Media
     detailBody.addView(sectionLabel("プライバシーとメディア"))
+    val sitePermCount = activity.state.sitePermissions.values.sumOf { it.size }
     detailBody.addView(cardGroup(
         toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
             activity.state.adBlock = on
@@ -105,6 +106,12 @@ internal fun SettingsController.refreshDetailedSettings() {
             activity.saveState()
             activity.applyBackgroundPlaybackSetting(on)
             if (activity.isWebViewInitialized()) activity.webView.reload()
+        },
+        navRow(
+            title = "サイトの権限管理",
+            valueText = if (sitePermCount == 0) "なし" else "${sitePermCount}件"
+        ) {
+            showSitePermissionsManager()
         }
     ))
 
@@ -262,6 +269,45 @@ internal fun SettingsController.showDomainDesktopManager() {
         activity.saveState()
         activity.applyDesktopMode()
         if (activity.isWebViewInitialized()) activity.webView.reload()
+        refreshDetailedSettings()
+    }
+}
+
+internal fun SettingsController.showSitePermissionsManager() {
+    val flat = mutableListOf<Triple<String, String, Boolean>>()
+    for ((domain, perms) in activity.state.sitePermissions.entries.sortedBy { it.key }) {
+        for ((key, granted) in perms.entries.sortedBy { it.key }) {
+            flat += Triple(domain, key, granted)
+        }
+    }
+    if (flat.isEmpty()) {
+        activity.showInfoSnackbar("保存されたサイト権限はありません")
+        return
+    }
+    fun permLabel(key: String): String = when (key) {
+        SITE_PERM_LOCATION -> "位置情報"
+        SITE_PERM_CAMERA -> "カメラ"
+        SITE_PERM_MICROPHONE -> "マイク"
+        else -> key
+    }
+    val items = flat.map { (domain, key, granted) ->
+        "$domain · ${permLabel(key)}（${if (granted) "許可" else "拒否"}）— 取り消す"
+    } + listOf("すべて取り消す")
+    activity.showDarkMenuDialog("サイトの権限管理", items) { which ->
+        if (which == flat.size) {
+            activity.state.clearAllSitePermissions()
+            android.webkit.GeolocationPermissions.getInstance().clearAll()
+            activity.showInfoSnackbar("すべてのサイト権限を取り消しました")
+        } else {
+            val (domain, key, _) = flat[which]
+            activity.state.removeSitePermission(domain, key)
+            if (key == SITE_PERM_LOCATION) {
+                android.webkit.GeolocationPermissions.getInstance().clear("https://$domain")
+                android.webkit.GeolocationPermissions.getInstance().clear("http://$domain")
+            }
+            activity.showInfoSnackbar("$domain の${permLabel(key)}権限を取り消しました")
+        }
+        activity.saveState()
         refreshDetailedSettings()
     }
 }
