@@ -10,15 +10,8 @@ internal const val MediaReporting = """
 
           function ensurePolling() {
             if (pollTimer === null) {
-              pollTimer = setInterval(function() {
-                var el = pickMediaElement();
-                if (!el || el.paused || el.ended) {
-                  stopPolling();
-                  reportState(false);
-                  return;
-                }
-                reportState(false);
-              }, 1500);
+              // SPA の URL だけが変わる場合など、イベントのない更新も再生中だけ補う。
+              pollTimer = setInterval(function() { reportState(false); }, 1500);
             }
           }
 
@@ -93,6 +86,8 @@ internal const val MediaReporting = """
             var el = pickMediaElement();
             if (!el) {
               stopPolling();
+              cancelResume();
+              activeEl = null;
               pipCandidate = null;
               clearReport();
               return;

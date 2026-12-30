@@ -8,6 +8,9 @@ internal const val MediaEvents = """
               el.addEventListener(evName, function() {
                 if (evName === 'emptied') {
                   if (userVideo === el) userVideo = null;
+                  if (el === pipTargetEl) window.__archSetPipMode(false);
+                  if (el === resumeTarget) cancelResume();
+                  if (el === activeEl) clearReport();
                   mediaIds.delete(el);
                 }
                 if (pipActive && el !== pipTargetEl) return;

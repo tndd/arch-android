@@ -9,11 +9,12 @@ internal const val MediaResume = """
             } catch (e) {}
           }
 
-          // 同じ離脱中の play / playing では予算を戻さない。
+          // 同じ離脱中は play / playing を受け取っても再試行回数を戻さない。
           var resumeTarget = null;
           var resumeTimer = null;
           var resumeUntil = 0;
           var resumeAttempts = 0;
+          // 再生と停止を繰り返すページでの負荷を抑えるため、最大3回まで間隔を延ばす。
           var retryDelays = [140, 380, 750];
 
           function cancelResume() {

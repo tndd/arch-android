@@ -51,6 +51,7 @@ internal class WebViewPoolManager(
     private var activeMediaTabId: Long = -1L
     private data class PipTarget(val tabId: Long, val view: WebView, val mediaId: String)
     private var pipTarget: PipTarget? = null
+    private var guardedView: WebView? = null
     private var activeMediaId = ""
     private var activeMediaPlaying: Boolean = false
     private var activeMediaLastPlayMs: Long = 0L
@@ -82,12 +83,12 @@ internal class WebViewPoolManager(
         }
     }
 
-    private inner class MediaJsBridge(private val tabId: Long) {
+    private inner class MediaJsBridge(private val tabId: Long, private val owner: WebView) {
         @JavascriptInterface
         fun onVideoBounds(left: Double, top: Double, right: Double, bottom: Double) {
             activity.runOnUiThread {
                 if (activeMediaTabId != tabId || activity.isInPictureInPictureMode) return@runOnUiThread
-                val view = pool[tabId] ?: return@runOnUiThread
+                val view = pool[tabId]?.takeIf { it === owner } ?: return@runOnUiThread
                 if ((view as? ArchWebView)?.isPipTransformed == true) return@runOnUiThread
                 if (activeVideoWidth <= 0 || !view.isShown || !listOf(left, top, right, bottom).all { it.isFinite() }) return@runOnUiThread
                 val rect = Rect(
@@ -129,7 +130,7 @@ internal class WebViewPoolManager(
                     if (activeMediaTabId == tabId) stopBackgroundMedia()
                     return@runOnUiThread
                 }
-                if (tabId !in pool) return@runOnUiThread
+                if (pool[tabId] !== owner) return@runOnUiThread
                 // 他のフレームの停止や広告の再生で、表示中の主動画を上書きしない。
                 if (activeMediaTabId == tabId && mediaId != activeMediaId) {
                     if (!playing || !hasMedia) return@runOnUiThread
@@ -146,6 +147,7 @@ internal class WebViewPoolManager(
                         activeVideoHeight > 0
                     if (visibleVideoAlreadyPlaying) return@runOnUiThread
                     if (activeMediaId != mediaId || videoWidth == 0) videoBounds = null
+                    if (activeMediaTabId != tabId) clearBackgroundGuard()
                     activeMediaId = mediaId
                     activeMediaTabId = tabId
                     activeMediaPlaying = true
@@ -196,7 +198,16 @@ internal class WebViewPoolManager(
         }
     }
 
+    private fun clearBackgroundGuard() {
+        val view = guardedView ?: return
+        guardedView = null
+        if (view in pool.values) {
+            view.evaluateJavascript("window.__archSetAppBackgrounded?.(false)", null)
+        }
+    }
+
     fun stopBackgroundMedia() {
+        clearBackgroundGuard()
         videoBounds = null
         activeMediaTabId = -1L
         activeMediaId = ""
@@ -364,7 +375,8 @@ internal class WebViewPoolManager(
         val inPip = activity.isInPictureInPictureMode
         val keepBgMedia = isBackgroundMediaPlaying() || inPip
         if (keepBgMedia && activeMediaTabId != -1L) {
-            pool[activeMediaTabId]?.evaluateJavascript(
+            guardedView = pool[activeMediaTabId]
+            guardedView?.evaluateJavascript(
                 "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(true);",
                 null
             )
@@ -383,12 +395,7 @@ internal class WebViewPoolManager(
     fun onActivityResume() {
         if (!activity.isWebViewInitialized()) return
         activity.webView.resumeTimers()
-        if (activeMediaTabId != -1L) {
-            pool[activeMediaTabId]?.evaluateJavascript(
-                "window.__archSetAppBackgrounded && window.__archSetAppBackgrounded(false);",
-                null
-            )
-        }
+        clearBackgroundGuard()
         if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
@@ -406,7 +413,7 @@ internal class WebViewPoolManager(
         }.apply {
             visibility = View.GONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            addJavascriptInterface(MediaJsBridge(tabId), MediaBridge.JS_INTERFACE_NAME)
+            addJavascriptInterface(MediaJsBridge(tabId, this), MediaBridge.JS_INTERFACE_NAME)
             addJavascriptInterface(DownloadJsBridge(), "ArchDownloadBridge")
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -593,6 +600,8 @@ internal class WebViewPoolManager(
             view: WebView,
             detail: RenderProcessGoneDetail
         ): Boolean {
+            if (pipTarget?.view === view) pipTarget = null
+            if (guardedView === view) guardedView = null
             if (activeMediaTabId == tabId) stopBackgroundMedia()
             pool.remove(tabId)
             suppressHistoryTabs.remove(tabId)
@@ -796,7 +805,8 @@ internal class WebViewPoolManager(
     private fun evictOld(keepId: Long) {
         while (pool.size > maxPooledWebViews) {
             val oldest = pool.entries.firstOrNull {
-                it.key != keepId && it.key != pipTarget?.tabId && !(activity.state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
+                it.key != keepId && it.key != pipTarget?.tabId &&
+                    !(activity.state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
             } ?: break
             pool.remove(oldest.key)
             container.removeView(oldest.value)
@@ -819,6 +829,7 @@ internal class WebViewPoolManager(
 
     fun destroyAll() {
         pipTarget = null
+        guardedView = null
         for (handler in mediaDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
