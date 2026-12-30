@@ -178,8 +178,11 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
-        organizeBtn.setTextColor(activity.muted)
+        organizeBtn.setTextColor(palette.textMuted)
         searchRow.background = activity.rounded(palette.commandBarCard, 13, palette.commandBarBorder, 1)
+        searchEdit.setTextColor(palette.textMain)
+        searchEdit.setHintTextColor(palette.textMuted)
+        searchClearBtn.setTextColor(palette.textMuted)
         updateHeading()
         if (isShown()) {
             adapter.notifyDataSetChanged()

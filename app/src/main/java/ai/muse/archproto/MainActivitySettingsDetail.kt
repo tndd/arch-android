@@ -80,11 +80,35 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
+    val themeModeValue = when (activity.state.appThemeMode) {
+        THEME_MODE_LIGHT -> 1
+        THEME_MODE_DARK -> 2
+        else -> 0
+    }
+    val appThemeRow = segmentedOptionRow(
+        title = "外観テーマ",
+        subtitle = "アプリUIとシステムダーク設定の連動を選択",
+        options = listOf(0 to "システム", 1 to "ライト", 2 to "ダーク"),
+        selectedValue = themeModeValue
+    ) { modeIdx ->
+        activity.state.appThemeMode = when (modeIdx) {
+            1 -> THEME_MODE_LIGHT
+            2 -> THEME_MODE_DARK
+            else -> THEME_MODE_SYSTEM
+        }
+        activity.saveState()
+        activity.applyDarkMode()
+        activity.applySpaceThemeBackground()
+        activity.refreshSidebarDynamic()
+        refreshDetailedSettings()
+    }
+
     detailBody.addView(cardGroup(
+        appThemeRow,
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("ダークモード", "ページを自動で暗色化", activity.state.darkMode) { on ->
+        toggleRow("Web ダークモード", "ページを自動で暗色化（システム連動時もダーク有効）", activity.state.darkMode) { on ->
             activity.state.darkMode = on
             activity.saveState()
             activity.applyDarkMode()

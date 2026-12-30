@@ -380,7 +380,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 }
 
 internal val MainActivity.themePalette: ThemePalette
-    get() = if (isStateInitialized()) ThemePaletteFactory.fromSpaceColor(space.color) else ThemePaletteFactory.DEFAULT
+    get() = if (isStateInitialized()) {
+        ThemePaletteFactory.fromSpaceColor(space.color, light = isLightThemeActive())
+    } else {
+        ThemePaletteFactory.fromSpaceColor(ThemePaletteFactory.DEFAULT_SPACE_COLOR, light = !isSystemDarkMode())
+    }
 
 internal fun MainActivity.applySpaceThemeBackground() {
     val palette = themePalette
@@ -389,15 +393,24 @@ internal fun MainActivity.applySpaceThemeBackground() {
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
-    }
-    if (uiReady) {
-        addressRow.background = rounded(palette.tileBg, 13)
+        scrim.setBackgroundColor(palette.scrimColor)
+        addressRow.background = rippleRounded(palette.tileBg, 13)
+        addressEdit.setTextColor(palette.textMain)
+        addressEdit.setHintTextColor(palette.textMuted)
+        addressReloadStopBtn.setTextColor(palette.textMuted)
         addressSliderIcon.knobColor = palette.tileBg
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
+        pageStopPill.setTextColor(palette.textMain)
+        pageStopPill.background = rippleRounded(
+            ThemePaletteFactory.withAlpha(palette.sheetBg, 0xE6),
+            14,
+            palette.sheetBorder,
+            1
+        )
         root.setBackgroundColor(palette.sidebarBottom)
         webContainer.setBackgroundColor(palette.sidebarBottom)
-        (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(muted, palette.accentColor)
+        (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(palette.textMuted, palette.accentColor)
         val active = isTwoPaneActive
         sidebarPinBtn.background = if (active) {
             rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x33), 10, palette.accentColor, 1)
@@ -405,9 +418,10 @@ internal fun MainActivity.applySpaceThemeBackground() {
             rounded(palette.tileBg, 10)
         }
         sidebarPinIcon.pinned = active
-        sidebarPinIcon.tintColor = if (active) palette.accentColor else muted
+        sidebarPinIcon.tintColor = if (active) palette.accentColor else palette.textMuted
     }
     overlayPanels.forEach { it.applyTheme(palette) }
+    syncSystemBarAppearance(animate = false)
 }
 
 internal fun MainActivity.rebuildSpaceIndicators() {

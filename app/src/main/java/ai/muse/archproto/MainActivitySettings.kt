@@ -22,6 +22,8 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
     val detailOverlay: LinearLayout
 
     private val quickCard: BottomSheetCardLayout
+    private val detailBackIcon: BackArrowIconView
+    private val detailTitleView: TextView
     internal val quickBody: LinearLayout
     internal val detailBody: LinearLayout
     private var quickOpen = false
@@ -77,18 +79,20 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             }
             setOnClickListener { hideDetailedSettings() }
         }
+        detailBackIcon = BackArrowIconView(activity, activity.textMain)
         backBtn.addView(
-            BackArrowIconView(activity, activity.textMain),
+            detailBackIcon,
             FrameLayout.LayoutParams(activity.dp(22), activity.dp(22), Gravity.CENTER)
         )
         header.addView(backBtn)
-        header.addView(TextView(activity).apply {
+        detailTitleView = TextView(activity).apply {
             text = "設定"
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(activity.textMain)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
+        }
+        header.addView(detailTitleView)
         detailOverlay.addView(header)
 
         detailBody = LinearLayout(activity).apply {
@@ -127,8 +131,11 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
     }
 
     override fun applyTheme(palette: ThemePalette) {
+        quickOverlay.setBackgroundColor(palette.scrimColor)
         quickCard.background = activity.sheetCardBackground()
         detailOverlay.background = detailBackground()
+        detailBackIcon.tintColor = palette.textMain
+        detailTitleView.setTextColor(palette.textMain)
         if (quickOpen) refreshQuickSheet()
         if (detailOpen) refreshDetailedSettings()
     }

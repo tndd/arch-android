@@ -11,6 +11,7 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
     root.put("currentSpaceId", state.currentSpaceId)
     root.put("adBlock", state.adBlock)
     root.put("darkMode", state.darkMode)
+    root.put("appThemeMode", state.appThemeMode)
     root.put("backgroundPlayback", state.backgroundPlayback)
     root.put("rightEdgeForwardGesture", state.rightEdgeForwardGesture)
     root.put("autoCloseHours", state.autoCloseHours)
@@ -283,6 +284,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
             adBlock = root.optBoolean("adBlock", true),
             darkMode = root.optBoolean("darkMode", false),
+            appThemeMode = root.optString("appThemeMode", THEME_MODE_SYSTEM),
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),
             autoCloseHours = closeHours,

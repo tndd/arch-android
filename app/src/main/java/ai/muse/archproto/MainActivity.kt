@@ -44,14 +44,31 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    // Fixed semantic text & swipe-action colors (surface/accent colors come from ThemePalette)
-    internal val textMain = Color.rgb(0xEC, 0xEE, 0xF6)
-    internal val muted = Color.rgb(0xA3, 0xA8, 0xC2)
+    // Dynamic semantic text & swipe-action colors (follow light/dark ThemePalette)
+    internal val textMain: Int get() = themePalette.textMain
+    internal val muted: Int get() = themePalette.textMuted
     internal val archiveRed = Color.rgb(0xE8, 0x5D, 0x3F)
     internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
     internal val tabRowH: Int get() = dp(TAB_ROW_HEIGHT_DP)
+
+    internal fun isSystemDarkMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    internal fun isLightThemeActive(): Boolean {
+        if (!isStateInitialized()) return !isSystemDarkMode()
+        return when (state.appThemeMode) {
+            THEME_MODE_LIGHT -> true
+            THEME_MODE_DARK -> false
+            else -> !isSystemDarkMode()
+        }
+    }
+
+    internal fun isWebDarkModeEffective(): Boolean {
+        if (!isStateInitialized()) return isSystemDarkMode()
+        return state.darkMode || (state.appThemeMode == THEME_MODE_SYSTEM && isSystemDarkMode())
+    }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     internal fun dpF(v: Int): Float = v * resources.displayMetrics.density
@@ -72,14 +89,14 @@ class MainActivity : Activity() {
         radiusDp: Int,
         strokeColor: Int? = null,
         strokeDp: Int = 2,
-        rippleColor: Int = Color.argb(0x36, 0xFF, 0xFF, 0xFF)
+        rippleColor: Int = themePalette.rippleColor
     ): Drawable {
         val content = if (color == Color.TRANSPARENT && strokeColor == null) null else rounded(color, radiusDp, strokeColor, strokeDp)
         val mask = rounded(Color.WHITE, radiusDp)
         return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 
-    internal fun rippleBorderless(radiusDp: Int = 10, rippleColor: Int = Color.argb(0x33, 0xFF, 0xFF, 0xFF)): Drawable =
+    internal fun rippleBorderless(radiusDp: Int = 10, rippleColor: Int = themePalette.rippleColor): Drawable =
         RippleDrawable(ColorStateList.valueOf(rippleColor), null, rounded(Color.WHITE, radiusDp))
 
     // ---- State & persistence ----------------------------------------------
@@ -554,12 +571,14 @@ class MainActivity : Activity() {
         setupEdgeToEdge()
         runAutoCloseTabs()
         applyDarkMode()
-        val isViewIntent = intent?.action == Intent.ACTION_VIEW
+        val isExternalIntent = intent?.action == Intent.ACTION_VIEW ||
+            intent?.action == Intent.ACTION_SEND ||
+            intent?.action == Intent.ACTION_PROCESS_TEXT
         startupCheckedInCreate = true
         val hasPriorSession = stateStore.loadedFromDisk || state.lastPausedAt > 0L
         if (state.shouldOpenStartupNewTab(
                 now = System.currentTimeMillis(),
-                isViewIntent = isViewIntent,
+                isViewIntent = isExternalIntent,
                 isColdStart = true,
                 hasPriorSession = hasPriorSession
             )
@@ -578,7 +597,10 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) {
+        if (intent.action == Intent.ACTION_VIEW ||
+            intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_PROCESS_TEXT
+        ) {
             pendingViewIntent = true
         }
         if (uiReady) handleIncomingIntent(intent)
@@ -762,6 +784,12 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         if (!::sidebar.isInitialized) return
         applyTwoPaneLayout()
+        if (uiReady && isStateInitialized()) {
+            applyDarkMode()
+            applySpaceThemeBackground()
+            refreshSidebarDynamic()
+            syncSystemBarAppearance(animate = false)
+        }
     }
 
     private fun hasBlockingOverlayForNavGesture(): Boolean =

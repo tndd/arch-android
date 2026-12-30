@@ -167,11 +167,16 @@ const val SITE_PERM_LOCATION = "location"
 const val SITE_PERM_CAMERA = "camera"
 const val SITE_PERM_MICROPHONE = "microphone"
 
+const val THEME_MODE_SYSTEM = "system"
+const val THEME_MODE_DARK = "dark"
+const val THEME_MODE_LIGHT = "light"
+
 class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
     var adBlock: Boolean = true,
     var darkMode: Boolean = false,
+    var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,
     var autoCloseHours: Int = 24,

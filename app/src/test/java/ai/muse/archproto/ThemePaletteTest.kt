@@ -82,4 +82,28 @@ class ThemePaletteTest {
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("gemini.google.com"))
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("claude.ai"))
     }
+
+    @Test
+    fun fromSpaceColor_lightThemePreservesReadableContrast_acrossAllChoices() {
+        for (c in spaceColors) {
+            val p = ThemePaletteFactory.fromSpaceColor(c, light = true)
+            assertTrue(p.isLight)
+            assertTrue(
+                "light textMain on sidebarTop contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(p.textMain, p.sidebarTop) >= 4.5
+            )
+            assertTrue(
+                "light textMain on commandBarCard contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(p.textMain, p.commandBarCard) >= 4.5
+            )
+            assertTrue(
+                "light textMain on tileBg contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(p.textMain, p.tileBg) >= 4.5
+            )
+            assertTrue(
+                "light accentColor on commandBarCard contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(p.accentColor, p.commandBarCard) >= 4.0
+            )
+        }
+    }
 }

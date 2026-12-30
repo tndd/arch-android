@@ -55,7 +55,8 @@ internal fun MainActivity.roundedSide(color: Int, tl: Int, tr: Int, br: Int, bl:
  * is always built closed, translationX = 0.
  */
 internal fun MainActivity.folderPillTextColor(color: Int): Int =
-    blendColors(color, Color.WHITE, 0.35f)
+    if (themePalette.isLight) blendColors(color, Color.rgb(0x16, 0x1A, 0x2E), 0.45f)
+    else blendColors(color, Color.WHITE, 0.35f)
 
 internal fun MainActivity.folderPillBackground(color: Int): GradientDrawable =
     rounded(

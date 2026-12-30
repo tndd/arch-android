@@ -134,11 +134,12 @@ internal fun MainActivity.showMoveToFolder(tab: TabData) {
     }
 }
 
-/** Algorithmic darkening only (API 33+); no CSS-filter inversion. */
+/** Algorithmic darkening only (API 33+); follows manual toggle or system dark theme. */
 internal fun MainActivity.applyDarkMode() {
     if (Build.VERSION.SDK_INT >= 33) {
+        val enabled = isWebDarkModeEffective()
         for (wv in webViewPool.values) {
-            wv.settings.isAlgorithmicDarkeningAllowed = state.darkMode
+            wv.settings.isAlgorithmicDarkeningAllowed = enabled
         }
     }
 }

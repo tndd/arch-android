@@ -243,7 +243,7 @@ internal class WebViewPoolManager(
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                settings.isAlgorithmicDarkeningAllowed = activity.state.darkMode
+                settings.isAlgorithmicDarkeningAllowed = activity.isWebDarkModeEffective()
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(

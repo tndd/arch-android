@@ -554,6 +554,10 @@ internal fun MainActivity.applyCommandBarTheme() {
     )
     commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
     commandBarInputRow.background = null
+    commandBarInput.setTextColor(palette.textMain)
+    commandBarInput.setHintTextColor(palette.textMuted)
+    commandBarClearBtn.setTextColor(palette.textMuted)
+    commandBarHintRow.setTextColor(palette.textMuted)
     commandBarSearchIcon.tintColor = palette.accentColor
     commandBarHintRow.setBackgroundColor(ThemePaletteFactory.withAlpha(palette.accentColor, 0x14))
     updateCommandBarModeChrome()

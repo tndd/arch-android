@@ -306,6 +306,39 @@ internal fun SettingsController.refreshQuickSheet() {
         setTextColor(if (readerActive) palette.accentColor else activity.muted)
     })
     heroCard.addView(readerBtn)
+
+    val osActionRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) }
+    }
+    fun compactBtn(label: String, onClick: () -> Unit): TextView = TextView(activity).apply {
+        text = label
+        textSize = 12.5f
+        setTextColor(activity.textMain)
+        gravity = Gravity.CENTER
+        background = activity.rippleRounded(cardSurfaceColor(0x6E), 11)
+        setPadding(activity.dp(8), activity.dp(9), activity.dp(8), activity.dp(9))
+        setOnClickListener {
+            activity.hapticTick(this)
+            onClick()
+        }
+    }
+    osActionRow.addView(
+        compactBtn("ホームに追加") {
+            hideQuickSheet()
+            activity.pinShortcutToHomeScreen()
+        },
+        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(8) }
+    )
+    osActionRow.addView(
+        compactBtn("印刷 / PDF") {
+            hideQuickSheet()
+            activity.closeSidebar()
+            activity.printCurrentPage()
+        },
+        LinearLayout.LayoutParams(0, -2, 1f)
+    )
+    heroCard.addView(osActionRow)
     quickBody.addView(heroCard)
 
     // 2. Per-domain zoom card

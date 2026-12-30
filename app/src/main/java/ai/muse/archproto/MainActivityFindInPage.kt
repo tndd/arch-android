@@ -142,6 +142,9 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 
     override fun applyTheme(palette: ThemePalette) {
         bar.background = barBackground(palette)
+        findInput.setTextColor(palette.textMain)
+        findInput.setHintTextColor(palette.textMuted)
+        findCountText.setTextColor(palette.textMuted)
     }
 
     private fun performFind(query: String) {

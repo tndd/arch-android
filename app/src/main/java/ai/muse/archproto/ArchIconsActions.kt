@@ -402,6 +402,14 @@ internal class BackArrowIconView(
     context: Context,
     tint: Int
 ) : View(context) {
+    var tintColor: Int = tint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE
