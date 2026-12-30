@@ -1,6 +1,8 @@
 package ai.muse.archproto
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.webkit.WebView
 
@@ -22,6 +24,60 @@ internal class ArchWebView(
     private var pageHeight = 0
     private var pipTransform = false
     internal val isPipTransformed: Boolean get() = pipTransform
+
+    // 停止中に DOM を戻しても、復帰直後は PiP の描画が残り得る。
+    // WebView は描画し続け、通常ページのフレームが用意できるまで覆う。
+    private var pipRestore: PipRestore? = null
+
+    fun restoreAfterPipDismiss(script: String) {
+        cancelPipRestore()
+        val restore = PipRestore()
+        pipRestore = restore
+        invalidate()
+        evaluateJavascript(script) {
+            if (pipRestore === restore) {
+                restore.layoutRestored = true
+                restore.requestFrameIfReady()
+            }
+        }
+    }
+
+    fun cancelPipRestore() {
+        val restore = pipRestore ?: return
+        removeCallbacks(restore)
+        pipRestore = null
+        invalidate()
+    }
+
+    private inner class PipRestore : VisualStateCallback(), Runnable {
+        var layoutRestored = false
+        var drawing = false
+        private var requested = false
+
+        fun requestFrameIfReady() {
+            if (requested || !layoutRestored || !drawing) return
+            requested = true
+            postVisualStateCallback(0L, this)
+        }
+
+        override fun onComplete(requestId: Long) = run()
+
+        override fun run() {
+            if (pipRestore === this) cancelPipRestore()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val restore = pipRestore ?: return
+        canvas.drawColor(((parent as? View)?.background as? ColorDrawable)?.color ?: android.graphics.Color.BLACK)
+        if (!restore.drawing) {
+            restore.drawing = true
+            // レンダラーが応答しない場合の保険。停止中の時間は含めない。
+            postDelayed(restore, 1500L)
+            restore.requestFrameIfReady()
+        }
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
