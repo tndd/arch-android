@@ -1,10 +1,12 @@
 package ai.muse.archproto
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -170,6 +172,19 @@ class WebScriptTest {
     }
 
     @Test
+    fun foreground_cancelsPendingResumeWithVideoStillAttached() {
+        mediaPage()
+        js("""
+            window.__archSetAppBackgrounded(true);
+            first.addEventListener('pause',()=>window.__archSetAppBackgrounded(false),{once:true});
+            first.pause();
+        """)
+        await("first.paused")
+        SystemClock.sleep(350)
+        assertEquals("true", js("first.paused"))
+    }
+
+    @Test
     fun pipResume_stopsAfterThreeRetries() {
         mediaPage()
         js("""
@@ -225,14 +240,16 @@ class WebScriptTest {
         js("clip.play()")
         await("clip.currentTime>0 && reports.length>0")
         fun checkWidth(expected: Int, change: String) {
-            assertEquals(change, expected.toString(),
-                js("$change; window.__archForceReportMedia(); reports[reports.length-1][7]"))
+            js(change)
+            await("reports.length>0 && reports[reports.length-1][7]===$expected")
         }
         checkWidth(0, "clip.muted=false")
         checkWidth(180, "history.pushState({},'', '/shorts/example')")
         checkWidth(180, "clip.muted=true")
         checkWidth(0, "clip.style.opacity='0'")
+        checkWidth(180, "clip.style.cssText=''")
         checkWidth(0, "clip.style.cssText='transform:translateY(110vh)'")
+        checkWidth(180, "clip.style.cssText=''")
         checkWidth(0, "clip.style.cssText='height:20vh;margin-top:40vh'")
         checkWidth(180, "clip.style.cssText=''")
         checkWidth(0, "clip.pause()")
@@ -355,7 +372,7 @@ class WebScriptTest {
     }
 
     @Test
-    fun mediaBridge_prefersVisibleVideoOverHiddenAndIgnoresEmptyIframe() {
+    fun mediaBridge_keepsMainVideoDuringIframePlayback() {
         val activity = startMainActivityWithPlayingVideo()
         // 先頭にオフスクリーンの再生中動画、および非表示動画を含む iframe を追加しても PiP 適格を維持する。
         js("""
@@ -370,18 +387,69 @@ class WebScriptTest {
 
             const frame=document.createElement('iframe');
             frame.id='adFrame';
-            frame.srcdoc='<!doctype html><body><video muted playsinline style="width:10px;height:10px"></video></body>';
+            frame.srcdoc='<!doctype html><body style="margin:0"><video playsinline style="width:100vw;height:100vh"></video></body>';
+            frame.onload=()=>{
+              const ad=frame.contentDocument.querySelector('video');
+              const adCanvas=document.createElement('canvas');
+              adCanvas.width=180;adCanvas.height=320;
+              const adCtx=adCanvas.getContext('2d');
+              ad.srcObject=adCanvas.captureStream(10);
+              setInterval(()=>adCtx.fillRect(0,0,180,320),80);
+              ad.play();
+            };
             document.body.appendChild(frame);
         """)
-        await("!!document.getElementById('adFrame') && !hiddenClip.paused")
-        js("window.__archForceReportMedia()")
-        SystemClock.sleep(300)
-        awaitMain { activity.webViewManager.canEnterPip() }
+        await("!hiddenClip.paused && frame.contentWindow.__archMediaBridgeInstalled && " +
+            "frame.contentDocument.querySelector('video').currentTime>0.4")
+        instrumentation.runOnMainSync {
+            assertTrue(activity.webViewManager.canEnterPip())
+            assertEquals(178 to 100, activity.webViewManager.activeVideoAspectRatioPair())
+        }
+        js("frame.contentDocument.querySelector('video').pause()")
+        await("frame.contentDocument.querySelector('video').paused && clip.currentTime>1")
+        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.canEnterPip()) }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             instrumentation.runOnMainSync {
                 assertTrue(activity.buildPipParams().isAutoEnterEnabled)
             }
         }
+    }
+
+    private fun playOtherTab(activity: MainActivity) {
+        instrumentation.runOnMainSync {
+            val other = TabData(activity.state.newId(), "https://fixture.invalid/other", "Other")
+            (activity.application as OfflineApplication).serve(other.id, other.url, other.title)
+            activity.space.tabs += other
+            activity.selectTab(other)
+            view = activity.webView
+        }
+        await("document.title==='Other' && !!window.__archMediaBridgeInstalled")
+        js("""
+            document.body.innerHTML='<video id="otherClip" playsinline style="width:60vw;height:60vh"></video>';
+            const source=document.createElement('canvas');
+            source.width=180;source.height=320;
+            const painter=source.getContext('2d');
+            otherClip.srcObject=source.captureStream(10);
+            setInterval(()=>painter.fillRect(0,0,180,320),80);
+            otherClip.play();
+        """)
+        await("otherClip.currentTime>0")
+        awaitMain { activity.webViewManager.canEnterPip() &&
+            activity.webViewManager.activeVideoAspectRatioPair().first < 100 }
+    }
+
+    @Test
+    fun pipLayout_restoresOriginalViewAfterMediaOwnerChanges() {
+        val activity = startMainActivityWithPlayingVideo()
+        val original = view
+        // OS の遷移と独立に、表示開始と解除の間で通知の再生元を変更する。
+        instrumentation.runOnMainSync { activity.webViewManager.setPipVideoPresentation(true) }
+        await("clip.classList.contains('arch-pip-video')")
+        playOtherTab(activity)
+        instrumentation.runOnMainSync { activity.webViewManager.setPipVideoPresentation(false) }
+        assertEquals("true", js("!otherClip.paused && !document.getElementById('arch-pip-style')"))
+        view = original
+        await("!clip.classList.contains('arch-pip-video') && !document.getElementById('arch-pip-style')")
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
@@ -400,11 +468,9 @@ class WebScriptTest {
         awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
 
         // 別タブへ移って別メディアを再生・停止し、動画タブへ戻っても PiP 可否と自動移行が回復する。
-        instrumentation.runOnMainSync {
-            val other = TabData(activity.state.newId(), "https://fixture.invalid/other", "Other")
-            activity.space.tabs += other
-            activity.selectTab(other)
-        }
+        playOtherTab(activity)
+        js("otherClip.pause()")
+        await("otherClip.paused")
         awaitMain { !activity.webViewManager.canEnterPip() && !activity.buildPipParams().isAutoEnterEnabled }
         instrumentation.runOnMainSync {
             activity.selectTab(videoTab)
@@ -434,6 +500,8 @@ class WebScriptTest {
             }
             awaitMain { activity.isInPictureInPictureMode }
             await("document.documentElement.classList.contains('arch-pip-active')")
+            val position = js("clip.currentTime").toDouble()
+            await("!clip.paused && clip.currentTime > " + (position + 0.3))
             context.startActivity(bringToFront)
             awaitMain { !activity.isInPictureInPictureMode && activity.webView.isShown }
             await("!document.documentElement.classList.contains('arch-pip-active') && !clip.paused")
@@ -461,8 +529,18 @@ class WebScriptTest {
     @Test
     fun pipSystemDismissStopsPlayback() {
         val activity = videoInPip()
-        // システムが独自アクションを呼ばずに背面へ移した場合。
-        instrumentation.runOnMainSync { assertTrue(activity.moveTaskToBack(true)) }
+        val device = UiDevice.getInstance(instrumentation)
+        val bounds = Rect()
+        awaitMain {
+            val pip = instrumentation.uiAutomation.windows.firstOrNull { it.isInPictureInPictureMode }
+            pip?.getBoundsInScreen(bounds)
+            !bounds.isEmpty && bounds.width() < device.displayWidth
+        }
+        // 画面の下端はナビゲーション領域。中央下の OS の削除先へドラッグする。
+        device.waitForIdle()
+        val x = device.displayWidth / 2
+        val y = device.displayHeight - (64 * view.resources.displayMetrics.density).toInt()
+        device.executeShellCommand("input swipe ${bounds.centerX()} ${bounds.centerY()} $x $y 450")
         awaitMain { !activity.isInPictureInPictureMode && !activity.webViewManager.isBackgroundMediaPlaying() }
         await("clip.paused")
     }
