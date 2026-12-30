@@ -1,0 +1,221 @@
+package ai.muse.archproto
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * ボトムシートおよび中央ポップアップのライフサイクルとインセットを一元管理する。
+ * [OverlayPanel] として登録することで、IME・システムバー変更時の余白追従を自動化する。
+ */
+internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel {
+    var overlay: FrameLayout? = null
+        private set
+    private var card: View? = null
+    private var isCentered: Boolean = false
+
+    val isShown: Boolean
+        get() = overlay != null
+
+    override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+        val activeOverlay = overlay ?: return
+        val bottom = maxOf(bottomInset, imeInset)
+        if (isCentered) {
+            activeOverlay.setPadding(0, topInset, 0, bottom)
+        } else {
+            activeOverlay.setPadding(0, 0, 0, 0)
+            card?.setPadding(activity.dp(20), activity.dp(4), activity.dp(20), activity.dp(18) + bottom)
+        }
+    }
+
+    override fun applyTheme(palette: ThemePalette) = Unit
+
+    fun dismiss() {
+        val currentOverlay = overlay ?: return
+        val currentCard = card
+        val centered = isCentered
+        overlay = null
+        card = null
+        isCentered = false
+        // フェードアウト中（150-180ms）のタップを吸い込まないよう即座にクリック判定を切る。
+        currentOverlay.isClickable = false
+        currentOverlay.setOnClickListener(null)
+        currentCard?.setOnTouchListener(null)
+        activity.hideKeyboard()
+        currentOverlay.animate().alpha(0f).setDuration(150).start()
+        if (currentCard != null) {
+            if (centered) {
+                currentCard.animate().scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(150)
+                    .withEndAction { activity.root.removeView(currentOverlay) }
+                    .start()
+            } else {
+                val h = currentCard.height.toFloat().coerceAtLeast(activity.dpF(260))
+                currentCard.animate().translationY(h).setDuration(180)
+                    .withEndAction { activity.root.removeView(currentOverlay) }
+                    .start()
+            }
+        } else {
+            activity.root.removeView(currentOverlay)
+        }
+    }
+
+    fun showCenterPopup(content: View) {
+        dismiss()
+        val sheetOverlay = FrameLayout(activity).apply {
+            setBackgroundColor(Color.argb(0xA6, 8, 9, 22))
+            elevation = activity.dpF(28)
+            alpha = 0f
+            setPadding(0, activity.lastTopInset, 0, maxOf(activity.lastBottomInset, activity.lastImeInset))
+            setOnClickListener { dismiss() }
+        }
+        val popupCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = activity.centerPopupCardBackground()
+            elevation = activity.dpF(18)
+            setPadding(activity.dp(22), activity.dp(20), activity.dp(22), activity.dp(18))
+            setOnTouchListener { _, _ -> true }
+            alpha = 0f
+            scaleX = 0.92f
+            scaleY = 0.92f
+        }
+        popupCard.addView(content)
+
+        sheetOverlay.addView(popupCard, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.CENTER
+            leftMargin = activity.dp(28)
+            rightMargin = activity.dp(28)
+        })
+        activity.root.addView(sheetOverlay, FrameLayout.LayoutParams(-1, -1))
+        overlay = sheetOverlay
+        card = popupCard
+        isCentered = true
+
+        sheetOverlay.animate().alpha(1f).setDuration(170).start()
+        popupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    fun showBottomSheet(content: View) {
+        dismiss()
+        isCentered = false
+        val sheetOverlay = FrameLayout(activity).apply {
+            setBackgroundColor(Color.argb(0x99, 8, 9, 22))
+            elevation = activity.dpF(28)
+            alpha = 0f
+            setOnClickListener { dismiss() }
+        }
+        val sheetCard = BottomSheetCardLayout(activity).apply {
+            background = activity.sheetCardBackground()
+            setPadding(
+                activity.dp(20),
+                activity.dp(4),
+                activity.dp(20),
+                activity.dp(18) + maxOf(activity.lastBottomInset, activity.lastImeInset)
+            )
+            onDismiss = { dismiss() }
+        }
+        val handle = activity.sheetHandleView()
+        sheetCard.handleArea = handle
+        sheetCard.addView(handle)
+        sheetCard.addView(content)
+
+        sheetOverlay.addView(sheetCard, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.BOTTOM
+        })
+        activity.root.addView(sheetOverlay, FrameLayout.LayoutParams(-1, -1))
+        overlay = sheetOverlay
+        card = sheetCard
+
+        sheetCard.translationY = activity.dpF(360)
+        sheetOverlay.animate().alpha(1f).setDuration(180).start()
+        sheetCard.post {
+            sheetCard.translationY = sheetCard.height.toFloat().coerceAtLeast(activity.dpF(220))
+            sheetCard.animate().translationY(0f).setDuration(220)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+    }
+}
+
+/** Undo 付きフローティングスナックバーの表示と自動消去を一元管理する。 */
+internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPanel {
+    private var view: View? = null
+    private var dismissRunnable: Runnable? = null
+
+    override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
+        val bar = view ?: return
+        (bar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.bottomMargin = maxOf(bottomInset, activity.dp(12)) + activity.dp(14)
+            bar.layoutParams = lp
+        }
+    }
+
+    override fun applyTheme(palette: ThemePalette) = Unit
+
+    fun dismiss() {
+        dismissRunnable?.let { activity.root.removeCallbacks(it) }
+        dismissRunnable = null
+        val current = view ?: return
+        view = null
+        current.animate().cancel()
+        current.animate().alpha(0f).translationY(activity.dpF(24)).setDuration(150)
+            .withEndAction { activity.root.removeView(current) }
+            .start()
+    }
+
+    fun show(message: String, actionLabel: String = "元に戻す", onUndo: () -> Unit) {
+        dismiss()
+        val palette = activity.themePalette
+        val bar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = activity.rounded(palette.snackbarBg, 14, palette.snackbarBorder, strokeDp = 1)
+            elevation = activity.dpF(26)
+            setPadding(activity.dp(16), activity.dp(12), activity.dp(12), activity.dp(12))
+            alpha = 0f
+            translationY = activity.dpF(24)
+        }
+        bar.addView(TextView(activity).apply {
+            text = message
+            textSize = 13.5f
+            setTextColor(activity.textMain)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = activity.dp(12) }
+        })
+        bar.addView(TextView(activity).apply {
+            text = actionLabel
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(palette.accentColor)
+            setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
+            background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x28), 8)
+            setOnClickListener {
+                activity.hapticTick(this)
+                dismiss()
+                onUndo()
+            }
+        })
+        val lp = FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            leftMargin = activity.dp(16)
+            rightMargin = activity.dp(16)
+            bottomMargin = maxOf(activity.lastBottomInset, activity.dp(12)) + activity.dp(14)
+        }
+        activity.root.addView(bar, lp)
+        view = bar
+        bar.animate().alpha(1f).translationY(0f).setDuration(180)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+        val task = Runnable { dismiss() }
+        dismissRunnable = task
+        activity.root.postDelayed(task, 4_000L)
+    }
+}

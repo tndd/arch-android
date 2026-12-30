@@ -109,12 +109,6 @@ internal fun MainActivity.setupEdgeToEdge() {
         }
         sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
         overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
-        if (activeSheetIsCentered) {
-            activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
-        } else {
-            activeSheetOverlay?.setPadding(0, 0, 0, 0)
-            activeSheetCard?.setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(bottomInset, imeInset))
-        }
         insets
     }
 }

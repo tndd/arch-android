@@ -151,9 +151,16 @@ internal fun MainActivity.applyNewPageDrag(dx: Float) {
     preview.translationX = w - m
 }
 
-internal fun MainActivity.finishNewPageDrag(dx: Float) {
+internal fun MainActivity.finishNewPageDrag(dx: Float, vx: Float = 0f) {
     val threshold = minOf(pageWidth() * 0.35f, dpF(260))
-    if (-dx >= threshold) commitNewPage() else cancelNewPageDrag()
+    val commit = HorizontalSwipeDecision.shouldCommit(
+        travelPx = -dx,
+        velocityPxPerSec = -vx,
+        distanceThresholdPx = threshold,
+        minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+        flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+    )
+    if (commit) commitNewPage() else cancelNewPageDrag()
 }
 
 private fun MainActivity.commitNewPage() {

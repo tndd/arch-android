@@ -124,13 +124,12 @@ class MainActivity : Activity() {
         )
     }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
-    internal var activeSheetOverlay: FrameLayout? = null
-    internal var activeSheetCard: View? = null
-    internal var activeSheetIsCentered = false
+    internal var sheetPresenter: SheetPresenter? = null
+    internal var snackbarPresenter: SnackbarPresenter? = null
+    internal val activeSheetOverlay: FrameLayout?
+        get() = sheetPresenter?.overlay
     internal var readerOverlay: View? = null
     internal var readerWebView: WebView? = null
-    internal var undoSnackbarView: View? = null
-    internal var undoSnackbarRunnable: Runnable? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
     internal var lastImeInset = 0
@@ -501,6 +500,9 @@ class MainActivity : Activity() {
         historyController = HistoryController(this)
         historyController.attachTo(root)
         overlayPanels += historyController
+
+        sheetPresenter = SheetPresenter(this).also { overlayPanels += it }
+        snackbarPresenter = SnackbarPresenter(this).also { overlayPanels += it }
 
         setContentView(root)
         setupEdgeToEdge()

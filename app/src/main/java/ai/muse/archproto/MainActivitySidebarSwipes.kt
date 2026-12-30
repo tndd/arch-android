@@ -15,14 +15,18 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
     var downRawY = 0f
     var mode = SidebarSwipeMode.UNDECIDED
     var activeSpaceIdx = 0
+    val velocity = HorizontalSwipeTracker()
+    val minFlingPx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt())
+    val flingVelPx = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
 
-    fun finishOrCancel(dx: Float) {
+    fun finishOrCancel(dx: Float, vx: Float) {
         val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
         when (mode) {
-            SidebarSwipeMode.HISTORY_DRAG -> finishHistoryDrag(dx)
+            SidebarSwipeMode.HISTORY_DRAG -> finishHistoryDrag(dx, vx)
             SidebarSwipeMode.SPACE_PREV -> {
                 val threshold = minOf(w * 0.25f, dpF(80))
-                if (dx >= threshold && activeSpaceIdx > 0) {
+                val commit = HorizontalSwipeDecision.shouldCommit(dx, vx, threshold, minFlingPx, flingVelPx)
+                if (commit && activeSpaceIdx > 0) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
                 } else {
                     spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
@@ -30,7 +34,8 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
             }
             SidebarSwipeMode.SPACE_NEXT -> {
                 val threshold = minOf(w * 0.25f, dpF(80))
-                if (-dx >= threshold && activeSpaceIdx < state.spaces.lastIndex) {
+                val commit = HorizontalSwipeDecision.shouldCommit(-dx, -vx, threshold, minFlingPx, flingVelPx)
+                if (commit && activeSpaceIdx < state.spaces.lastIndex) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
                 } else {
                     spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
@@ -38,7 +43,8 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
             }
             SidebarSwipeMode.CLOSE_SIDEBAR -> {
                 val threshold = minOf(w * 0.25f, dpF(70))
-                if (-dx >= threshold) {
+                val commit = HorizontalSwipeDecision.shouldCommit(-dx, -vx, threshold, minFlingPx, flingVelPx)
+                if (commit) {
                     closeSidebar()
                 } else {
                     sidebar.animate().translationX(0f).setDuration(150).start()
@@ -50,22 +56,28 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
     }
 
     target.setOnTouchListener { _, ev ->
-        if (dragInProgress) return@setOnTouchListener false
+        if (dragInProgress) {
+            velocity.release()
+            return@setOnTouchListener false
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
                 mode = SidebarSwipeMode.UNDECIDED
                 activeSpaceIdx = state.spaces.indexOfFirst { it.id == state.currentSpaceId }
                     .coerceAtLeast(0)
+                velocity.begin(ev)
                 consumeDown
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                velocity.release()
                 val wasTracking = mode.isTracking
-                if (wasTracking) finishOrCancel(0f)
+                if (wasTracking) finishOrCancel(0f, 0f)
                 mode = SidebarSwipeMode.IGNORED
                 wasTracking || consumeDown
             }
             MotionEvent.ACTION_MOVE -> {
+                velocity.track(ev)
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 when (mode) {
@@ -123,12 +135,18 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val vx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    velocity.finishAndGetXVelocity(ev)
+                } else {
+                    velocity.release()
+                    0f
+                }
                 val wasTracking = mode.isTracking
                 if (wasTracking) {
                     val finalDx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
                         ev.rawX - downRawX
                     } else 0f
-                    finishOrCancel(finalDx)
+                    finishOrCancel(finalDx, vx)
                 } else {
                     mode = SidebarSwipeMode.UNDECIDED
                 }
@@ -143,19 +161,23 @@ internal fun MainActivity.installPillSwipe(target: View) {
     var downRawX = 0f
     var downRawY = 0f
     var mode = PillSwipeMode.UNDECIDED
+    val velocity = HorizontalSwipeTracker()
     target.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY; mode = PillSwipeMode.UNDECIDED
+                velocity.begin(ev)
                 false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                velocity.release()
                 val wasTracking = mode == PillSwipeMode.TRACKING_HISTORY
                 if (wasTracking) slideHistoryOut()
                 mode = PillSwipeMode.IGNORED
                 wasTracking
             }
             MotionEvent.ACTION_MOVE -> {
+                velocity.track(ev)
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 when (mode) {
@@ -182,10 +204,16 @@ internal fun MainActivity.installPillSwipe(target: View) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val vx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    velocity.finishAndGetXVelocity(ev)
+                } else {
+                    velocity.release()
+                    0f
+                }
                 val wasTracking = mode == PillSwipeMode.TRACKING_HISTORY
                 if (wasTracking) {
                     if (ev.actionMasked == MotionEvent.ACTION_UP) {
-                        finishHistoryDrag(ev.rawX - downRawX)
+                        finishHistoryDrag(ev.rawX - downRawX, vx)
                     } else {
                         slideHistoryOut()
                     }
