@@ -1064,18 +1064,25 @@ class GestureJourneyTest {
             <main class="list" id="list" style="overscroll-behavior-y:contain">
                 <div style="height:1200vh">Rows</div>
             </main>
+            <script>
+              (function() {
+                var el = document.getElementById('list');
+                window.__releaseTop = -1;
+                el.addEventListener('touchend', function() {
+                  window.__releaseTop = el.scrollTop;
+                }, { passive: true });
+              })();
+            </script>
         """.trimIndent())
         val max = f.maxScroll(list)
         val height = f.scrollTop("$list.clientHeight")
 
         // The same real window input is used away from the edge and near it.
-        // Measure normal drag travel and post-UP inertia rather than guessing
-        // a velocity or how far this WebView/emulator will fling.
-        var middleMove = 0
-        var middleReleaseTop = -1.0
-        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
-            if (++middleMove == 6) middleReleaseTop = f.scrollTop("$list.scrollTop")
-        })
+        // Record release scrollTop in the page's touchend handler instead of
+        // calling synchronous evaluateJavascript inside onMove (which stalls
+        // the gap between the last MOVE and UP on SwiftShader and kills fling velocity).
+        f.js("window.__releaseTop = -1; true")
+        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
         f.assertNoVisualBounce("inner fling in middle during touch", middle)
         var middleDisplacement = 0f
         val middleDeadline = SystemClock.uptimeMillis() + 2_000L
@@ -1083,6 +1090,7 @@ class GestureJourneyTest {
             instrumentation.runOnMainSync { middleDisplacement = maxOf(middleDisplacement, kotlin.math.abs(f.view.translationY)) }
             SystemClock.sleep(16)
         }
+        val middleReleaseTop = f.scrollTop("window.__releaseTop")
         val middleTop = f.scrollTop("$list.scrollTop")
         assertTrue("Middle fling really scrolled and did not reach either edge: $middleTop / $max",
             middleTop > 30.0 && middleTop < max - 30.0)
@@ -1096,14 +1104,9 @@ class GestureJourneyTest {
         assertTrue("Adequate calibrated scroll distance: $remaining", remaining < max - height)
         f.putScrollTop(list, max - remaining)
 
-        var lastMove = 0
-        var preReleaseTop = -1.0
-        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, onMove = { _, _ ->
-            if (++lastMove == 6) preReleaseTop = f.scrollTop("$list.scrollTop")
-        })
+        f.js("window.__releaseTop = -1; true")
+        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
         f.assertNoVisualBounce("inner fling before release", drag)
-        assertTrue("Still short of the actual edge on last MOVE: $preReleaseTop / $max",
-            preReleaseTop > max - remaining + 30.0 && preReleaseTop < max - 3.0)
         var minY = 0f
         val deadline = SystemClock.uptimeMillis() + 2_100L
         while (SystemClock.uptimeMillis() < deadline) {
@@ -1111,6 +1114,9 @@ class GestureJourneyTest {
             assertTrue("Inner inertia moved the page: $minY", minY > -density)
             SystemClock.sleep(16)
         }
+        val preReleaseTop = f.scrollTop("window.__releaseTop")
+        assertTrue("Still short of the actual edge on last MOVE: $preReleaseTop / $max",
+            preReleaseTop > max - remaining + 30.0 && preReleaseTop < max - 3.0)
         val finalTop = f.scrollTop("$list.scrollTop")
         val detail = "drag release=$preReleaseTop, final=$finalTop, max=$max, translation=$minY"
         assertTrue("Actual native fling must reach the real inner bottom: $detail", finalTop >= 0.0 && max - finalTop in -1.0..3.0)
@@ -1377,7 +1383,10 @@ class GestureJourneyTest {
                 newTab.getString("url") == URL_CLAUDE && newTab.getString("title") == "Offline Muse"
         }
         assertTrue("Exact favorite URL requested", requests.get() > 0)
-        assertEquals(beforeIds, tabsOf(after).dropLast(1).map { it.getLong("id") }.toSet())
+        assertEquals(
+            beforeIds,
+            tabsOf(after).map { it.getLong("id") }.filter { it != claudeTabId }.toSet()
+        )
         assertEquals(3, favoriteUrls(after).size)
         assertEquals(6, tabUrls(after).size)
         // Opening the favorite as a tab closes the sidebar behind it.
