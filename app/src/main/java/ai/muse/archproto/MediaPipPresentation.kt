@@ -11,7 +11,7 @@ internal const val MediaPipPresentation = """
             if (pipCandidate) guardPlayback(el);
           };
 
-          window.__archSetPipMode = function(enabled, expectedId) {
+          window.__archSetPipMode = function(enabled, expectedId, restoreToken) {
             try {
               if (enabled) {
                 if (pipActive) return;
@@ -58,7 +58,7 @@ internal const val MediaPipPresentation = """
                 }
                 el.classList.add('arch-pip-video');
               } else {
-                if (!pipActive) { cancelResume(); return; }
+                if (!pipActive) { cancelResume(); return 'done'; }
                 cancelResume();
                 pipActive = false;
                 document.documentElement.classList.remove('arch-pip-active');
@@ -76,14 +76,20 @@ internal const val MediaPipPresentation = """
                 }
                 var existing = document.getElementById('arch-pip-style');
                 if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+                var notifyToken = Number(restoreToken) || 0;
                 // Shorts は復帰時に古い PiP の高さで動画を中央寄せする場合がある。
                 // 元のスタイルがレイアウトに反映された次のフレームで再計算を促す。
                 requestAnimationFrame(function() {
                   requestAnimationFrame(function() {
                     if (!pipActive) window.dispatchEvent(new Event('resize'));
+                    if (notifyToken && window.ArchMediaBridge &&
+                        typeof window.ArchMediaBridge.onPipLayoutRestored === 'function') {
+                      window.ArchMediaBridge.onPipLayoutRestored(notifyToken);
+                    }
                   });
                 });
                 reportState(false);
+                return notifyToken ? 'pending' : 'done';
               }
             } catch (e) {}
           };

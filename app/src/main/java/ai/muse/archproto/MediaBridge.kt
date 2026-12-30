@@ -29,6 +29,49 @@ internal object MediaBridge {
 
     const val JS_INTERFACE_NAME = "ArchMediaBridge"
 
+    private val simpleMediaCommands = setOf("play", "pause", "toggle", "stop", "prev", "next")
+
+    internal fun quoteJsString(raw: String): String = buildString(raw.length + 2) {
+        append('"')
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\u2028' -> append("\\u2028")
+                '\u2029' -> append("\\u2029")
+                else -> append(ch)
+            }
+        }
+        append('"')
+    }
+
+    fun preparePipEnterJs(): String = "window.__archPreparePipEnter?.()"
+
+    fun setPipModeJs(enabled: Boolean, expectedId: String, restoreToken: Long = 0L): String =
+        "window.__archSetPipMode?.($enabled, ${quoteJsString(expectedId)}, $restoreToken)"
+
+    fun mediaControlJs(cmd: String, expectedId: String? = null): String? {
+        val safeCmd = when {
+            cmd in simpleMediaCommands -> cmd
+            cmd.startsWith("seek:") || cmd.startsWith("seekTo:") -> cmd.replace("'", "")
+            else -> return null
+        }
+        val cmdArg = quoteJsString(safeCmd)
+        return if (expectedId != null) {
+            "window.__archMediaControl?.($cmdArg, ${quoteJsString(expectedId)})"
+        } else {
+            "window.__archMediaControl?.($cmdArg)"
+        }
+    }
+
+    fun setAppBackgroundedJs(backgrounded: Boolean): String =
+        "window.__archSetAppBackgrounded?.($backgrounded)"
+
+    fun forceReportMediaJs(): String = "window.__archForceReportMedia?.()"
+
     val script: String = """
         (function() {
           if (window.__archMediaBridgeInstalled) {

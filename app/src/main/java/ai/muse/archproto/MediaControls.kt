@@ -20,7 +20,10 @@ internal const val MediaControls = """
                 var original = collectMediaElements(true).find(function(item) {
                   return mediaIds.get(item) === expectedId;
                 });
-                if (cmd === 'stop' && original) original.pause();
+                if (cmd === 'stop' && original) {
+                  if (resumeTarget === original) cancelResume();
+                  original.pause();
+                }
                 return;
               }
               if (!el) return;

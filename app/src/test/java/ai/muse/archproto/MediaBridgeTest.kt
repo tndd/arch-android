@@ -1,6 +1,7 @@
 package ai.muse.archproto
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,8 +33,24 @@ class MediaBridgeTest {
         assertTrue(MediaBridge.script.contains("__archSetPipMode"))
         assertTrue(MediaBridge.script.contains("__archSetAppBackgrounded"))
         assertTrue(MediaBridge.script.contains("__archForceReportMedia"))
+        assertTrue(MediaBridge.script.contains("onPipLayoutRestored"))
+        assertTrue(MediaBridge.script.contains("if (resumeTarget === original) cancelResume();"))
         assertTrue(MediaBridge.script.contains("loadeddata"))
         assertTrue(MediaBridge.script.contains("canplay"))
         assertTrue(MediaBridge.script.contains("window === window.top"))
+    }
+
+    @Test
+    fun mediaBridgeJsBuilders_quoteArgumentsAndRejectUnknownCommands() {
+        assertEquals("window.__archPreparePipEnter?.()", MediaBridge.preparePipEnterJs())
+        assertEquals(
+            """window.__archSetPipMode?.(false, "top:a\"b", 7)""",
+            MediaBridge.setPipModeJs(false, """top:a"b""", 7L)
+        )
+        assertEquals("""window.__archMediaControl?.("stop", "top:1")""", MediaBridge.mediaControlJs("stop", "top:1"))
+        assertEquals("""window.__archMediaControl?.("seek:10")""", MediaBridge.mediaControlJs("seek:10"))
+        assertNull(MediaBridge.mediaControlJs("alert(1)"))
+        assertEquals("window.__archSetAppBackgrounded?.(true)", MediaBridge.setAppBackgroundedJs(true))
+        assertEquals("window.__archForceReportMedia?.()", MediaBridge.forceReportMediaJs())
     }
 }
