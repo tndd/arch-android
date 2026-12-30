@@ -113,6 +113,17 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
             PageSwipeMode.NEW_PAGE_DRAG ->
                 if (released) finishNewPageDrag(ev.rawX - downX, vx) else cancelNewPageDrag()
             PageSwipeMode.PULL_TO_REFRESH -> {
+                // ACTION_MOVE は InputConsumer のリサンプリングで先読み外挿され得るため、
+                // ACTION_UP の実座標で最終的な引き下げ量を再評価する。
+                if (released) {
+                    current.move(
+                        ev.rawX - downX,
+                        ev.rawY - downY,
+                        atTop(),
+                        root && targetWebView.url == probeUrl,
+                        space.activeTab()?.id == swipeGuardId
+                    )
+                }
                 if (released && current.armed && targetWebView.url == probeUrl && atTop()) {
                     val generation = startPullRefreshSpinning()
                     pullRefreshBadge.postDelayed({ dismissPullRefreshIndicator(generation) }, 640L)
