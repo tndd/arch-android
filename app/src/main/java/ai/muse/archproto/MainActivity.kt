@@ -140,10 +140,14 @@ class MainActivity : Activity() {
     internal lateinit var commandBarCard: LinearLayout
     internal lateinit var commandBarInputRow: LinearLayout
     internal lateinit var commandBarSearchIcon: SearchIconView
+    internal lateinit var commandBarModeChip: TextView
+    internal lateinit var commandBarHintRow: TextView
     internal lateinit var commandBarInput: EditText
     internal lateinit var commandBarClearBtn: TextView
     internal lateinit var commandBarResultsBox: LinearLayout
     internal lateinit var commandBarScroll: ScrollView
+    internal var commandBarMode: CommandSearchMode = CommandSearchMode.NORMAL
+    internal var commandBarUpdatingInput = false
     internal var commandBarResults: List<CommandResult> = emptyList()
     internal var commandBarSuggestions: List<String> = emptyList()
     internal var commandBarSuggestSeq = 0
@@ -707,8 +711,9 @@ class MainActivity : Activity() {
             isFindInPageShown() -> { hideFindInPage(); true }
             isReaderModeShown() -> { hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
-            commandBarVisible && commandBarInput.text.isNotEmpty() -> {
+            commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {
                 commandBarInput.setText("")
+                setCommandBarMode(CommandSearchMode.NORMAL)
                 true
             }
             !commandBarVisible && webView.canGoBack() -> { goBackAnimated(); true }

@@ -74,4 +74,51 @@ class CommandSearchTest {
         )
         assertEquals("https://example.com", CommandSearch.resolveNavigationUrl("example.com", "google"))
     }
+
+    @Test
+    fun emptySpaceMode_transitionsFollowPatternA() {
+        assertTrue(CommandSearch.isSingleLeadingSpace(" "))
+        assertTrue(CommandSearch.isSingleLeadingSpace("　"))
+        assertFalse(CommandSearch.isSingleLeadingSpace("  "))
+        assertFalse(CommandSearch.isSingleLeadingSpace("a "))
+
+        assertEquals(CommandSearchMode.HISTORY, CommandSearch.nextModeOnEmptySpace(CommandSearchMode.NORMAL))
+        assertEquals(CommandSearchMode.PICKER, CommandSearch.nextModeOnEmptySpace(CommandSearchMode.HISTORY))
+        assertEquals(CommandSearchMode.NORMAL, CommandSearch.nextModeOnEmptySpace(CommandSearchMode.PICKER))
+        assertEquals(CommandSearchMode.PICKER, CommandSearch.nextModeOnEmptySpace(CommandSearchMode.ARCHIVE))
+        assertEquals(CommandSearchMode.PICKER, CommandSearch.nextModeOnEmptySpace(CommandSearchMode.STOCK))
+    }
+
+    @Test
+    fun scopedModes_filterOnlyTargetSourceWithoutWebSearch() {
+        val state = BrowserState.seedForTest()
+        state.addHistory("Kotlin Flow Guide", "https://kotlinlang.org/flow", 1_700_000_000_000L)
+        state.addHistory("Design Note", "https://note.com/design", 1_700_000_001_000L)
+        state.addArchive("Archived Article", "https://zenn.dev/archived", 1_700_000_002_000L)
+
+        val historyOnly = CommandSearch.query(state, "kotlin", mode = CommandSearchMode.HISTORY)
+        assertEquals(1, historyOnly.size)
+        assertEquals(CommandItemKind.HISTORY, historyOnly.first().kind)
+        assertTrue(historyOnly.none { it.kind == CommandItemKind.SEARCH })
+
+        val picker = CommandSearch.query(state, "", mode = CommandSearchMode.PICKER)
+        assertEquals(CommandSearchMode.selectableModes.size, picker.size)
+        assertTrue(picker.all { it.kind == CommandItemKind.MODE_OPTION })
+
+        val archiveOnly = CommandSearch.query(state, "", mode = CommandSearchMode.ARCHIVE)
+        assertEquals(1, archiveOnly.size)
+        assertEquals(CommandItemKind.ARCHIVE, archiveOnly.first().kind)
+
+        val stockOnly = CommandSearch.query(state, "", mode = CommandSearchMode.STOCK)
+        assertEquals(1, stockOnly.size)
+        assertEquals(CommandItemKind.PINNED, stockOnly.first().kind)
+
+        val favOnly = CommandSearch.query(state, "you", mode = CommandSearchMode.FAVORITES)
+        assertEquals(1, favOnly.size)
+        assertEquals(CommandItemKind.FAVORITE, favOnly.first().kind)
+
+        val actions = CommandSearch.query(state, "リーダー", mode = CommandSearchMode.ACTIONS)
+        assertEquals(1, actions.size)
+        assertEquals(CommandItemKind.ACTION, actions.first().kind)
+    }
 }

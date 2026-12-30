@@ -12,6 +12,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -292,10 +294,52 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
     commandBarInputRow = inputRow
     commandBarSearchIcon = SearchIconView(this, themePalette.accentColor)
     inputRow.addView(commandBarSearchIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-        rightMargin = dp(12)
+        rightMargin = dp(10)
     })
-    val input = EditText(this).apply {
-        hint = "Search or enter URL..."
+    val modeChip = TextView(this).apply {
+        textSize = 12.5f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(dp(9), dp(4), dp(9), dp(4))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+            rightMargin = dp(8)
+        }
+        setOnClickListener {
+            hapticTick(this)
+            setCommandBarMode(CommandSearchMode.NORMAL)
+        }
+    }
+    commandBarModeChip = modeChip
+    inputRow.addView(modeChip)
+
+    val input = object : EditText(this) {
+        override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+            val base = super.onCreateInputConnection(outAttrs) ?: return null
+            return object : InputConnectionWrapper(base, true) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    if (beforeLength > 0 && text.isNullOrEmpty() && commandBarMode != CommandSearchMode.NORMAL) {
+                        setCommandBarMode(CommandSearchMode.NORMAL)
+                        return true
+                    }
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    if (event.action == KeyEvent.ACTION_DOWN &&
+                        event.keyCode == KeyEvent.KEYCODE_DEL &&
+                        text.isNullOrEmpty() &&
+                        commandBarMode != CommandSearchMode.NORMAL
+                    ) {
+                        setCommandBarMode(CommandSearchMode.NORMAL)
+                        return true
+                    }
+                    return super.sendKeyEvent(event)
+                }
+            }
+        }
+    }.apply {
+        hint = CommandSearchMode.NORMAL.hintText
         textSize = 17f
         setTextColor(textMain)
         setHintTextColor(muted)
@@ -307,6 +351,16 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setPadding(0, dp(4), dp(4), dp(4))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        setOnKeyListener { _, keyCode, ev ->
+            if (ev.action == KeyEvent.ACTION_DOWN &&
+                keyCode == KeyEvent.KEYCODE_DEL &&
+                text.isNullOrEmpty() &&
+                commandBarMode != CommandSearchMode.NORMAL
+            ) {
+                setCommandBarMode(CommandSearchMode.NORMAL)
+                true
+            } else false
+        }
         setOnEditorActionListener { _, actionId, ev ->
             val go = actionId == EditorInfo.IME_ACTION_GO ||
                 actionId == EditorInfo.IME_ACTION_SEARCH ||
@@ -315,7 +369,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                 val first = commandBarResults.firstOrNull()
                 if (first != null) {
                     executeCommandResult(first)
-                } else {
+                } else if (commandBarMode == CommandSearchMode.NORMAL) {
                     val raw = text.toString().trim()
                     if (raw.isNotEmpty()) {
                         val target = CommandSearch.resolveNavigationUrl(raw, state.searchEngine)
@@ -330,8 +384,18 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                if (commandBarUpdatingInput) return
                 val text = s?.toString() ?: ""
-                commandBarClearBtn.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+                if (CommandSearch.isSingleLeadingSpace(text)) {
+                    commandBarUpdatingInput = true
+                    setText("")
+                    commandBarUpdatingInput = false
+                    hapticTick(this@apply)
+                    setCommandBarMode(CommandSearch.nextModeOnEmptySpace(commandBarMode))
+                    return
+                }
+                commandBarClearBtn.visibility =
+                    if (text.isEmpty() && commandBarMode == CommandSearchMode.NORMAL) View.GONE else View.VISIBLE
                 scheduleCommandBarSuggestions(text)
                 refreshCommandBarResults()
             }
@@ -347,7 +411,10 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         gravity = Gravity.CENTER
         visibility = View.GONE
         layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
-        setOnClickListener { input.setText("") }
+        setOnClickListener {
+            input.setText("")
+            setCommandBarMode(CommandSearchMode.NORMAL)
+        }
     }
     commandBarClearBtn = clearBtn
     inputRow.addView(clearBtn)
@@ -358,6 +425,16 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         setBackgroundColor(Color.argb(65, 0xA3, 0xA8, 0xC2))
         layoutParams = LinearLayout.LayoutParams(-1, dp(1))
     })
+
+    // Subtle discovery hint bar for empty-space mode switching
+    val hintRow = TextView(this).apply {
+        text = "空白1回で「履歴」・2回で「モード選択」"
+        textSize = 11.5f
+        setTextColor(muted)
+        setPadding(dp(16), dp(7), dp(16), dp(7))
+    }
+    commandBarHintRow = hintRow
+    card.addView(hintRow, LinearLayout.LayoutParams(-1, -2))
 
     // Scrollable suggestion list
     val resultsBox = LinearLayout(this).apply {
@@ -416,6 +493,58 @@ internal fun MainActivity.updateCommandBarInsets(topInset: Int, bottomInset: Int
     }
 }
 
+internal fun MainActivity.commandBarModeColor(mode: CommandSearchMode): Int = when (mode) {
+    CommandSearchMode.HISTORY -> themePalette.accentColor
+    CommandSearchMode.ARCHIVE -> archiveRed
+    CommandSearchMode.STOCK -> Color.rgb(0x2E, 0xC4, 0xB6)
+    CommandSearchMode.TABS -> Color.rgb(0x8B, 0x7C, 0xFF)
+    CommandSearchMode.FAVORITES -> favGold
+    CommandSearchMode.ACTIONS -> muted
+    CommandSearchMode.PICKER, CommandSearchMode.NORMAL -> textMain
+}
+
+internal fun MainActivity.setCommandBarMode(next: CommandSearchMode) {
+    if (!uiReady) return
+    commandBarMode = next
+    updateCommandBarModeChrome()
+    if (next != CommandSearchMode.NORMAL) {
+        commandBarSuggestions = emptyList()
+    }
+    refreshCommandBarResults()
+}
+
+internal fun MainActivity.updateCommandBarModeChrome() {
+    if (!uiReady) return
+    val mode = commandBarMode
+    commandBarInput.hint = mode.hintText
+    if (mode == CommandSearchMode.NORMAL) {
+        commandBarModeChip.visibility = View.GONE
+    } else {
+        val color = commandBarModeColor(mode)
+        commandBarModeChip.text = "${mode.label} ×"
+        commandBarModeChip.setTextColor(color)
+        commandBarModeChip.background = rounded(ThemePaletteFactory.withAlpha(color, 0x30), 9)
+        commandBarModeChip.visibility = View.VISIBLE
+    }
+    val hasText = commandBarInput.text?.isNotEmpty() == true
+    commandBarClearBtn.visibility = if (hasText || mode != CommandSearchMode.NORMAL) View.VISIBLE else View.GONE
+    commandBarHintRow.visibility = when {
+        mode == CommandSearchMode.NORMAL && !hasText -> {
+            commandBarHintRow.text = "空白1回で「履歴」・2回で「モード選択」"
+            View.VISIBLE
+        }
+        mode == CommandSearchMode.HISTORY && !hasText -> {
+            commandBarHintRow.text = "もう一度「空白」でアーカイブ・ストック等の選択へ（⌫で解除）"
+            View.VISIBLE
+        }
+        mode == CommandSearchMode.PICKER && !hasText -> {
+            commandBarHintRow.text = "検索対象を選択してください（⌫で解除）"
+            View.VISIBLE
+        }
+        else -> View.GONE
+    }
+}
+
 internal fun MainActivity.applyCommandBarTheme() {
     if (!uiReady) return
     val palette = themePalette
@@ -426,21 +555,32 @@ internal fun MainActivity.applyCommandBarTheme() {
     commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
     commandBarInputRow.background = null
     commandBarSearchIcon.tintColor = palette.accentColor
+    commandBarHintRow.setBackgroundColor(ThemePaletteFactory.withAlpha(palette.accentColor, 0x14))
+    updateCommandBarModeChrome()
 }
 
-internal fun MainActivity.showCommandBar(autoFocus: Boolean) {
+internal fun MainActivity.showCommandBar(autoFocus: Boolean, initialText: String = "", selectAll: Boolean = false) {
     if (!uiReady) return
+    commandBarMode = CommandSearchMode.NORMAL
     applyCommandBarTheme()
     commandBarVisible = true
     commandBarOverlay.visibility = View.VISIBLE
     commandBarOverlay.alpha = 1f
-    if (autoFocus) {
+    if (autoFocus || initialText.isNotEmpty()) {
         commandBarSuggestions = emptyList()
-        commandBarInput.setText("")
-        commandBarClearBtn.visibility = View.GONE
+        commandBarUpdatingInput = true
+        commandBarInput.setText(initialText)
+        if (selectAll && initialText.isNotEmpty()) {
+            commandBarInput.selectAll()
+        } else {
+            commandBarInput.setSelection(initialText.length)
+        }
+        commandBarUpdatingInput = false
+        updateCommandBarModeChrome()
         refreshCommandBarResults()
-        showKeyboard(commandBarInput)
+        if (autoFocus) showKeyboard(commandBarInput)
     } else {
+        updateCommandBarModeChrome()
         refreshCommandBarResults()
     }
     updatePipParams()
@@ -449,6 +589,7 @@ internal fun MainActivity.showCommandBar(autoFocus: Boolean) {
 internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
     if (!uiReady || !commandBarVisible) return
     commandBarVisible = false
+    commandBarMode = CommandSearchMode.NORMAL
     commandBarSuggestSeq++
     commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
     commandBarOverlay.translationX = 0f
