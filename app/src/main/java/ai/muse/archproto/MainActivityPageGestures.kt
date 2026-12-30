@@ -12,6 +12,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
     var probeJs: String? = null
     var root = false
     var webTouchCancelled = false
+    val velocity = HorizontalSwipeTracker()
 
     fun atTop() = targetWebView.scrollY <= 1 && !targetWebView.canScrollVertically(-1)
 
@@ -19,6 +20,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         downX = ev.rawX
         downY = ev.rawY
         webTouchCancelled = false
+        velocity.begin(ev)
         val top = atTop()
         gesture = PageGesture(dpF(1), top, pageAnimBusy)
         probeUrl = targetWebView.url
@@ -57,6 +59,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
 
     fun move(current: PageGesture, ev: MotionEvent): Boolean {
         if (current.mode == PageSwipeMode.IGNORED || sidebarOpen || commandBarVisible) return webTouchCancelled
+        velocity.track(ev)
         val dx = ev.rawX - downX
         val dy = ev.rawY - downY
         val top = atTop()
@@ -93,9 +96,13 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
 
     fun finish(current: PageGesture, ev: MotionEvent): Boolean {
         val released = ev.actionMasked == MotionEvent.ACTION_UP
+        val vx = if (released) velocity.finishAndGetXVelocity(ev) else {
+            velocity.release()
+            0f
+        }
         when (current.mode) {
             PageSwipeMode.NEW_PAGE_DRAG ->
-                if (released) finishNewPageDrag(ev.rawX - downX) else cancelNewPageDrag()
+                if (released) finishNewPageDrag(ev.rawX - downX, vx) else cancelNewPageDrag()
             PageSwipeMode.PULL_TO_REFRESH -> {
                 if (released && current.armed && targetWebView.url == probeUrl && atTop()) {
                     val generation = startPullRefreshSpinning()
@@ -117,6 +124,7 @@ internal fun MainActivity.installPageGestures(targetWebView: WebView) {
         val current = gesture ?: return@setOnTouchListener false
         when (ev.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
+                velocity.release()
                 if (current.mode == PageSwipeMode.NEW_PAGE_DRAG) abortNewPageDrag()
                 if (current.pulling) resetPullRefreshIndicatorImmediate()
                 current.ignore()

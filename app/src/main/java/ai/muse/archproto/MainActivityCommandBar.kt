@@ -136,9 +136,11 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         private var gestureMode = CommandBarGestureMode.UNDECIDED
         private var originTarget: CommandBarOrigin? = null
         private var sidebarFired = false
+        private val velocity = HorizontalSwipeTracker()
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (sidebarOpen || pageAnimBusy || newPagePreview != null || activeSheetOverlay != null) {
+                velocity.release()
                 return super.dispatchTouchEvent(ev)
             }
             when (ev.actionMasked) {
@@ -148,9 +150,11 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                     gestureMode = CommandBarGestureMode.UNDECIDED
                     originTarget = findCommandBarOriginTab()
                     sidebarFired = false
+                    velocity.begin(ev)
                     return super.dispatchTouchEvent(ev)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
+                    velocity.release()
                     if (gestureMode == CommandBarGestureMode.DISMISS_DRAG) {
                         cancelDismissCommandBarToOrigin(originTarget)
                         gestureMode = CommandBarGestureMode.IGNORED
@@ -161,6 +165,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                     return super.dispatchTouchEvent(ev)
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    velocity.track(ev)
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
                     when (gestureMode) {
@@ -225,6 +230,12 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                     return super.dispatchTouchEvent(ev)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val vx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        velocity.finishAndGetXVelocity(ev)
+                    } else {
+                        velocity.release()
+                        0f
+                    }
                     if (gestureMode == CommandBarGestureMode.SWALLOW_LEFT_SWIPE) {
                         gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = null
@@ -234,9 +245,17 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                         val dx = ev.rawX - downX
                         val target = originTarget
                         val threshold = minOf(pageWidth() * 0.30f, dpF(200))
+                        val commit = ev.actionMasked == MotionEvent.ACTION_UP &&
+                            HorizontalSwipeDecision.shouldCommit(
+                                travelPx = dx,
+                                velocityPxPerSec = vx,
+                                distanceThresholdPx = threshold,
+                                minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+                                flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+                            )
                         gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = null
-                        if (target != null && ev.actionMasked == MotionEvent.ACTION_UP && dx >= threshold) {
+                        if (target != null && commit) {
                             commitDismissCommandBarToOrigin(target)
                         } else {
                             cancelDismissCommandBarToOrigin(target)
@@ -271,7 +290,8 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         setPadding(dp(16), dp(12), dp(12), dp(12))
     }
     commandBarInputRow = inputRow
-    inputRow.addView(SearchIconView(this, accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+    commandBarSearchIcon = SearchIconView(this, themePalette.accentColor)
+    inputRow.addView(commandBarSearchIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
         rightMargin = dp(12)
     })
     val input = EditText(this).apply {
@@ -404,9 +424,8 @@ internal fun MainActivity.applyCommandBarTheme() {
         intArrayOf(palette.commandBarTop, palette.commandBarBottom)
     )
     commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
-    if (uiReady) {
-        commandBarInputRow.background = null
-    }
+    commandBarInputRow.background = null
+    commandBarSearchIcon.tintColor = palette.accentColor
 }
 
 internal fun MainActivity.showCommandBar(autoFocus: Boolean) {

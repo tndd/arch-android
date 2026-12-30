@@ -16,6 +16,10 @@ internal data class ThemePalette(
     val tileSelectedBg: Int,
     val tileBorder: Int,
     val tileSelectedBorder: Int,
+    val rowSwipeSurface: Int,
+    val dividerLine: Int,
+    val snackbarBg: Int,
+    val snackbarBorder: Int,
     val accentColor: Int,
     val progressBarColor: Int
 )
@@ -32,8 +36,13 @@ internal object ThemePaletteFactory {
     private const val BASE_COMMAND_BORDER = 0xFF34395E.toInt()
     private const val BASE_TILE = 0xFF363C5F.toInt()
     private const val BASE_TILE_SEL = 0xFF474E78.toInt()
+    private const val BASE_ROW_FACE = 0xFF1E2243.toInt()
+    private const val BASE_LINE = 0xFF454A6E.toInt()
     private const val BASE_MUTED = 0xFFA3A8C2.toInt()
     private const val WHITE = 0xFFFFFFFF.toInt()
+    const val DEFAULT_SPACE_COLOR = 0xFF5B8CFF.toInt()
+
+    val DEFAULT: ThemePalette = fromSpaceColor(DEFAULT_SPACE_COLOR)
 
     fun fromSpaceColor(spaceColor: Int): ThemePalette {
         val sidebarTop = blendArgb(BASE_SIDEBAR_TOP, spaceColor, 0.16f)
@@ -47,6 +56,10 @@ internal object ThemePaletteFactory {
         val tileBg = blendArgb(BASE_TILE, spaceColor, 0.10f)
         val tileSelectedBg = blendArgb(BASE_TILE_SEL, spaceColor, 0.22f)
         val tileBorder = withAlpha(blendArgb(BASE_MUTED, spaceColor, 0.22f), 0x33)
+        val rowSwipeSurface = blendArgb(BASE_ROW_FACE, spaceColor, 0.11f)
+        val dividerLine = withAlpha(blendArgb(BASE_LINE, spaceColor, 0.18f), 0xC8)
+        val snackbarBg = blendArgb(BASE_COMMAND_CARD, spaceColor, 0.08f)
+        val snackbarBorder = withAlpha(blendArgb(BASE_MUTED, spaceColor, 0.25f), 0x55)
         val accentColor = ensureMinContrast(spaceColor, commandBarCard, minRatio = 4.0)
         val tileSelectedBorder = accentColor
         val progressBarColor = accentColor
@@ -64,6 +77,10 @@ internal object ThemePaletteFactory {
             tileSelectedBg = tileSelectedBg,
             tileBorder = tileBorder,
             tileSelectedBorder = tileSelectedBorder,
+            rowSwipeSurface = rowSwipeSurface,
+            dividerLine = dividerLine,
+            snackbarBg = snackbarBg,
+            snackbarBorder = snackbarBorder,
             accentColor = accentColor,
             progressBarColor = progressBarColor
         )

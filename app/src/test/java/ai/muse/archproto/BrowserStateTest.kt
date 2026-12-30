@@ -578,4 +578,79 @@ class BrowserStateTest {
         val restored = BrowserState.fromJson(state.toJson())!!
         assertFalse(restored.rightEdgeForwardGesture)
     }
+
+    @Test
+    fun moveTabToFavorite_supportsInsertIndexAndPreventsDuplicates() {
+        val state = BrowserState.seedForTest()
+        val tab = state.currentSpace().tabs.first { it.url == "https://www.moonofalabama.org/" }
+        val moved = state.moveTabToFavorite(tab, "Moon", insertIndex = 1)
+        assertNotNull(moved)
+        assertEquals(tab.id, moved!!.tabId)
+        assertEquals("https://www.moonofalabama.org/", state.favorites[1].url)
+        assertFalse(tab in state.currentSpace().tabs)
+
+        // Subpath on a host already covered by a root favorite must not create a duplicate tile.
+        val ytSubTab = TabData(state.newId(), "https://m.youtube.com/watch?v=abc", "Video")
+        state.currentSpace().tabs += ytSubTab
+        assertNull(state.moveTabToFavorite(ytSubTab, "Video"))
+        assertTrue(ytSubTab in state.currentSpace().tabs)
+    }
+
+    @Test
+    fun moveFavoriteToTab_preservesTabIdAcrossFlowShelfAndFolder() {
+        val state = BrowserState.seedForTest()
+        val fav = state.favorites.first { it.url == "https://claude.ai/" }
+        fav.currentUrl = "https://claude.ai/chat/42"
+        fav.currentTitle = "Chat 42"
+        state.activeFavoriteTabId = fav.tabId
+
+        val flowMove = state.moveFavoriteToTab(fav, pinned = false, activateInSpace = true)
+        assertNotNull(flowMove)
+        assertEquals(fav.tabId, flowMove!!.tab.id)
+        assertEquals("https://claude.ai/chat/42", flowMove.tab.url)
+        assertEquals("Chat 42", flowMove.tab.title)
+        assertNull(flowMove.obsoleteWebViewTabId)
+        assertTrue(flowMove.shouldDisplayTab)
+        assertEquals(-1L, state.activeFavoriteTabId)
+        assertEquals(fav.tabId, state.currentSpace().activeTabId)
+        assertFalse(fav in state.favorites)
+
+        val gemini = state.favorites.first { it.url == "https://gemini.google.com/" }
+        val shelfMove = state.moveFavoriteToTab(gemini, pinned = true, insertIndex = 0)
+        assertNotNull(shelfMove)
+        assertEquals(gemini.tabId, shelfMove!!.tab.id)
+        assertTrue(shelfMove.tab.pinned)
+        assertEquals("https://gemini.google.com/", shelfMove.tab.pinnedUrl)
+        assertFalse(shelfMove.shouldDisplayTab)
+        assertEquals(gemini.tabId, state.currentSpace().tabs.first { it.pinned && it.folderId == null }.id)
+    }
+
+    @Test
+    fun removeAndRestoreBackgroundSpaceTab_keepsActiveFavoriteUntouched() {
+        val state = BrowserState.seedForTest()
+        val fav = state.favorites.first()
+        state.activeFavoriteTabId = fav.tabId
+        val sp = state.currentSpace()
+        val bgActiveTab = sp.activeTab()!!
+
+        val removed = state.removeTabFromSpace(sp, bgActiveTab)
+        assertNotNull(removed)
+        assertTrue(removed!!.wasActiveInSpace)
+        assertFalse(removed.wasDisplayed)
+        assertNull(removed.nextDisplayedTab)
+        assertEquals(fav.tabId, state.activeFavoriteTabId)
+        assertEquals(fav.tabId, state.activeDisplayTabId())
+
+        val shouldSwitch = state.restoreTabToSpace(
+            space = sp,
+            tab = bgActiveTab,
+            originalIndex = removed.originalIndex,
+            wasActiveInSpace = removed.wasActiveInSpace,
+            wasDisplayed = removed.wasDisplayed,
+            fallbackNewTab = removed.fallbackNewTab
+        )
+        assertFalse(shouldSwitch)
+        assertEquals(fav.tabId, state.activeFavoriteTabId)
+        assertEquals(bgActiveTab.id, sp.activeTabId)
+    }
 }

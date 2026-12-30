@@ -48,69 +48,11 @@ internal fun MainActivity.sheetHandleView(): View = FrameLayout(this).apply {
 }
 
 internal fun MainActivity.dismissActiveSheet() {
-    val overlay = activeSheetOverlay ?: return
-    val card = activeSheetCard
-    val centered = activeSheetIsCentered
-    activeSheetOverlay = null
-    activeSheetCard = null
-    activeSheetIsCentered = false
-    // Release touch interception immediately so taps during the 150-180ms fade-out are never swallowed.
-    overlay.isClickable = false
-    overlay.setOnClickListener(null)
-    card?.setOnTouchListener(null)
-    hideKeyboard()
-    overlay.animate().alpha(0f).setDuration(150).start()
-    if (card != null) {
-        if (centered) {
-            card.animate().scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(150)
-                .withEndAction { root.removeView(overlay) }
-                .start()
-        } else {
-            val h = card.height.toFloat().coerceAtLeast(dpF(260))
-            card.animate().translationY(h).setDuration(180)
-                .withEndAction { root.removeView(overlay) }
-                .start()
-        }
-    } else {
-        root.removeView(overlay)
-    }
+    sheetPresenter?.dismiss()
 }
 
 internal fun MainActivity.showCenterPopup(content: View) {
-    dismissActiveSheet()
-    val overlay = FrameLayout(this).apply {
-        setBackgroundColor(Color.argb(0xA6, 8, 9, 22))
-        elevation = dpF(28)
-        alpha = 0f
-        setPadding(0, lastTopInset, 0, maxOf(lastBottomInset, lastImeInset))
-        setOnClickListener { dismissActiveSheet() }
-    }
-    val card = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = centerPopupCardBackground()
-        elevation = dpF(18)
-        setPadding(dp(22), dp(20), dp(22), dp(18))
-        setOnTouchListener { _, _ -> true }
-        alpha = 0f
-        scaleX = 0.92f
-        scaleY = 0.92f
-    }
-    card.addView(content)
-
-    overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
-        gravity = Gravity.CENTER
-        leftMargin = dp(28)
-        rightMargin = dp(28)
-    })
-    root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-    activeSheetOverlay = overlay
-    activeSheetCard = card
-    activeSheetIsCentered = true
-
-    overlay.animate().alpha(1f).setDuration(170).start()
-    card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
-        .setInterpolator(DecelerateInterpolator())
-        .start()
+    sheetPresenter?.showCenterPopup(content)
 }
 
 internal fun MainActivity.showDarkCenterInputDialog(
@@ -318,39 +260,7 @@ internal fun MainActivity.showFolderConfigDialog(
 }
 
 internal fun MainActivity.showBottomSheet(content: View) {
-    dismissActiveSheet()
-    activeSheetIsCentered = false
-    val overlay = FrameLayout(this).apply {
-        setBackgroundColor(Color.argb(0x99, 8, 9, 22))
-        elevation = dpF(28)
-        alpha = 0f
-        setOnClickListener { dismissActiveSheet() }
-    }
-    val card = BottomSheetCardLayout(this).apply {
-        background = sheetCardBackground()
-        setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(lastBottomInset, lastImeInset))
-        onDismiss = { dismissActiveSheet() }
-    }
-    val handle = sheetHandleView()
-    card.handleArea = handle
-    card.addView(handle)
-    card.addView(content)
-
-    overlay.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
-        gravity = Gravity.BOTTOM
-    })
-    root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-    activeSheetOverlay = overlay
-    activeSheetCard = card
-
-    card.translationY = dpF(360)
-    overlay.animate().alpha(1f).setDuration(180).start()
-    card.post {
-        card.translationY = card.height.toFloat().coerceAtLeast(dpF(220))
-        card.animate().translationY(0f).setDuration(220)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-    }
+    sheetPresenter?.showBottomSheet(content)
 }
 
 internal fun MainActivity.showDarkDialog(
@@ -462,7 +372,7 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         textSize = 15f
         setTextColor(textMain)
         setHintTextColor(muted)
-        background = rounded(tile, 11)
+        background = rounded(themePalette.tileBg, 11)
         setPadding(dp(14), dp(11), dp(14), dp(11))
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }

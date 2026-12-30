@@ -181,15 +181,23 @@ internal class PencilIconView(
 
 internal class SearchIconView(
     context: Context,
-    tint: Int
+    initialTint: Int
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tint
+        color = initialTint
         style = Paint.Style.STROKE
         strokeWidth = 1.8f * resources.displayMetrics.density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    var tintColor: Int = initialTint
+        set(value) {
+            if (field != value) {
+                field = value
+                paint.color = value
+                invalidate()
+            }
+        }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

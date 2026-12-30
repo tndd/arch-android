@@ -135,7 +135,7 @@ internal fun MainActivity.swipeActionButton(
     return box
 }
 
-internal fun MainActivity.rowOpaqueSwipeColor(): Int = blendColors(sbBg2, space.color, 0.11f)
+internal fun MainActivity.rowOpaqueSwipeColor(): Int = themePalette.rowSwipeSurface
 
 internal fun MainActivity.resolveFaceTab(face: View): TabData? =
     (face.tag as? TabData)
@@ -165,7 +165,7 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
     }
     val active = isFaceActiveTab(face)
     face.background = when {
-        active -> rounded(tileSel, 10)
+        active -> rounded(themePalette.tileSelectedBg, 10)
         visible -> rounded(rowOpaqueSwipeColor(), 10)
         else -> null
     }

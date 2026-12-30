@@ -225,9 +225,16 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         page.translationX = (-w + dx).coerceIn(-w, 0f)
     }
 
-    fun finishDrag(dx: Float) {
+    fun finishDrag(dx: Float, vx: Float = 0f) {
         val threshold = minOf(pageWidth() * 0.35f, activity.dpF(260))
-        if (dx >= threshold) {
+        val commit = HorizontalSwipeDecision.shouldCommit(
+            travelPx = dx,
+            velocityPxPerSec = vx,
+            distanceThresholdPx = threshold,
+            minFlingDistancePx = activity.dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+            flingVelocityPxPerSec = activity.dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+        )
+        if (commit) {
             isOpen = true
             page.animate().translationX(0f).setDuration(160).start()
         } else {
@@ -255,15 +262,18 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         var downRawX = 0f
         var downRawY = 0f
         var swipeMode = HistoryDismissMode.UNDECIDED
+        val velocity = HorizontalSwipeTracker()
         fun handle(ev: MotionEvent): Boolean {
             return when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
                     swipeMode = HistoryDismissMode.UNDECIDED
+                    velocity.begin(ev)
                     consumeDown
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
+                    velocity.release()
                     val wasDismissing = swipeMode == HistoryDismissMode.DISMISSING
                     if (wasDismissing) {
                         page.animate().translationX(0f).setDuration(150).start()
@@ -272,6 +282,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     wasDismissing || consumeDown
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    velocity.track(ev)
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     when (swipeMode) {
@@ -299,12 +310,25 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val vx = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        velocity.finishAndGetXVelocity(ev)
+                    } else {
+                        velocity.release()
+                        0f
+                    }
                     val wasDismissing = swipeMode == HistoryDismissMode.DISMISSING
                     swipeMode = HistoryDismissMode.UNDECIDED
                     if (wasDismissing) {
                         val dx = if (ev.actionMasked == MotionEvent.ACTION_UP) ev.rawX - downRawX else 0f
                         val threshold = minOf(pageWidth() * 0.25f, activity.dpF(90))
-                        if (-dx >= threshold) {
+                        val commit = HorizontalSwipeDecision.shouldCommit(
+                            travelPx = -dx,
+                            velocityPxPerSec = -vx,
+                            distanceThresholdPx = threshold,
+                            minFlingDistancePx = activity.dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+                            flingVelocityPxPerSec = activity.dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+                        )
+                        if (commit) {
                             slideOut()
                         } else {
                             page.animate().translationX(0f).setDuration(150).start()
@@ -509,8 +533,8 @@ internal fun MainActivity.applyHistoryDrag(dx: Float) {
     if (uiReady) historyController.applyDrag(dx)
 }
 
-internal fun MainActivity.finishHistoryDrag(dx: Float) {
-    if (uiReady) historyController.finishDrag(dx)
+internal fun MainActivity.finishHistoryDrag(dx: Float, vx: Float = 0f) {
+    if (uiReady) historyController.finishDrag(dx, vx)
 }
 
 internal fun MainActivity.slideHistoryOut() {

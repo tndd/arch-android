@@ -281,6 +281,9 @@ internal class WebViewPoolManager(
                 if (activity.uiReady) {
                     activity.navGestureController.captureCurrentPage(tabId, view)
                 }
+                // メインフレーム送信前にドメイン別の倍率・PC版UAを反映し、初回リクエストから正しいUAで取得する。
+                activity.applyTextZoomForWebView(view, targetUrl)
+                activity.applyDesktopModeForWebView(view, targetUrl)
             }
             return activity.handleExternalScheme(targetUrl)
         }
@@ -561,19 +564,23 @@ internal class WebViewPoolManager(
         }
     }
 
+    /**
+     * WebView の破棄に伴う全リソース（メディア状態・document-start スクリプト・
+     * 履歴抑制フラグ・遷移スナップショット）を漏れなく解放する単一経路。
+     */
     private fun disposeWebView(tabId: Long, wv: WebView, clearNavSnapshots: Boolean) {
         if (clearNavSnapshots && activity.uiReady) {
             activity.navGestureController.clearTab(tabId)
         }
         pipMedia.onWebViewDisposed(tabId, wv)
-        mediaDocStartScripts.remove(tabId)?.remove()
-        suppressHistoryTabs.remove(tabId)
-        container.removeView(wv)
         try {
-            wv.onPause()
-            wv.destroy()
+            mediaDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
+        suppressHistoryTabs.remove(tabId)
+        container.removeView(wv)
+        try { wv.onPause() } catch (_: Exception) {}
+        try { wv.destroy() } catch (_: Exception) {}
     }
 
     private fun evictOld(keepId: Long) {
@@ -594,7 +601,7 @@ internal class WebViewPoolManager(
             if (activity.uiReady) {
                 activity.navGestureController.clearTab(tabId)
             }
-            mediaDocStartScripts.remove(tabId)?.remove()
+            try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             suppressHistoryTabs.remove(tabId)
             if (pipMedia.activeMediaTabId == tabId) {
                 pipMedia.stopBackgroundMedia()
@@ -611,6 +618,7 @@ internal class WebViewPoolManager(
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)
+            try { wv.onPause() } catch (_: Exception) {}
             try { wv.destroy() } catch (_: Exception) {}
         }
         pool.clear()

@@ -85,11 +85,7 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
             if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
         }
         fav != null && zone != null -> {
-            destroyTabWebView(fav.tabId)
-            if (state.activeFavoriteTabId == fav.tabId) state.activeFavoriteTabId = -1L
-            state.favorites.remove(fav)
-            saveState()
-            addTabWithUrl(fav.effectiveUrl, fav.displayTitle)
+            executeTileToFlow(fav)
         }
 
         else -> Unit
@@ -97,13 +93,12 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
 }
 
 private fun MainActivity.executeTabToFav(tab: TabData, favTargetIdx: Int?) {
-    if (state.favorites.none { it.url == tab.url }) {
-        val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
-        val entry = FavoriteData(tab.title.ifBlank { host }, tab.url, tabId = state.newId())
-        val pos = (favTargetIdx ?: state.favorites.size).coerceIn(0, state.favorites.size)
-        state.favorites.add(pos, entry)
+    val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
+    val name = tab.customTitle?.takeIf { it.isNotBlank() } ?: tab.title.ifBlank { host }
+    if (state.moveTabToFavorite(tab, name, insertIndex = favTargetIdx) != null) {
+        saveState()
+        syncActiveTabPipState(forceReportMedia = false)
     }
-    saveState()
     refreshSidebarDynamic()
 }
 
@@ -301,88 +296,48 @@ private fun MainActivity.executeTileReorder(fav: FavoriteData, targetIndex: Int)
     refreshSidebarDynamic()
 }
 
-private fun MainActivity.executeTileToFolder(fav: FavoriteData, folder: FolderData) {
-    val sp = space
-    val existing = sp.tabs.firstOrNull { it.url == fav.url }
-    if (existing != null) {
-        sp.tabs.remove(existing)
-        existing.pinned = folder.pinned
-        existing.folderId = folder.id
-        if (folder.pinned) {
-            if (existing.pinnedUrl.isNullOrBlank() && !isNewTabUrl(existing.url)) existing.pinnedUrl = existing.url
-        } else {
-            existing.pinnedUrl = null
-        }
-        sp.tabs += existing
-    } else {
-        val tab = TabData(
-            state.newId(),
-            fav.url,
-            fav.name,
-            pinned = folder.pinned,
-            folderId = folder.id,
-            pinnedUrl = if (folder.pinned) fav.url else null,
-            pinnedTitle = if (folder.pinned) fav.name else null
-        )
-        sp.tabs += tab
-        if (sp.activeTab() == null) sp.activeTabId = tab.id
-    }
-    destroyTabWebView(fav.tabId)
-    if (state.activeFavoriteTabId == fav.tabId) {
-        state.activeFavoriteTabId = -1L
-        sp.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
-    }
-    state.favorites.remove(fav)
+private fun MainActivity.executeTileToFlow(fav: FavoriteData) {
+    val result = state.moveFavoriteToTab(
+        fav = fav,
+        pinned = false,
+        folderId = null,
+        activateInSpace = true
+    ) ?: return
+    result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
+    showTabWebView(result.tab, quietInitialLoad = false)
     saveState()
+    refreshSidebarDynamic()
+    closeSidebar()
+    animatePageFade()
+}
+
+private fun MainActivity.executeTileToFolder(fav: FavoriteData, folder: FolderData) {
+    val result = state.moveFavoriteToTab(
+        fav = fav,
+        pinned = folder.pinned,
+        folderId = folder.id
+    ) ?: return
+    result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
+    if (result.shouldDisplayTab) {
+        showTabWebView(result.tab, quietInitialLoad = true)
+    }
+    saveState()
+    syncActiveTabPipState(forceReportMedia = false)
     refreshSidebarDynamic()
 }
 
 private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int? = null) {
-    val sp = space
-    val existing = sp.tabs.firstOrNull { it.url == fav.url }
-    val wasActiveFav = state.activeFavoriteTabId == fav.tabId
-    when {
-        existing != null -> {
-            existing.pinTo(null)
-            destroyTabWebView(fav.tabId)
-            if (wasActiveFav) {
-                state.activeFavoriteTabId = -1L
-                sp.activeTabId = existing.id
-                showTabWebView(existing, quietInitialLoad = true)
-            }
-            state.favorites.remove(fav)
-            if (insertIndex != null) {
-                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != existing.id }
-                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id != existing.id }.toMutableList()
-                unfiledPinned.add(insertIndex.coerceIn(0, unfiledPinned.size), existing)
-                val rest = sp.tabs.filter { !it.pinned }
-                sp.tabs.clear()
-                sp.tabs.addAll(pinnedFolderTabs)
-                sp.tabs.addAll(unfiledPinned)
-                sp.tabs.addAll(rest)
-            }
-        }
-        else -> {
-            val tab = TabData(state.newId(), fav.url, fav.name, pinned = true, pinnedUrl = fav.url, pinnedTitle = fav.name)
-            val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null }
-            val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null }.toMutableList()
-            val pos = (insertIndex ?: unfiledPinned.size).coerceIn(0, unfiledPinned.size)
-            unfiledPinned.add(pos, tab)
-            val rest = sp.tabs.filter { !it.pinned }
-            sp.tabs.clear()
-            sp.tabs.addAll(pinnedFolderTabs)
-            sp.tabs.addAll(unfiledPinned)
-            sp.tabs.addAll(rest)
-            if (sp.activeTab() == null) sp.activeTabId = tab.id
-            destroyTabWebView(fav.tabId)
-            if (wasActiveFav) {
-                state.activeFavoriteTabId = -1L
-                sp.activeTabId = tab.id
-                showTabWebView(tab, quietInitialLoad = true)
-            }
-            state.favorites.remove(fav)
-        }
+    val result = state.moveFavoriteToTab(
+        fav = fav,
+        pinned = true,
+        folderId = null,
+        insertIndex = insertIndex
+    ) ?: return
+    result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
+    if (result.shouldDisplayTab) {
+        showTabWebView(result.tab, quietInitialLoad = true)
     }
     saveState()
+    syncActiveTabPipState(forceReportMedia = false)
     refreshSidebarDynamic()
 }

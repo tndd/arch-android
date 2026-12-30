@@ -18,9 +18,10 @@ import android.widget.TextView
 
 internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -> Unit) {
     crashReportShown = true
+    val palette = ThemePaletteFactory.DEFAULT
     val page = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(sbBg)
+        setBackgroundColor(palette.sidebarTop)
         setPadding(dp(16), dp(16), dp(16), dp(16))
     }
     page.addView(TextView(this).apply {
@@ -43,7 +44,7 @@ internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -
         setTextColor(Color.WHITE)
         textSize = 15f
         gravity = Gravity.CENTER
-        background = rounded(accent, 22)
+        background = rounded(palette.accentColor, 22)
         setPadding(0, dp(12), 0, dp(12))
         setOnClickListener {
             try {
@@ -108,12 +109,6 @@ internal fun MainActivity.setupEdgeToEdge() {
         }
         sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
         overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
-        if (activeSheetIsCentered) {
-            activeSheetOverlay?.setPadding(0, topInset, 0, maxOf(bottomInset, imeInset))
-        } else {
-            activeSheetOverlay?.setPadding(0, 0, 0, 0)
-            activeSheetCard?.setPadding(dp(20), dp(4), dp(20), dp(18) + maxOf(bottomInset, imeInset))
-        }
         insets
     }
 }
@@ -208,6 +203,9 @@ internal fun MainActivity.applyTwoPaneLayout() {
                 commandBarOverlay.layoutParams = lp
             }
         }
+    }
+    if (uiReady) {
+        findInPageController.applyTwoPaneOffset(contentLeft)
     }
     sidebar.animate().cancel()
     if (active) {

@@ -17,9 +17,54 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+
+/** アートワーク画像の安全な読み込み（バイト上限・ダウンサンプリング計算）を担う純粋ヘルパー。 */
+internal object ArtworkDecoder {
+    const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+    const val MAX_ARTWORK_DIM_PX = 512
+
+    fun readBoundedBytes(input: InputStream, maxBytes: Int = MAX_ARTWORK_BYTES): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    fun computeInSampleSize(width: Int, height: Int, maxDimPx: Int = MAX_ARTWORK_DIM_PX): Int {
+        if (width <= 0 || height <= 0 || maxDimPx <= 0) return 1
+        var sample = 1
+        while ((width / sample) > maxDimPx * 2 || (height / sample) > maxDimPx * 2) {
+            sample *= 2
+        }
+        if ((width / sample) > maxDimPx || (height / sample) > maxDimPx) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    fun decodeBounded(input: InputStream): Bitmap? {
+        val bytes = readBoundedBytes(input) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+}
 
 /**
  * Foreground service hosting a platform [MediaSession],
@@ -156,7 +201,7 @@ class MediaPlaybackService : Service() {
                     setRequestProperty("User-Agent", "Mozilla/5.0")
                 }
                 if (conn.responseCode in 200..299) {
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    conn.inputStream.use { ArtworkDecoder.decodeBounded(it) }
                 } else null
             } catch (_: Exception) {
                 null

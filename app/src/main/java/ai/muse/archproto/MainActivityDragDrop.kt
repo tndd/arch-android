@@ -47,6 +47,7 @@ private fun MainActivity.gridTileWidth(rowW: Int): Int =
     if (favBox.width > 0) (favBox.width - dp(11)) / 2 else (rowW - dp(11)) / 2
 
 internal fun MainActivity.buildMorphGhostForTab(tab: TabData, rowW: Int): MorphGhost {
+    val palette = themePalette
     val isActive = space.activeTab()?.id == tab.id
     val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
     val asFav = FavoriteData(tab.title.ifBlank { host }, tab.url)
@@ -54,18 +55,19 @@ internal fun MainActivity.buildMorphGhostForTab(tab: TabData, rowW: Int): MorphG
         this,
         rowW, tabRowH, gridTileWidth(rowW), dp(64),
         tabRowFace(tab), tileFace(asFav),
-        if (isActive) tileSel else rowFace, tile
+        if (isActive) palette.tileSelectedBg else palette.rowSwipeSurface, palette.tileBg
     )
 }
 
 private fun MainActivity.buildMorphGhostForFav(fav: FavoriteData, tileW: Int, tileH: Int): MorphGhost {
+    val palette = themePalette
     val rowW = if (tabRecycler.width > 0) tabRecycler.width else tileW * 2 + dp(11)
     val asTab = TabData(0L, fav.url, fav.name)
     return MorphGhost(
         this,
         rowW, tabRowH, tileW, tileH,
         tabRowFace(asTab), tileFace(fav),
-        rowFace, tile
+        palette.rowSwipeSurface, palette.tileBg
     )
 }
 
@@ -164,11 +166,12 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     drag.dragGrabFracX = ((downRawX - loc[0]) / w).coerceIn(0f, 1f)
     drag.dragGrabFracY = ((downRawY - loc[1]) / h).coerceIn(0f, 1f)
     val pillFace = buildFolderPillFace(folder, showCount = true)
+    val ghostColor = ThemePaletteFactory.withAlpha(themePalette.rowSwipeSurface, 0xCC)
     val ghost = MorphGhost(
         this,
         w, h, w, h,
         pillFace, View(this),
-        ThemePaletteFactory.withAlpha(rowFace, 0xCC), ThemePaletteFactory.withAlpha(rowFace, 0xCC)
+        ghostColor, ghostColor
     )
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(w, h))
@@ -414,6 +417,7 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
     clearDragHighlight()
     drag.dragZone = zone
     if (zone == null) return
+    val palette = themePalette
     when (zone.kind) {
         DropZoneKind.FAV, DropZoneKind.TILE -> Unit
         DropZoneKind.FOLDER -> {
@@ -421,7 +425,7 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
             val hasChildren = !drag.targetFolderChildRects[folder.id].isNullOrEmpty()
             if (hasChildren) return
             val header = zone.view ?: return
-            header.background = rounded(tileSel, 10)
+            header.background = rounded(palette.tileSelectedBg, 10)
             drag.dragHighlightRestore = { header.background = null }
         }
         DropZoneKind.LIST -> {
@@ -431,8 +435,12 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
                 drag.flowSlotViews.isEmpty() && !drag.flowHasFolders
             }
             if (isEmptyList) {
-                tabScrollWrap.background =
-                    rounded(Color.argb(0x20, 0x5B, 0x8C, 0xFF), 12, accent, 2)
+                tabScrollWrap.background = rounded(
+                    ThemePaletteFactory.withAlpha(palette.accentColor, 0x20),
+                    12,
+                    palette.accentColor,
+                    2
+                )
                 drag.dragHighlightRestore = { tabScrollWrap.background = null }
             }
         }
@@ -443,7 +451,7 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
                 drag.shelfSlotViews.isEmpty() && !drag.shelfHasFolders
             }
             if (isEmptyShelf) {
-                pinnedBox.background = rounded(tileSel, 10, accent, 2)
+                pinnedBox.background = rounded(palette.tileSelectedBg, 10, palette.accentColor, 2)
                 drag.dragHighlightRestore = { pinnedBox.background = null }
             }
         }

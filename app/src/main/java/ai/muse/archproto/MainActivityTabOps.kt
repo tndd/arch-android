@@ -274,12 +274,9 @@ internal fun MainActivity.addTabWithUrl(url: String, title: String) {
  *  with a short floating Undo snackbar in case of an accidental tap. */
 internal fun MainActivity.closeTab(tab: TabData) {
     val sp = space
-    val idx = sp.tabs.indexOf(tab)
-    if (idx < 0) return
-    val wasActive = sp.activeTab()?.id == tab.id
-    val fallbackNewTab = removeTab(tab)
+    val result = removeTab(tab) ?: return
     showUndoSnackbar("「${tab.displayTitle}」を閉じました") {
-        restoreRemovedTab(sp, tab, idx, wasActive, fallbackNewTab)
+        restoreRemovedTab(sp, tab, result)
     }
 }
 
@@ -287,75 +284,50 @@ internal fun MainActivity.closeTab(tab: TabData) {
  *  is kept on the history page, from which it can be reopened. */
 internal fun MainActivity.archiveTab(tab: TabData) {
     val sp = space
-    val idx = sp.tabs.indexOf(tab)
-    if (idx < 0) return
-    val wasActive = sp.activeTab()?.id == tab.id
     val ts = System.currentTimeMillis()
+    val result = removeTab(tab) ?: return
     state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts)
-    val fallbackNewTab = removeTab(tab)
+    saveState()
     showUndoSnackbar("「${tab.displayTitle}」をアーカイブしました") {
         state.archive.removeAll { it.url == tab.url && it.time == ts }
-        restoreRemovedTab(sp, tab, idx, wasActive, fallbackNewTab)
+        restoreRemovedTab(sp, tab, result)
     }
 }
 
 internal fun MainActivity.restoreRemovedTab(
     sp: SpaceData,
     tab: TabData,
-    originalIdx: Int,
-    wasActive: Boolean,
-    fallbackNewTab: TabData?
+    removed: BrowserState.RemoveTabResult
 ) {
-    if (fallbackNewTab != null && isNewTabUrl(fallbackNewTab.url)) {
-        sp.tabs.remove(fallbackNewTab)
-        destroyTabWebView(fallbackNewTab.id)
+    val fallback = removed.fallbackNewTab
+    if (fallback != null && isNewTabUrl(fallback.url)) {
+        destroyTabWebView(fallback.id)
     }
-    if (sp.tabs.none { it.id == tab.id }) {
-        // Ensure folder link is still valid if the folder was deleted or moved before undo.
-        val fid = tab.folderId
-        if (fid != null) {
-            val folder = sp.folders.firstOrNull { it.id == fid }
-            if (folder == null || folder.pinned != tab.pinned) {
-                tab.folderId = null
-            }
-        }
-        sp.tabs.add(originalIdx.coerceIn(0, sp.tabs.size), tab)
-    }
-    if (wasActive) {
-        sp.activeTabId = tab.id
-        if (state.currentSpaceId == sp.id) {
-            showTabWebView(tab, quietInitialLoad = false)
-        }
+    val shouldShow = state.restoreTabToSpace(
+        space = sp,
+        tab = tab,
+        originalIndex = removed.originalIndex,
+        wasActiveInSpace = removed.wasActiveInSpace,
+        wasDisplayed = removed.wasDisplayed,
+        fallbackNewTab = fallback
+    )
+    if (shouldShow) {
+        showTabWebView(tab, quietInitialLoad = false)
     }
     saveState()
     refreshSidebarDynamic()
 }
 
-internal fun MainActivity.removeTab(tab: TabData): TabData? {
+internal fun MainActivity.removeTab(tab: TabData): BrowserState.RemoveTabResult? {
     val sp = space
-    val idx = sp.tabs.indexOf(tab)
-    if (idx < 0) return null
-    val wasActive = sp.activeTab()?.id == tab.id
-    sp.tabs.removeAt(idx)
+    val result = state.removeTabFromSpace(sp, tab) ?: return null
     destroyTabWebView(tab.id)
-    var createdFallback: TabData? = null
-    when {
-        sp.tabs.isEmpty() -> {
-            val fresh = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
-            sp.tabs += fresh
-            sp.activeTabId = fresh.id
-            createdFallback = fresh
-            showTabWebView(fresh, quietInitialLoad = true)
-        }
-        wasActive -> {
-            val next = sp.tabs[minOf(idx, sp.tabs.lastIndex)]
-            sp.activeTabId = next.id
-            showTabWebView(next, quietInitialLoad = true)
-        }
+    result.nextDisplayedTab?.let { next ->
+        showTabWebView(next, quietInitialLoad = true)
     }
     saveState()
     refreshSidebarDynamic()
-    return createdFallback
+    return result
 }
 
 internal fun MainActivity.clearUnpinnedTabs() {
