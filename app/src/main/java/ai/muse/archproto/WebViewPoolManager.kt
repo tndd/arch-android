@@ -135,12 +135,9 @@ internal class WebViewPoolManager(
     private fun setTabLoading(tabId: Long, loading: Boolean) {
         val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
         if (!changed) return
-        if (!activity.uiReady || !activity.sidebarOpen || activity.sidebarInteractionBusy || activity.openSwipeView != null) {
-            activity.sidebarDirty = true
-            return
-        }
-        activity.rebuildPinned()
-        activity.rebuildTabList()
+        // サイドバー操作・ドラッグ・スワイプ中のビューツリー破棄を避けるため、
+        // 読み込み完了・開始のインジケータ反映は安全に次回更新へ寄せる。
+        activity.sidebarDirty = true
     }
 
     fun canEnterPip(): Boolean = pipMedia.canEnterPip()

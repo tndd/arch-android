@@ -167,7 +167,7 @@ internal fun MainActivity.setRowSwipeLayersVisible(face: View, visible: Boolean)
     face.background = when {
         active -> rippleRounded(themePalette.tileSelectedBg, 10)
         visible -> rounded(rowOpaqueSwipeColor(), 10)
-        else -> rippleBorderless(10)
+        else -> null
     }
 }
 
@@ -185,23 +185,13 @@ internal fun MainActivity.closeSwipeRow(v: View) {
 
 internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int, vx: Float = 0f) {
     val tx = face.translationX
-    val minFling = dpF(16)
-    val flingVel = dpF(480)
+    val minFling = dpF(18)
+    val flingVel = dpF(560)
     face.animate().cancel()
-    val openRight = HorizontalSwipeDecision.shouldCommit(
-        travelPx = tx,
-        velocityPxPerSec = vx,
-        distanceThresholdPx = revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO,
-        minFlingDistancePx = minFling,
-        flingVelocityPxPerSec = flingVel
-    )
-    val openLeft = HorizontalSwipeDecision.shouldCommit(
-        travelPx = -tx,
-        velocityPxPerSec = -vx,
-        distanceThresholdPx = archiveW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO,
-        minFlingDistancePx = minFling,
-        flingVelocityPxPerSec = flingVel
-    )
+    val openRight = tx > revealW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO ||
+        (tx >= minFling && vx >= flingVel)
+    val openLeft = tx < -archiveW * MainActivity.SWIPE_SNAP_THRESHOLD_RATIO ||
+        (-tx >= minFling && -vx >= flingVel)
     when {
         openRight -> {
             face.animate().translationX(revealW.toFloat())

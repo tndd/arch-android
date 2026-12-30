@@ -209,6 +209,9 @@ internal fun MainActivity.syncSystemBarAppearance(animate: Boolean = true) {
 }
 
 private fun MainActivity.applySystemBarIconContrast(lightStatusBar: Boolean, lightNavBar: Boolean) {
+    if (lastLightStatusBar == lightStatusBar && lastLightNavBar == lightNavBar) return
+    lastLightStatusBar = lightStatusBar
+    lastLightNavBar = lightNavBar
     if (Build.VERSION.SDK_INT >= 30) {
         var appearance = 0
         if (lightStatusBar) appearance = appearance or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS

@@ -242,7 +242,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
-        face.background = if (isActive) activity.rippleRounded(activity.themePalette.tileSelectedBg, 10) else activity.rippleBorderless(10)
+        face.background = if (isActive) activity.rippleRounded(activity.themePalette.tileSelectedBg, 10) else null
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor
         val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams

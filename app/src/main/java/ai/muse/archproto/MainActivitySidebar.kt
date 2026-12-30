@@ -287,10 +287,9 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     divider.addView(sidebarDividerLine)
     divider.addView(TextView(this).apply {
         text = "すべて閉じる"
-        textSize = 13f
+        textSize = 13.5f
         setTextColor(muted)
-        background = rippleBorderless(8)
-        setPadding(dp(10), dp(4), dp(6), dp(4))
+        setPadding(dp(10), 0, 0, 0)
         setOnClickListener { clearUnpinnedTabs() }
     })
     spaceContentBox.addView(divider)
@@ -409,7 +408,7 @@ internal fun MainActivity.applySpaceThemeBackground() {
             1
         )
         root.setBackgroundColor(palette.sidebarBottom)
-        webContainer.setBackgroundColor(palette.sidebarBottom)
+        webContainer.setBackgroundColor(Color.TRANSPARENT)
         (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(palette.textMuted, palette.accentColor)
         val active = isTwoPaneActive
         sidebarPinBtn.background = if (active) {

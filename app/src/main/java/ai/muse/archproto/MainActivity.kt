@@ -124,6 +124,8 @@ class MainActivity : Activity() {
     internal var pageBottomBarColor: Int? = null
     internal var currentTopBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
     internal var currentBottomBarColor: Int = ThemePaletteFactory.DEFAULT.sidebarBottom
+    internal var lastLightStatusBar: Boolean? = null
+    internal var lastLightNavBar: Boolean? = null
     internal var barColorAnimator: android.animation.ValueAnimator? = null
     internal lateinit var pageProgressBar: View
     internal lateinit var pageStopPill: TextView
@@ -451,8 +453,6 @@ class MainActivity : Activity() {
         val initialPalette = themePalette
         root = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
 
-        webContainer = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
-        root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
         topBarBackdrop = View(this).apply {
             setBackgroundColor(initialPalette.sidebarBottom)
         }
@@ -461,6 +461,8 @@ class MainActivity : Activity() {
         }
         root.addView(topBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
         root.addView(bottomBarBackdrop, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
+        webContainer = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
         currentTopBarColor = initialPalette.sidebarBottom
         currentBottomBarColor = initialPalette.sidebarBottom
         navGestureController = NavigationGestureController(this, webContainer)
