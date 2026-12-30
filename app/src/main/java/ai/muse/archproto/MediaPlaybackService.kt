@@ -123,17 +123,18 @@ class MediaPlaybackService : Service() {
                 if (newArtUrl != currentArtworkUrl) {
                     currentArtworkUrl = newArtUrl
                     currentArtworkBitmap = null
-                    if (newArtUrl.startsWith("https://") || newArtUrl.startsWith("http://")) {
+                    if (newArtUrl.startsWith("https://", ignoreCase = true)) {
                         fetchArtworkAsync(newArtUrl)
                     }
                 }
+                val startedAsForeground = intent.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false)
                 if (currentPlaying) {
                     cancelScheduledDetach()
                     // 音声フォーカスは実際に音を出すWebViewに任せる。二重に要求すると再生が止まる。
                 } else {
                     scheduleDelayedDetach()
                 }
-                updateSessionAndNotification()
+                updateSessionAndNotification(forceStartForeground = startedAsForeground)
             }
             ACTION_PIP_AUDIO -> commandListener?.invoke("pipAudio")
             ACTION_PIP_CLOSE -> commandListener?.invoke("pipClose")
@@ -157,6 +158,10 @@ class MediaPlaybackService : Service() {
         artExecutor.shutdownNow()
         serviceRunning = false
         isForegroundActive = false
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        } catch (_: Exception) {
+        }
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -177,12 +182,9 @@ class MediaPlaybackService : Service() {
         cancelScheduledDetach()
         val r = Runnable {
             detachRunnable = null
-            if (!currentPlaying && isForegroundActive) {
-                try {
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    isForegroundActive = false
-                } catch (_: Exception) {
-                }
+            if (!currentPlaying) {
+                // 一時停止 5 分経過後は操作不能なゾンビ通知を残さず確実に停止・消去する。
+                stopSelfSafely()
             }
         }
         detachRunnable = r
@@ -192,22 +194,13 @@ class MediaPlaybackService : Service() {
     private fun fetchArtworkAsync(urlStr: String) {
         if (artExecutor.isShutdown) return
         artExecutor.execute {
-            var conn: HttpURLConnection? = null
-            val bmp = try {
-                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
-                }
-                if (conn.responseCode in 200..299) {
-                    conn.inputStream.use { ArtworkDecoder.decodeBounded(it) }
-                } else null
-            } catch (_: Exception) {
-                null
-            } finally {
-                conn?.disconnect()
-            }
+            val bytes = SafeHttpClient.getBytes(
+                urlString = urlStr,
+                maxBytes = ArtworkDecoder.MAX_ARTWORK_BYTES,
+                connectTimeoutMs = 4_000,
+                readTimeoutMs = 4_000
+            )
+            val bmp = bytes?.let { ArtworkDecoder.decodeBounded(java.io.ByteArrayInputStream(it)) }
             if (bmp != null) {
                 mainHandler.post {
                     if (currentArtworkUrl == urlStr && serviceRunning) {
@@ -243,7 +236,7 @@ class MediaPlaybackService : Service() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun updateSessionAndNotification() {
+    private fun updateSessionAndNotification(forceStartForeground: Boolean = false) {
         val session = mediaSession ?: return
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
@@ -328,7 +321,7 @@ class MediaPlaybackService : Service() {
         val notif = notifBuilder.build()
 
         try {
-            if (currentPlaying || !isForegroundActive) {
+            if (forceStartForeground || currentPlaying || !isForegroundActive) {
                 if (Build.VERSION.SDK_INT >= 29) {
                     startForeground(
                         NOTIF_ID,
@@ -343,7 +336,10 @@ class MediaPlaybackService : Service() {
                 getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
             }
         } catch (_: Exception) {
-            // Best-effort: fallback to standard notification if foreground elevation is restricted.
+            if (forceStartForeground && !isForegroundActive) {
+                stopSelfSafely()
+                return
+            }
             try {
                 getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
             } catch (_: Exception) {
@@ -372,6 +368,7 @@ class MediaPlaybackService : Service() {
         private const val EXTRA_PLAYING = "playing"
         private const val EXTRA_POSITION_MS = "positionMs"
         private const val EXTRA_DURATION_MS = "durationMs"
+        private const val EXTRA_STARTED_FOREGROUND = "startedForeground"
 
         @Volatile
         var commandListener: ((String) -> Unit)? = null
@@ -407,12 +404,14 @@ class MediaPlaybackService : Service() {
             }
             try {
                 if (playing && !serviceRunning) {
+                    intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
             } catch (_: Exception) {
                 try {
+                    intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
                     context.startForegroundService(intent)
                 } catch (_: Exception) {
                 }

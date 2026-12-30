@@ -39,12 +39,19 @@ internal class PipMediaController(
 
     val pipTargetTabId: Long? get() = pipTarget?.tabId
 
-    fun createJsBridge(tabId: Long, owner: WebView): Any = MediaJsBridge(tabId, owner)
+    fun createJsBridge(tabId: Long, owner: WebView, bridgeToken: String): Any =
+        MediaJsBridge(tabId, owner, bridgeToken)
 
-    private inner class MediaJsBridge(private val tabId: Long, private val owner: WebView) {
+    private inner class MediaJsBridge(
+        private val tabId: Long,
+        private val owner: WebView,
+        private val expectedToken: String
+    ) {
         @JavascriptInterface
-        fun onVideoBounds(left: Double, top: Double, right: Double, bottom: Double) {
+        fun onVideoBoundsAuth(token: String, left: Double, top: Double, right: Double, bottom: Double) {
+            if (token != expectedToken) return
             activity.runOnUiThread {
+                if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) return@runOnUiThread
                 if (activeMediaTabId != tabId || activity.isInPictureInPictureMode) return@runOnUiThread
                 val view = poolProvider()[tabId]?.takeIf { it === owner } ?: return@runOnUiThread
                 if ((view as? ArchWebView)?.isPipTransformed == true) return@runOnUiThread
@@ -71,16 +78,18 @@ internal class PipMediaController(
         }
 
         @JavascriptInterface
-        fun onPipLayoutRestored(token: Long) {
+        fun onPipLayoutRestoredAuth(token: String, restoreToken: Long) {
+            if (token != expectedToken) return
             activity.runOnUiThread {
                 if (poolProvider()[tabId] !== owner) return@runOnUiThread
-                if (pendingRestoreToken == token) pendingRestoreToken = 0L
-                (owner as? ArchWebView)?.markPipLayoutRestored(token)
+                if (pendingRestoreToken == restoreToken) pendingRestoreToken = 0L
+                (owner as? ArchWebView)?.markPipLayoutRestored(restoreToken)
             }
         }
 
         @JavascriptInterface
-        fun onMediaState(
+        fun onMediaStateAuth(
+            token: String,
             hasMedia: Boolean,
             playing: Boolean,
             title: String,
@@ -92,6 +101,7 @@ internal class PipMediaController(
             videoHeight: Int,
             mediaId: String
         ) {
+            if (token != expectedToken) return
             activity.runOnUiThread {
                 if (!activity.isStateInitialized() || !activity.state.backgroundPlayback) {
                     if (activeMediaTabId == tabId) stopBackgroundMedia()
@@ -235,8 +245,8 @@ internal class PipMediaController(
 
     fun dispatchMediaCommand(cmd: String) {
         val js = MediaBridge.mediaControlJs(cmd) ?: return
-        val targetWv = pipTarget?.view ?: poolProvider()[activeMediaTabId]
-            ?: if (activity.isWebViewInitialized()) activity.webView else null
+        val targetWv = pipTarget?.view
+            ?: (if (activeMediaTabId != -1L) poolProvider()[activeMediaTabId] else null)
         if (cmd == "stop") {
             stopBackgroundMedia(pauseIdleWebViews = false)
             if (targetWv != null) {

@@ -102,13 +102,13 @@ internal object ReaderModeExtractor {
                   var name = attrs[j].name.toLowerCase();
                   if (tag === 'A' && name === 'href') {
                     var href = (attrs[j].value || '').trim();
-                    if (!/^https?:\/\//i.test(href) && !/^#/i.test(href) && !/^\//i.test(href)) {
+                    if (!/^https?:\/\//i.test(href) && !/^#/i.test(href) && !/^\/(?!\/)/i.test(href)) {
                       ch.removeAttribute(attrs[j].name);
                     }
                   } else if (tag === 'IMG' && (name === 'src' || name === 'alt')) {
                     if (name === 'src') {
                       var src = (attrs[j].value || '').trim();
-                      if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src) && !/^\//i.test(src)) {
+                      if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src) && !/^\/(?!\/)/i.test(src)) {
                         ch.removeAttribute(attrs[j].name);
                       }
                     }
@@ -150,6 +150,32 @@ internal object ReaderModeExtractor {
     """.trimIndent()
 }
 
+internal object ReaderModeSanitizer {
+    private val DANGEROUS_BLOCK_TAG = Regex(
+        """<(script|style|iframe|object|embed|form|noscript|svg|math)\b[^>]*>[\s\S]*?</\1\s*>""",
+        setOf(RegexOption.IGNORE_CASE)
+    )
+    private val DANGEROUS_SINGLE_TAG = Regex(
+        """</?(script|style|iframe|object|embed|form|input|button|textarea|select|meta|base|link|frame|frameset)\b[^>]*>""",
+        setOf(RegexOption.IGNORE_CASE)
+    )
+    private val EVENT_HANDLER_ATTR = Regex(
+        """\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+        setOf(RegexOption.IGNORE_CASE)
+    )
+    private val UNSAFE_URI_ATTR = Regex(
+        """\s+(href|src)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:(?!image/)|//)[^"]*"|'\s*(?:javascript:|vbscript:|data:(?!image/)|//)[^']*')""",
+        setOf(RegexOption.IGNORE_CASE)
+    )
+
+    /** ページ側 JS のプロトタイプ汚染を想定した Kotlin 側の二次サニタイズ防壁。 */
+    fun sanitize(html: String): String = html
+        .replace(DANGEROUS_BLOCK_TAG, "")
+        .replace(DANGEROUS_SINGLE_TAG, "")
+        .replace(EVENT_HANDLER_ATTR, "")
+        .replace(UNSAFE_URI_ATTR, "")
+}
+
 internal object ReaderModeHtml {
     private fun hexColor(color: Int): String =
         String.format("#%06X", 0xFFFFFF and color)
@@ -163,6 +189,7 @@ internal object ReaderModeHtml {
         darkMode: Boolean,
         textZoomPercent: Int
     ): String {
+        val safeBody = ReaderModeSanitizer.sanitize(sanitizedBodyHtml)
         val bg = if (darkMode) hexColor(palette.sidebarBottom) else "#F7F5F0"
         val fg = if (darkMode) "#ECEEF6" else "#1E2028"
         val sub = if (darkMode) "#A3A8C2" else "#5D6270"
@@ -184,6 +211,7 @@ internal object ReaderModeHtml {
             <html lang="ja">
             <head>
               <meta charset="utf-8" />
+              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline';" />
               <meta name="viewport" content="width=device-width, initial-scale=1.0" />
               <title>$safeTitle</title>
               <style>
@@ -260,7 +288,7 @@ internal object ReaderModeHtml {
                   <h1 class="arch-reader-title">$safeTitle</h1>
                   <div class="arch-reader-meta">$metaLine</div>
                 </header>
-                $sanitizedBodyHtml
+                $safeBody
               </article>
             </body>
             </html>
@@ -323,20 +351,21 @@ private fun MainActivity.showReaderOverlay(
     val palette = themePalette
     val host = Uri.parse(baseUrl).host?.removePrefix("www.") ?: baseUrl
     val zoom = state.effectiveTextZoomForUrl(baseUrl)
+    val readerDark = isWebDarkModeEffectiveForUrl(baseUrl)
     val html = ReaderModeHtml.build(
         title = title,
         sourceHost = host,
         byline = byline,
         sanitizedBodyHtml = sanitizedHtml,
         palette = palette,
-        darkMode = state.darkMode,
+        darkMode = readerDark,
         textZoomPercent = zoom
     )
 
     val overlay = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         elevation = dpF(6)
-        setBackgroundColor(if (state.darkMode) palette.sidebarBottom else Color.parseColor("#F7F5F0"))
+        setBackgroundColor(if (readerDark) palette.sidebarBottom else Color.parseColor("#F7F5F0"))
     }
 
     val bar = LinearLayout(this).apply {
@@ -371,6 +400,7 @@ private fun MainActivity.showReaderOverlay(
     val rWv = WebView(this).apply {
         settings.javaScriptEnabled = false
         settings.allowFileAccess = false
+        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         webViewClient = object : WebViewClient() {
@@ -385,6 +415,39 @@ private fun MainActivity.showReaderOverlay(
                     return true
                 }
                 return handleExternalScheme(targetUrl)
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): android.webkit.WebResourceResponse? {
+                val uri = request.url
+                val urlStr = uri.toString()
+                if (HttpSecurityPolicy.isPublicCleartextHttp(urlStr)) {
+                    val h = HttpSecurityPolicy.extractHost(urlStr)
+                    if (h == null || h !in webViewManager.allowedHttpHosts) {
+                        return android.webkit.WebResourceResponse(
+                            "text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                }
+                if (isStateInitialized() && state.adBlock &&
+                    AdBlocker.shouldBlockRequest(urlStr, uri.host, uri.path)
+                ) {
+                    return android.webkit.WebResourceResponse(
+                        "text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail
+            ): Boolean {
+                hideReaderMode()
+                showInfoSnackbar("リーダー表示を終了しました")
+                return true
             }
         }
         loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)

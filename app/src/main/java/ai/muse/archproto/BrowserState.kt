@@ -174,7 +174,7 @@ const val THEME_MODE_LIGHT = "light"
 class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
-    var adBlock: Boolean = true,
+    @Volatile var adBlock: Boolean = true,
     var darkMode: Boolean = false,
     var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,

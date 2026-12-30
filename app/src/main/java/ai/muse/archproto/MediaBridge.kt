@@ -72,13 +72,14 @@ internal object MediaBridge {
 
     fun forceReportMediaJs(): String = "window.__archForceReportMedia?.()"
 
-    val script: String = """
+    fun buildScript(bridgeToken: String = ""): String = """
         (function() {
           if (window.__archMediaBridgeInstalled) {
             if (typeof window.__archForceReportMedia === 'function') window.__archForceReportMedia();
             return;
           }
           window.__archMediaBridgeInstalled = true;
+          var __archBridgeToken = ${quoteJsString(bridgeToken)};
 
           // 1. Page Visibility API shim (both Document.prototype & document) so
           //    YouTube / music sites never auto-pause when backgrounded.
@@ -124,4 +125,6 @@ internal object MediaBridge {
           observeMedia();
         })();
     """.trimIndent()
+
+    val script: String = buildScript("")
 }

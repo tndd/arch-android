@@ -159,7 +159,7 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
             fav.currentTitle = fav.name
             val target = acquireWebViewForTab(fav.tabId)
             webViewManager.switchVisibleWebView(target)
-            target.loadUrl(home)
+            webViewManager.loadUrlWithSecurityPolicy(target, home)
             hapticTick(favBox)
             showInfoSnackbar("ホームに戻しました")
             saveState()
@@ -184,7 +184,7 @@ internal fun MainActivity.resetStockTabToHome(tab: TabData) {
     if (isActive) {
         val target = acquireWebViewForTab(tab.id)
         webViewManager.switchVisibleWebView(target)
-        target.loadUrl(home)
+        webViewManager.loadUrlWithSecurityPolicy(target, home)
     } else {
         // Release drifted background WebView so next tap loads the registered URL fresh.
         destroyTabWebView(tab.id)
@@ -319,8 +319,10 @@ internal fun MainActivity.restoreRemovedTab(
     refreshSidebarDynamic()
 }
 
-internal fun MainActivity.removeTab(tab: TabData): BrowserState.RemoveTabResult? {
-    val sp = space
+internal fun MainActivity.removeTab(tab: TabData): BrowserState.RemoveTabResult? =
+    removeTabFromSpace(space, tab)
+
+internal fun MainActivity.removeTabFromSpace(sp: SpaceData, tab: TabData): BrowserState.RemoveTabResult? {
     val result = state.removeTabFromSpace(sp, tab) ?: return null
     destroyTabWebView(tab.id)
     result.nextDisplayedTab?.let { next ->

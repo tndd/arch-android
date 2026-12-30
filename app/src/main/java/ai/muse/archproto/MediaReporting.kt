@@ -41,15 +41,31 @@ internal const val MediaReporting = """
             return '';
           }
 
+          function sendMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh, id) {
+            var b = window.ArchMediaBridge;
+            if (!b) return;
+            if (typeof b.onMediaStateAuth === 'function') {
+              b.onMediaStateAuth(__archBridgeToken, hasMedia, playing, title, artist, artwork, pos, dur, vw, vh, id);
+            } else if (typeof b.onMediaState === 'function') {
+              b.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh, id);
+            }
+          }
+
           // CSS 座標を表示中の領域に対する比率で渡し、ページ拡大時も端末の px と混同しない。
           function reportVideoBounds(el) {
-            if (!isTopFrame || pipActive || !el || !window.ArchMediaBridge.onVideoBounds) return;
+            var b = window.ArchMediaBridge;
+            if (!isTopFrame || pipActive || !el || !b) return;
             var r = el.getBoundingClientRect();
             var v = window.visualViewport;
             var x = v ? v.offsetLeft : 0, y = v ? v.offsetTop : 0;
             var w = v ? v.width : innerWidth, h = v ? v.height : innerHeight;
             if (w <= 0 || h <= 0) return;
-            window.ArchMediaBridge.onVideoBounds((r.left-x)/w, (r.top-y)/h, (r.right-x)/w, (r.bottom-y)/h);
+            var l = (r.left-x)/w, t = (r.top-y)/h, ri = (r.right-x)/w, bo = (r.bottom-y)/h;
+            if (typeof b.onVideoBoundsAuth === 'function') {
+              b.onVideoBoundsAuth(__archBridgeToken, l, t, ri, bo);
+            } else if (typeof b.onVideoBounds === 'function') {
+              b.onVideoBounds(l, t, ri, bo);
+            }
           }
 
           var visibilityFrame = null;
@@ -77,12 +93,13 @@ internal const val MediaReporting = """
             if (!hadMediaInFrame) return;
             hadMediaInFrame = false;
             lastSig = 'none';
-            window.ArchMediaBridge.onMediaState(false, false, '', '', '', 0, 0, 0, 0, lastMediaId);
+            sendMediaState(false, false, '', '', '', 0, 0, 0, 0, lastMediaId);
           }
           var lastMediaId = '';
 
           function reportState(force) {
-            if (!window.ArchMediaBridge || typeof window.ArchMediaBridge.onMediaState !== 'function') return;
+            var b = window.ArchMediaBridge;
+            if (!b || (typeof b.onMediaStateAuth !== 'function' && typeof b.onMediaState !== 'function')) return;
             var el = pickMediaElement();
             if (!el) {
               stopPolling();
@@ -123,7 +140,7 @@ internal const val MediaReporting = """
             hadMediaInFrame = true;
             if (force || sig !== lastSig) {
               lastSig = sig;
-              window.ArchMediaBridge.onMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh, lastMediaId);
+              sendMediaState(hasMedia, playing, title, artist, artwork, pos, dur, vw, vh, lastMediaId);
             }
             reportVideoBounds(pipCandidate);
           }

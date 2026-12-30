@@ -66,8 +66,13 @@ class MainActivity : Activity() {
     }
 
     internal fun isWebDarkModeEffective(): Boolean {
-        if (!isStateInitialized()) return isSystemDarkMode()
-        return state.darkMode || (state.appThemeMode == THEME_MODE_SYSTEM && isSystemDarkMode())
+        if (!isStateInitialized()) return false
+        return state.darkMode
+    }
+
+    internal fun isWebDarkModeEffectiveForUrl(url: String?): Boolean {
+        if (!isStateInitialized()) return false
+        return state.isDarkModeForUrl(url)
     }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

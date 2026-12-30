@@ -161,7 +161,7 @@ internal fun MainActivity.handleExternalScheme(url: String): Boolean {
         } catch (_: Exception) {
             val fallback = intent.getStringExtra("browser_fallback_url")
             if (MainActivity.isSafeFallbackUrl(fallback) && isWebViewInitialized()) {
-                webView.loadUrl(fallback!!)
+                webViewManager.loadUrlWithSecurityPolicy(webView, fallback!!)
             }
         }
         true
