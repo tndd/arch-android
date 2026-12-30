@@ -172,6 +172,7 @@ class MainActivity : Activity() {
         )
     }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
+    internal var pendingExportIncludeHistory: Boolean = true
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
@@ -245,6 +246,7 @@ class MainActivity : Activity() {
 
     // Lateinit readiness accessors used before startApp() completes (and by instrumentation tests)
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
+    internal fun isWebViewManagerInitialized(): Boolean = ::webViewManager.isInitialized
 
     internal fun ensureNotificationPermissionForMedia() {
         if (notifPermissionRequested || Build.VERSION.SDK_INT < 33) return
@@ -572,6 +574,7 @@ class MainActivity : Activity() {
         setContentView(root)
         setupEdgeToEdge()
         runAutoCloseTabs()
+        webViewManager.pruneTabStates(state.allValidTabIds())
         applyDarkMode()
         val isExternalIntent = intent?.action == Intent.ACTION_VIEW ||
             intent?.action == Intent.ACTION_SEND ||
@@ -621,7 +624,9 @@ class MainActivity : Activity() {
                 }
             }
             EXPORT_STATE_REQ_CODE -> {
-                if (resultCode == RESULT_OK) data?.data?.let { exportStateToUri(it) }
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { exportStateToUri(it, includeHistory = pendingExportIncludeHistory) }
+                }
             }
             IMPORT_STATE_REQ_CODE -> {
                 if (resultCode == RESULT_OK) data?.data?.let { importStateFromUri(it) }
@@ -687,7 +692,10 @@ class MainActivity : Activity() {
         commandBarSuggestExecutor.shutdownNow()
         hideReaderMode()
         if (::navGestureController.isInitialized) navGestureController.clearAll()
-        if (::webViewManager.isInitialized) webViewManager.destroyAll()
+        if (::webViewManager.isInitialized) {
+            webViewManager.destroyAll()
+            webViewManager.shutdownTabStates()
+        }
         super.onDestroy()
     }
 

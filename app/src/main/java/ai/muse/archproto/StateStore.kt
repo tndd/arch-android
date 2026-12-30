@@ -5,13 +5,16 @@ import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Owns JSON persistence for [BrowserState] on private app storage:
- * atomic temp-file writes, debounced background saves, separate history storage
- * for large history limits, and corrupt-file preservation.
+ * atomic temp-file writes, monotonic sequence protection against out-of-order
+ * saves, debounced background saves, separate history storage for large history
+ * limits, and corrupt-file preservation.
  */
 internal class StateStore(
     private val filesDir: File
@@ -23,14 +26,24 @@ internal class StateStore(
     private val executor = Executors.newSingleThreadExecutor()
     private var pendingSaveRunnable: Runnable? = null
 
+    private val nextWriteSeq = AtomicLong(0L)
+    private var lastWrittenSeq: Long = 0L
+    private var lastWrittenHistoryVersion: Long = Long.MIN_VALUE
+
     var loadedFromDisk: Boolean = false
         private set
 
     private fun atomicWrite(target: File, tmpName: String, content: String) {
         val tmp = File(filesDir, tmpName)
-        tmp.writeText(content)
+        FileOutputStream(tmp).use { fos ->
+            fos.write(content.toByteArray(Charsets.UTF_8))
+            try {
+                fos.fd.sync()
+            } catch (_: Exception) {
+            }
+        }
         if (!tmp.renameTo(target)) {
-            target.writeText(content)
+            target.writeText(content, Charsets.UTF_8)
             tmp.delete()
         }
     }
@@ -48,25 +61,44 @@ internal class StateStore(
     }
 
     private fun buildCompactStateJson(state: BrowserState): String {
-        val root = state.toJson()
         // メイン状態ファイルには互換用の直近200件だけを残し、全履歴は arch-history.json に分離する。
-        val fullHist = root.optJSONArray("history")
-        if (fullHist != null && fullHist.length() > 200) {
-            val trimmed = JSONArray()
-            for (i in 0 until 200) trimmed.put(fullHist.get(i))
-            root.put("history", trimmed)
-        }
-        return root.toString()
+        return serializeBrowserState(state, maxHistory = COMPACT_HISTORY_LIMIT).toString()
     }
 
-    private fun writeJsonToDisk(stateJson: String, historyJson: String) {
+    private fun writeJsonToDisk(
+        seq: Long,
+        stateJson: String,
+        historyJson: String?,
+        historyVersion: Long
+    ) {
         synchronized(fileLock) {
+            if (seq < lastWrittenSeq) return
             try {
+                // 履歴ファイルを先に更新してからメイン状態を書き込むことで、
+                // 履歴全消去直後のクラッシュで旧履歴が復活する不整合を防ぐ。
+                if (historyJson != null) {
+                    atomicWrite(historyFile, "arch-history.json.tmp", historyJson)
+                    lastWrittenHistoryVersion = historyVersion
+                }
                 atomicWrite(stateFile, "arch-state.json.tmp", stateJson)
-                atomicWrite(historyFile, "arch-history.json.tmp", historyJson)
+                lastWrittenSeq = seq
             } catch (_: Exception) {
                 // Persistence is best-effort; a failed write must not crash browsing.
             }
+        }
+    }
+
+    private fun snapshotForDisk(state: BrowserState, forceHistory: Boolean): Triple<String, String?, Long>? {
+        return try {
+            val stateJson = buildCompactStateJson(state)
+            val histVersion = state.historyVersion
+            val needHistory = forceHistory ||
+                !historyFile.exists() ||
+                histVersion != lastWrittenHistoryVersion
+            val historyJson = if (needHistory) serializeHistoryOnly(state.history) else null
+            Triple(stateJson, historyJson, histVersion)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -74,23 +106,20 @@ internal class StateStore(
         pendingSaveRunnable?.let { handler.removeCallbacks(it) }
         pendingSaveRunnable = null
         if (immediate) {
-            val (stateJson, historyJson) = try {
-                buildCompactStateJson(state) to serializeHistoryOnly(state.history)
-            } catch (_: Exception) {
-                return
-            }
-            writeJsonToDisk(stateJson, historyJson)
+            val seq = nextWriteSeq.incrementAndGet()
+            val (stateJson, historyJson, histVersion) = snapshotForDisk(state, forceHistory = true) ?: return
+            writeJsonToDisk(seq, stateJson, historyJson, histVersion)
             return
         }
         val r = Runnable {
             pendingSaveRunnable = null
-            val (stateJson, historyJson) = try {
-                buildCompactStateJson(state) to serializeHistoryOnly(state.history)
-            } catch (_: Exception) {
-                return@Runnable
-            }
+            val seq = nextWriteSeq.incrementAndGet()
+            val (stateJson, historyJson, histVersion) = snapshotForDisk(state, forceHistory = false) ?: return@Runnable
             if (!executor.isShutdown) {
-                executor.execute { writeJsonToDisk(stateJson, historyJson) }
+                try {
+                    executor.execute { writeJsonToDisk(seq, stateJson, historyJson, histVersion) }
+                } catch (_: Exception) {
+                }
             }
         }
         pendingSaveRunnable = r
@@ -101,9 +130,12 @@ internal class StateStore(
         loadedFromDisk = false
         try {
             if (stateFile.exists()) {
-                val parsed = BrowserState.fromJson(JSONObject(stateFile.readText()))
+                val root = JSONObject(stateFile.readText(Charsets.UTF_8))
+                val parsed = BrowserState.fromJson(root)
                 if (parsed != null) {
-                    loadSeparateHistoryInto(parsed)
+                    val hasHistoryKey = root.has("history")
+                    loadSeparateHistoryInto(parsed, stateHistoryExplicitlyEmpty = hasHistoryKey && parsed.history.isEmpty())
+                    lastWrittenHistoryVersion = parsed.historyVersion
                     loadedFromDisk = true
                     return parsed
                 }
@@ -115,22 +147,29 @@ internal class StateStore(
         return if (seedForTest) BrowserState.seedForTest() else BrowserState.defaults()
     }
 
-    private fun loadSeparateHistoryInto(state: BrowserState) {
+    private fun loadSeparateHistoryInto(state: BrowserState, stateHistoryExplicitlyEmpty: Boolean) {
+        // メイン状態ファイル側で履歴が明示的に空（全消去済み）なら古い別ファイルで復活させない。
+        if (stateHistoryExplicitlyEmpty) return
         if (!historyFile.exists()) return
         try {
-            val arr = JSONArray(historyFile.readText())
+            val arr = JSONArray(historyFile.readText(Charsets.UTF_8))
             if (arr.length() == 0 && state.history.isNotEmpty()) return
             val loaded = mutableListOf<HistoryEntry>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
+            val cap = minOf(arr.length(), MAX_HISTORY_ENTRIES)
+            for (i in 0 until cap) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url", "")
+                if (url.isBlank()) continue
                 loaded += HistoryEntry(
                     o.optString("title", ""),
-                    o.optString("url", ""),
+                    url,
                     o.optLong("time", 0L)
                 )
             }
-            state.history.clear()
-            state.history.addAll(loaded.take(MAX_HISTORY_ENTRIES))
+            if (loaded.isNotEmpty() || state.history.isEmpty()) {
+                state.history.clear()
+                state.history.addAll(loaded)
+            }
         } catch (_: Exception) {
             // Keep history embedded in arch-state.json if separate file is unreadable.
         }
@@ -141,13 +180,21 @@ internal class StateStore(
             val dest = File(filesDir, "arch-state.corrupt.json")
             if (dest.exists()) dest.delete()
             stateFile.renameTo(dest)
+            if (historyFile.exists()) {
+                val histDest = File(filesDir, "arch-history.corrupt.json")
+                if (histDest.exists()) histDest.delete()
+                historyFile.renameTo(histDest)
+            }
         } catch (_: Exception) {
             // Best-effort; failing to preserve must not crash startup.
         }
     }
 
     fun flushAndShutdown(state: BrowserState?) {
-        if (state != null && pendingSaveRunnable != null) {
+        val hadPending = pendingSaveRunnable != null
+        pendingSaveRunnable?.let { handler.removeCallbacks(it) }
+        pendingSaveRunnable = null
+        if (state != null && hadPending) {
             save(state, immediate = true)
         }
         executor.shutdown()
@@ -156,5 +203,9 @@ internal class StateStore(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+    }
+
+    companion object {
+        internal const val COMPACT_HISTORY_LIMIT = 200
     }
 }

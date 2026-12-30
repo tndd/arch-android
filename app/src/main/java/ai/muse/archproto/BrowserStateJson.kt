@@ -6,8 +6,17 @@ import org.json.JSONObject
 
 // ---- JSON serialization / deserialization for BrowserState -----------------
 
-internal fun serializeBrowserState(state: BrowserState): JSONObject {
+internal const val BROWSER_STATE_SCHEMA_VERSION = 2
+private const val MAX_ARCHIVE_ENTRIES = 100
+
+internal fun serializeBrowserState(
+    state: BrowserState,
+    maxHistory: Int = Int.MAX_VALUE,
+    includeHistory: Boolean = true,
+    includeArchive: Boolean = true
+): JSONObject {
     val root = JSONObject()
+    root.put("schemaVersion", BROWSER_STATE_SCHEMA_VERSION)
     root.put("currentSpaceId", state.currentSpaceId)
     root.put("adBlock", state.adBlock)
     root.put("darkMode", state.darkMode)
@@ -30,6 +39,11 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
         for ((domain, enabled) in state.domainDesktopModes) obj.put(domain, enabled)
         root.put("domainDesktopModes", obj)
     }
+    if (state.domainDarkModes.isNotEmpty()) {
+        val obj = JSONObject()
+        for ((domain, enabled) in state.domainDarkModes) obj.put(domain, enabled)
+        root.put("domainDarkModes", obj)
+    }
     if (state.sitePermissions.isNotEmpty()) {
         val permsObj = JSONObject()
         for ((domain, perms) in state.sitePermissions) {
@@ -46,22 +60,28 @@ internal fun serializeBrowserState(state: BrowserState): JSONObject {
     root.put("idSeq", state.idSeq)
 
     val histArr = JSONArray()
-    for (h in state.history) {
-        val ho = JSONObject()
-        ho.put("title", h.title)
-        ho.put("url", h.url)
-        ho.put("time", h.time)
-        histArr.put(ho)
+    if (includeHistory) {
+        val histLimit = minOf(state.history.size, maxHistory.coerceAtLeast(0))
+        for (i in 0 until histLimit) {
+            val h = state.history[i]
+            val ho = JSONObject()
+            ho.put("title", h.title)
+            ho.put("url", h.url)
+            ho.put("time", h.time)
+            histArr.put(ho)
+        }
     }
     root.put("history", histArr)
 
     val archArr = JSONArray()
-    for (a in state.archive) {
-        val ao = JSONObject()
-        ao.put("title", a.title)
-        ao.put("url", a.url)
-        ao.put("time", a.time)
-        archArr.put(ao)
+    if (includeArchive) {
+        for (a in state.archive) {
+            val ao = JSONObject()
+            ao.put("title", a.title)
+            ao.put("url", a.url)
+            ao.put("time", a.time)
+            archArr.put(ao)
+        }
     }
     root.put("archive", archArr)
 
@@ -121,42 +141,54 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
     return try {
         val spaces = mutableListOf<SpaceData>()
         val legacyFavorites = mutableListOf<FavoriteData>()
-        val arr = root.getJSONArray("spaces")
+        val arr = root.optJSONArray("spaces") ?: return null
         for (i in 0 until arr.length()) {
-            val so = arr.getJSONObject(i)
+            val so = arr.optJSONObject(i) ?: continue
+            val spaceId = so.optLong("id", -1L)
+            if (spaceId <= 0L) continue
             val space = SpaceData(
-                id = so.getLong("id"),
-                name = so.optString("name", "Space"),
+                id = spaceId,
+                name = so.optString("name", "Space").ifBlank { "Space" },
                 color = so.optInt("color", Color.rgb(0x5B, 0x8C, 0xFF)),
                 activeTabId = so.optLong("activeTabId", -1L)
             )
             val tabsArr = so.optJSONArray("tabs") ?: JSONArray()
             for (j in 0 until tabsArr.length()) {
-                val to = tabsArr.getJSONObject(j)
+                val to = tabsArr.optJSONObject(j) ?: continue
+                val tabId = to.optLong("id", -1L)
+                if (tabId <= 0L) continue
                 val tabUrl = to.optString("url", "about:blank")
                 val tabTitle = to.optString("title", "")
                 val isPinned = to.optBoolean("pinned", false)
                 val rawPinnedUrl = to.optString("pinnedUrl", "").takeIf { it.isNotBlank() }
                 val rawPinnedTitle = to.optString("pinnedTitle", "").takeIf { it.isNotBlank() }
+                val folderId = if (to.isNull("folderId")) {
+                    null
+                } else {
+                    to.optLong("folderId", -1L).takeIf { it > 0L }
+                }
                 space.tabs += TabData(
-                    id = to.getLong("id"),
+                    id = tabId,
                     url = tabUrl,
                     title = tabTitle,
                     pinned = isPinned,
-                    folderId = if (to.isNull("folderId")) null else to.optLong("folderId"),
-                    lastActiveTime = to.optLong("lastActiveTime", 0L),
+                    folderId = folderId,
+                    lastActiveTime = to.optLong("lastActiveTime", 0L).coerceAtLeast(0L),
                     customTitle = to.optString("customTitle", "").takeIf { it.isNotBlank() },
                     pinnedUrl = rawPinnedUrl ?: if (isPinned && !isNewTabUrl(tabUrl)) tabUrl else null,
-                    pinnedTitle = rawPinnedTitle ?: if (isPinned && tabTitle.isNotBlank()) tabTitle else null
+                    pinnedTitle = rawPinnedTitle ?: if (isPinned && !isNewTabUrl(tabUrl) && tabTitle.isNotBlank()) tabTitle else null
                 )
             }
             val foldersArr = so.optJSONArray("folders") ?: JSONArray()
             for (j in 0 until foldersArr.length()) {
-                val fo = foldersArr.getJSONObject(j)
+                val fo = foldersArr.optJSONObject(j) ?: continue
+                val folderId = fo.optLong("id", -1L)
+                if (folderId <= 0L) continue
                 space.folders += FolderData(
-                    id = fo.getLong("id"),
-                    name = fo.optString("name", "Folder"),
+                    id = folderId,
+                    name = fo.optString("name", "Folder").ifBlank { "Folder" },
                     expanded = fo.optBoolean("expanded", true),
+                    // 旧バージョン互換: pinned キーがない時代のフォルダは Flow(false) 扱い
                     pinned = fo.optBoolean("pinned", false),
                     color = fo.optInt("color", DEFAULT_FOLDER_COLOR)
                 )
@@ -172,8 +204,8 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
             val favsArr = so.optJSONArray("favorites") ?: JSONArray()
             for (j in 0 until favsArr.length()) {
-                val fo = favsArr.getJSONObject(j)
-                val url = fo.optString("url", "")
+                val fo = favsArr.optJSONObject(j) ?: continue
+                val url = fo.optString("url", "").trim()
                 if (url.isNotEmpty() && legacyFavorites.none { it.url == url }) {
                     legacyFavorites += FavoriteData(fo.optString("name", ""), url)
                 }
@@ -184,22 +216,28 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
 
         val history = mutableListOf<HistoryEntry>()
         val histArr = root.optJSONArray("history") ?: JSONArray()
-        for (i in 0 until histArr.length()) {
-            val ho = histArr.getJSONObject(i)
+        val histCap = minOf(histArr.length(), MAX_HISTORY_ENTRIES)
+        for (i in 0 until histCap) {
+            val ho = histArr.optJSONObject(i) ?: continue
+            val url = ho.optString("url", "")
+            if (url.isBlank()) continue
             history += HistoryEntry(
                 ho.optString("title", ""),
-                ho.optString("url", ""),
+                url,
                 ho.optLong("time", 0L)
             )
         }
 
         val archive = mutableListOf<ArchiveEntry>()
         val archArr = root.optJSONArray("archive") ?: JSONArray()
-        for (i in 0 until archArr.length()) {
-            val ao = archArr.getJSONObject(i)
+        val archCap = minOf(archArr.length(), MAX_ARCHIVE_ENTRIES)
+        for (i in 0 until archCap) {
+            val ao = archArr.optJSONObject(i) ?: continue
+            val url = ao.optString("url", "")
+            if (url.isBlank()) continue
             archive += ArchiveEntry(
                 ao.optString("title", ""),
-                ao.optString("url", ""),
+                url,
                 ao.optLong("time", 0L)
             )
         }
@@ -208,9 +246,10 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
         val favorites = if (rootFavsArr != null) {
             val list = mutableListOf<FavoriteData>()
             for (i in 0 until rootFavsArr.length()) {
-                val fo = rootFavsArr.getJSONObject(i)
+                val fo = rootFavsArr.optJSONObject(i) ?: continue
                 val favName = fo.optString("name", "")
-                val favUrl = fo.optString("url", "")
+                val favUrl = fo.optString("url", "").trim()
+                if (favUrl.isEmpty()) continue
                 list += FavoriteData(
                     name = favName,
                     url = favUrl,
@@ -228,7 +267,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             root.has("autoCloseHours") -> root.optInt("autoCloseHours", 24)
             root.has("autoArchiveHours") -> root.optInt("autoArchiveHours", 24)
             else -> if (root.optBoolean("autoArchive", true)) 24 else 0
-        }
+        }.coerceAtLeast(0)
 
         val defaultZoom = root.optInt("textZoom", 100).coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
         val domainZooms = mutableMapOf<String, Int>()
@@ -260,6 +299,21 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
         }
 
+        val defaultDark = root.optBoolean("darkMode", false)
+        val darkOverrides = mutableMapOf<String, Boolean>()
+        val darkObj = root.optJSONObject("domainDarkModes")
+        if (darkObj != null) {
+            val keys = darkObj.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val key = rawKey.trim().lowercase().removePrefix("www.")
+                if (key.isNotEmpty()) {
+                    val v = darkObj.optBoolean(rawKey, defaultDark)
+                    if (v != defaultDark) darkOverrides[key] = v
+                }
+            }
+        }
+
         val sitePermissions = mutableMapOf<String, MutableMap<String, Boolean>>()
         val permsObj = root.optJSONObject("sitePermissions")
         if (permsObj != null) {
@@ -279,20 +333,27 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
         }
 
-        BrowserState(
+        val rawThemeMode = root.optString("appThemeMode", THEME_MODE_SYSTEM)
+        val appThemeMode = when (rawThemeMode) {
+            THEME_MODE_LIGHT, THEME_MODE_DARK, THEME_MODE_SYSTEM -> rawThemeMode
+            else -> THEME_MODE_SYSTEM
+        }
+
+        val state = BrowserState(
             spaces = spaces,
             currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
             adBlock = root.optBoolean("adBlock", true),
-            darkMode = root.optBoolean("darkMode", false),
-            appThemeMode = root.optString("appThemeMode", THEME_MODE_SYSTEM),
+            darkMode = defaultDark,
+            appThemeMode = appThemeMode,
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),
             autoCloseHours = closeHours,
-            startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15),
-            lastPausedAt = root.optLong("lastPausedAt", 0L),
+            startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15).coerceAtLeast(-1),
+            lastPausedAt = root.optLong("lastPausedAt", 0L).coerceAtLeast(0L),
             textZoom = defaultZoom,
             domainTextZooms = domainZooms,
             domainDesktopModes = desktopOverrides,
+            domainDarkModes = darkOverrides,
             sitePermissions = sitePermissions,
             searchEngine = root.optString("searchEngine", "google"),
             desktopMode = defaultDesktop,
@@ -302,6 +363,15 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             activeFavoriteTabId = root.optLong("activeFavoriteTabId", -1L),
             idSeq = root.optLong("idSeq", 1000L)
         )
+        // 空スペースには初期タブを補完する。
+        for (sp in state.spaces) {
+            if (sp.tabs.isEmpty()) {
+                val fresh = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+                sp.tabs += fresh
+                sp.activeTabId = fresh.id
+            }
+        }
+        state
     } catch (_: Exception) {
         null
     }

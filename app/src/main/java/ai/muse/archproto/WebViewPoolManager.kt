@@ -533,13 +533,19 @@ internal class WebViewPoolManager(
                 if (tab != null) {
                     tab.title = title
                     activity.state.history.firstOrNull()?.let { h ->
-                        if (h.url == tab.url) h.title = title
+                        if (h.url == tab.url && h.title != title) {
+                            h.title = title
+                            activity.state.markHistoryModified()
+                        }
                     }
                 } else {
                     activity.state.findFavoriteByTabId(tabId)?.let { fav ->
                         fav.currentTitle = title
                         activity.state.history.firstOrNull()?.let { h ->
-                            if (h.url == fav.effectiveUrl) h.title = title
+                            if (h.url == fav.effectiveUrl && h.title != title) {
+                                h.title = title
+                                activity.state.markHistoryModified()
+                            }
                         }
                     }
                 }
@@ -731,10 +737,28 @@ internal class WebViewPoolManager(
             }
             try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             suppressHistoryTabs.remove(tabId)
+            loadingTabIds.remove(tabId)
             if (pipMedia.activeMediaTabId == tabId) {
                 pipMedia.stopBackgroundMedia()
             }
         }
+    }
+
+    fun pruneTabStates(validTabIds: Set<Long>) {
+        tabStateStore.pruneTo(validTabIds)
+    }
+
+    fun clearAllTabStates() {
+        tabStateStore.clearAll()
+    }
+
+    fun shutdownTabStates() {
+        tabStateStore.flushAndShutdown()
+    }
+
+    fun clearSecuritySessionAllows() {
+        allowedHttpHosts.clear()
+        allowedSslHosts.clear()
     }
 
     fun destroyAll() {
@@ -751,6 +775,7 @@ internal class WebViewPoolManager(
         }
         pool.clear()
         suppressHistoryTabs.clear()
+        loadingTabIds.clear()
     }
 
     /** 現在表示中の WebView を隠して必要に応じ休止する。 */

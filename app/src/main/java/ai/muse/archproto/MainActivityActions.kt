@@ -113,7 +113,10 @@ internal fun MainActivity.runAutoCloseTabs() {
             changed = true
         }
     }
-    if (changed) saveState()
+    if (changed) {
+        if (isWebViewManagerInitialized()) webViewManager.pruneTabStates(state.allValidTabIds())
+        saveState()
+    }
 }
 
 internal fun MainActivity.copyTextToClipboard(label: String, text: String) {

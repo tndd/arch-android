@@ -19,7 +19,7 @@ class TabData(
     var lastActiveTime: Long = 0L,
     var customTitle: String? = null,
     var pinnedUrl: String? = if (pinned && !isNewTabUrl(url)) url else null,
-    var pinnedTitle: String? = if (pinned && title.isNotBlank()) title else null
+    var pinnedTitle: String? = if (pinned && !isNewTabUrl(url) && title.isNotBlank()) title else null
 ) {
     val displayTitle: String
         get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
@@ -185,6 +185,7 @@ class BrowserState(
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
     val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
+    val domainDarkModes: MutableMap<String, Boolean> = mutableMapOf(),
     val sitePermissions: MutableMap<String, MutableMap<String, Boolean>> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
@@ -194,8 +195,21 @@ class BrowserState(
     var activeFavoriteTabId: Long = -1L,
     internal var idSeq: Long = 1000L
 ) {
+    /** 履歴変更を検知して不要な arch-history.json 書き直しを避けるための世代番号。 */
+    internal var historyVersion: Long = 0L
+        private set
+
+    fun markHistoryModified() {
+        historyVersion++
+    }
+
+    fun clearHistory() {
+        history.clear()
+        markHistoryModified()
+    }
+
     init {
-        ensureFavoriteTabIds()
+        ensureInvariants()
     }
 
     fun newId(): Long = idSeq++
@@ -380,6 +394,43 @@ class BrowserState(
         return false
     }
 
+    /**
+     * 読み込み後・初期化後の不変条件を保証する：
+     * - `idSeq` を全 space/folder/tab/favorite ID の最大値 + 1 以上へ自動引き上げ（ID衝突防止）
+     * - `currentSpaceId` が存在しない場合は先頭スペースへ正規化
+     * - 全お気に入りに一意な永続 `tabId` を割り当て
+     */
+    fun ensureInvariants() {
+        var maxId = 0L
+        for (sp in spaces) {
+            if (sp.id > maxId) maxId = sp.id
+            for (f in sp.folders) if (f.id > maxId) maxId = f.id
+            for (t in sp.tabs) if (t.id > maxId) maxId = t.id
+        }
+        for (fav in favorites) {
+            if (fav.tabId > maxId) maxId = fav.tabId
+        }
+        if (idSeq <= maxId) {
+            idSeq = maxId + 1L
+        }
+        if (spaces.isNotEmpty() && spaces.none { it.id == currentSpaceId }) {
+            currentSpaceId = spaces.first().id
+        }
+        ensureFavoriteTabIds()
+    }
+
+    /** 生存している全タブ ID（全スペースのタブ + 全お気に入り）を返す。 */
+    fun allValidTabIds(): Set<Long> {
+        val ids = HashSet<Long>()
+        for (sp in spaces) {
+            for (t in sp.tabs) ids += t.id
+        }
+        for (fav in favorites) {
+            if (fav.tabId > 0L) ids += fav.tabId
+        }
+        return ids
+    }
+
     /** Guarantees every favorite tile owns a unique persistent tab ID. */
     fun ensureFavoriteTabIds() {
         val used = mutableSetOf<Long>()
@@ -483,6 +534,42 @@ class BrowserState(
         return next
     }
 
+    /** Updates global desktop mode and removes redundant per-domain overrides matching it. */
+    fun setDefaultDesktopMode(enabled: Boolean) {
+        desktopMode = enabled
+        domainDesktopModes.entries.removeAll { it.value == enabled }
+    }
+
+    /** Effective Web dark mode for [url]: per-domain override if present, otherwise global [darkMode]. */
+    fun isDarkModeForUrl(url: String?): Boolean {
+        val domain = normalizeZoomDomain(url) ?: return darkMode
+        return domainDarkModes[domain] ?: darkMode
+    }
+
+    /** Explicit per-domain dark mode override for [url], or null if following global [darkMode]. */
+    fun domainDarkModeForUrl(url: String?): Boolean? {
+        val domain = normalizeZoomDomain(url) ?: return null
+        return domainDarkModes[domain]
+    }
+
+    /** Toggles Web dark mode for [url]'s domain, pruning when it matches global [darkMode]. */
+    fun toggleDomainDarkMode(url: String?): Boolean? {
+        val domain = normalizeZoomDomain(url) ?: return null
+        val next = !isDarkModeForUrl(url)
+        if (next == darkMode) {
+            domainDarkModes.remove(domain)
+        } else {
+            domainDarkModes[domain] = next
+        }
+        return next
+    }
+
+    /** Updates global Web dark mode and removes redundant per-domain overrides matching it. */
+    fun setDefaultDarkMode(enabled: Boolean) {
+        darkMode = enabled
+        domainDarkModes.entries.removeAll { it.value == enabled }
+    }
+
     /** Newest first; a reload of the newest entry just refreshes it. */
     fun addHistory(title: String, url: String, time: Long) {
         val last = history.firstOrNull()
@@ -493,6 +580,7 @@ class BrowserState(
             history.add(0, HistoryEntry(title, url, time))
         }
         while (history.size > MAX_HISTORY_ENTRIES) history.removeAt(history.lastIndex)
+        markHistoryModified()
     }
 
     fun getSitePermission(host: String?, permissionKey: String): Boolean? {
@@ -612,19 +700,24 @@ class BrowserState(
  */
 fun urlMatchesFavorite(tabUrl: String, favUrl: String): Boolean {
     if (tabUrl.isBlank() || favUrl.isBlank() || isNewTabUrl(tabUrl)) return false
-    val tabUri = try { java.net.URI(tabUrl) } catch (_: Exception) { return false }
-    val favUri = try { java.net.URI(favUrl) } catch (_: Exception) { return false }
-    val tabHost = tabUri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
-    val favHost = favUri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+    fun stripHostPrefix(host: String): String {
+        val noWww = host.removePrefix("www.")
+        // m.com のような2ラベルドメイン本体を削らないよう、ドットが2つ以上ある場合のみ m. を除去する。
+        return if (noWww.startsWith("m.") && noWww.count { it == '.' } >= 2) noWww.removePrefix("m.") else noWww
+    }
+    val tabHost = UrlPolicy.extractHost(tabUrl)?.let(::stripHostPrefix) ?: return false
+    val favHost = UrlPolicy.extractHost(favUrl)?.let(::stripHostPrefix) ?: return false
     if (tabHost.isEmpty() || favHost.isEmpty() || tabHost != favHost) return false
-    val favPath = (favUri.path ?: "").trimEnd('/')
+    val tabUri = try { java.net.URI(tabUrl) } catch (_: Exception) { null }
+    val favUri = try { java.net.URI(favUrl) } catch (_: Exception) { null }
+    val favPath = (favUri?.path ?: favUrl.substringAfter("://").substringAfter('/', "").substringBefore('?').substringBefore('#')).trimEnd('/')
     if (favPath.isEmpty()) return true
-    val tabPath = (tabUri.path ?: "").trimEnd('/')
+    val tabPath = (tabUri?.path ?: tabUrl.substringAfter("://").substringAfter('/', "").substringBefore('?').substringBefore('#')).trimEnd('/')
     return tabPath == favPath || tabPath.startsWith("$favPath/")
 }
 
 /**
- * Extracts a normalized domain key for per-domain text zoom (lowercase host
+ * Extracts a normalized domain key for per-domain settings (lowercase host
  * without leading `www.`). Returns null for non-HTTP(S) / internal URLs.
  */
 fun normalizeZoomDomain(url: String?): String? {
@@ -632,18 +725,7 @@ fun normalizeZoomDomain(url: String?): String? {
     val trimmed = url.trim()
     val scheme = trimmed.substringBefore("://", "").lowercase()
     if (scheme != "http" && scheme != "https") return null
-    val rawHost = try {
-        java.net.URI(trimmed).host
-    } catch (_: Exception) {
-        // Fallback for URLs with unencoded characters in path/query/fragment.
-        trimmed.substringAfter("://")
-            .substringBefore("/")
-            .substringBefore("?")
-            .substringBefore("#")
-            .substringAfter("@")
-            .substringBefore(":")
-    }
-    return rawHost?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
+    return UrlPolicy.normalizeDomainKey(trimmed)
 }
 
 /**

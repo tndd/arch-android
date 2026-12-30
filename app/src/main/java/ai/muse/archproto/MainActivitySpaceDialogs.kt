@@ -70,6 +70,7 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
             val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
             state.currentSpaceId = next.id
             next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+            if (isWebViewManagerInitialized()) webViewManager.pruneTabStates(state.allValidTabIds())
             saveState()
             refreshSidebarDynamic()
         }
