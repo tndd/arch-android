@@ -10,7 +10,7 @@ import android.view.ViewGroup
 // ---- Drag-and-drop displacement math, folder bar animation & reset ---------
 
 internal fun MainActivity.favExpansionOffsetY(): Int =
-    if (isFavBoxInitialized() && drag.favBaseHeight > 0) {
+    if (uiReady && drag.favBaseHeight > 0) {
         (favBox.height - drag.favBaseHeight).coerceAtLeast(0)
     } else {
         0
@@ -268,7 +268,7 @@ internal fun MainActivity.resetAllDisplacements() {
     drag.favHeightAnimator = null
     drag.favBaseHeight = 0
     drag.favExpandedExtraRows = 0
-    if (isFavBoxInitialized()) {
+    if (uiReady) {
         val lp = favBox.layoutParams
         if (lp != null && lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
             lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -302,7 +302,7 @@ internal fun MainActivity.resetAllDisplacements() {
 }
 
 internal fun MainActivity.updateFavGridExpansion(nextFav: Int?) {
-    if (!isFavBoxInitialized() || drag.favBaseHeight <= 0) return
+    if (!uiReady || drag.favBaseHeight <= 0) return
     val currentCount = drag.favSlotViews.size
     val currentRows = maxOf(2, (currentCount + 1) / 2)
     val willAddItem = drag.favFromIdx == null && nextFav != null

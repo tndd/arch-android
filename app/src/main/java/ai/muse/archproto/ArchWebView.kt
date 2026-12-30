@@ -9,6 +9,7 @@ import android.webkit.WebView
 /** バックグラウンド再生中は Chromium に非表示を通知しない。 */
 internal class ArchWebView(
     context: Context,
+    private val isActivityStopped: () -> Boolean = { false },
     private val shouldKeepVisibleInBackground: () -> Boolean
 ) : WebView(context) {
     init {
@@ -24,22 +25,56 @@ internal class ArchWebView(
     private var pageHeight = 0
     private var pipTransform = false
     internal val isPipTransformed: Boolean get() = pipTransform
+    internal val isRestoringAfterPip: Boolean get() = pipRestore != null
 
     // 停止中に DOM を戻しても、復帰直後は PiP の描画が残り得る。
     // WebView は描画し続け、通常ページのフレームが用意できるまで覆う。
     private var pipRestore: PipRestore? = null
 
-    fun restoreAfterPipDismiss(script: String) {
+    fun resetPipTransform() {
+        if (!pipTransform) return
+        pipTransform = false
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
+        if (android.os.Build.VERSION.SDK_INT >= 28) resetPivot()
+    }
+
+    fun restoreAfterPipDismiss(
+        script: String,
+        restoreToken: Long = 0L,
+        onScriptEvaluated: (() -> Unit)? = null
+    ) {
         cancelPipRestore()
-        val restore = PipRestore()
+        val restore = PipRestore(token = restoreToken)
         pipRestore = restore
         invalidate()
-        evaluateJavascript(script) {
-            if (pipRestore === restore) {
+        evaluateJavascript(script) { raw ->
+            if (pipRestore === restore && raw != "\"pending\"") {
                 restore.layoutRestored = true
                 restore.requestFrameIfReady()
             }
+            onScriptEvaluated?.invoke()
         }
+    }
+
+    fun maskUntilNextFrame(pendingToken: Long = 0L) {
+        val current = pipRestore
+        if (current != null && (pendingToken == 0L || current.token == pendingToken)) return
+        cancelPipRestore()
+        val restore = PipRestore(token = pendingToken).apply {
+            layoutRestored = pendingToken == 0L
+        }
+        pipRestore = restore
+        invalidate()
+    }
+
+    fun markPipLayoutRestored(token: Long) {
+        val restore = pipRestore ?: return
+        if (token != 0L && restore.token != token) return
+        restore.layoutRestored = true
+        restore.requestFrameIfReady()
     }
 
     fun cancelPipRestore() {
@@ -49,7 +84,7 @@ internal class ArchWebView(
         invalidate()
     }
 
-    private inner class PipRestore : VisualStateCallback(), Runnable {
+    private inner class PipRestore(val token: Long) : VisualStateCallback(), Runnable {
         var layoutRestored = false
         var drawing = false
         private var requested = false
@@ -71,7 +106,11 @@ internal class ArchWebView(
         super.onDraw(canvas)
         val restore = pipRestore ?: return
         canvas.drawColor(((parent as? View)?.background as? ColorDrawable)?.color ?: android.graphics.Color.BLACK)
-        if (!restore.drawing) {
+        val isVisibleWindowDraw = isAttachedToWindow &&
+            windowVisibility == View.VISIBLE &&
+            !isActivityStopped() &&
+            (!isHardwareAccelerated || canvas.isHardwareAccelerated)
+        if (!restore.drawing && isVisibleWindowDraw) {
             restore.drawing = true
             // レンダラーが応答しない場合の保険。停止中の時間は含めない。
             postDelayed(restore, 1500L)
@@ -101,14 +140,7 @@ internal class ArchWebView(
                 pageWidth = w
                 pageHeight = h
             }
-            if (pipTransform) {
-                pipTransform = false
-                scaleX = 1f
-                scaleY = 1f
-                translationX = 0f
-                translationY = 0f
-                if (android.os.Build.VERSION.SDK_INT >= 28) resetPivot()
-            }
+            resetPipTransform()
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }

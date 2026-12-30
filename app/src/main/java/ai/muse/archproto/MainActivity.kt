@@ -187,37 +187,11 @@ class MainActivity : Activity() {
     private var pendingViewIntent = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
-    private var stopped = false
-    private var stopOnPipDismiss: (() -> Unit)? = null
     private var lastAutoEnterEnabled = false
     private var mediaCommandListener: ((String) -> Unit)? = null
 
-    // Lateinit readiness accessors for Kotlin extension files in this package
+    // Lateinit readiness accessors used before startApp() completes (and by instrumentation tests)
     internal fun isWebViewInitialized(): Boolean = ::webView.isInitialized
-    internal fun isWebViewManagerInitialized(): Boolean = ::webViewManager.isInitialized
-    internal fun isFindInPageInitialized(): Boolean = ::findInPageController.isInitialized
-    internal fun isSettingsControllerInitialized(): Boolean = ::settingsController.isInitialized
-    internal fun isHistoryControllerInitialized(): Boolean = ::historyController.isInitialized
-    internal fun isNavGestureControllerInitialized(): Boolean = ::navGestureController.isInitialized
-    internal fun isCommandBarOverlayInitialized(): Boolean = ::commandBarOverlay.isInitialized
-    internal fun isCommandBarInputRowInitialized(): Boolean = ::commandBarInputRow.isInitialized
-    internal fun isCommandBarResultsBoxInitialized(): Boolean = ::commandBarResultsBox.isInitialized
-    internal fun isFavBoxInitialized(): Boolean = ::favBox.isInitialized
-    internal fun isWebContainerInitialized(): Boolean = ::webContainer.isInitialized
-    internal fun isPullRefreshInitialized(): Boolean = ::pullRefreshBadge.isInitialized
-    internal fun isPinnedBoxInitialized(): Boolean = ::pinnedBox.isInitialized
-    internal fun isTabRecyclerInitialized(): Boolean = ::tabRecycler.isInitialized
-    internal fun isTabScrollWrapInitialized(): Boolean = ::tabScrollWrap.isInitialized
-    internal fun isSidebarInitialized(): Boolean = ::sidebar.isInitialized
-    internal fun isSidebarPinInitialized(): Boolean = ::sidebarPinBtn.isInitialized && ::sidebarPinIcon.isInitialized
-    internal fun isAddressRowInitialized(): Boolean = ::addressRow.isInitialized && ::addressSliderIcon.isInitialized
-    internal fun isSidebarDividerInitialized(): Boolean = ::sidebarDividerLine.isInitialized
-    internal fun isCommandBarSearchIconInitialized(): Boolean = ::commandBarSearchIcon.isInitialized
-    internal fun isPageProgressBarInitialized(): Boolean = ::pageProgressBar.isInitialized
-    internal fun isSpaceIndicatorBoxInitialized(): Boolean = ::spaceIndicatorBox.isInitialized
-    internal fun isSpaceContentBoxInitialized(): Boolean = ::spaceContentBox.isInitialized
-    internal fun isFaviconCacheInitialized(): Boolean = ::faviconCache.isInitialized
-    internal fun isAddressEditInitialized(): Boolean = ::addressEdit.isInitialized
 
     internal fun ensureNotificationPermissionForMedia() {
         if (notifPermissionRequested || Build.VERSION.SDK_INT < 33) return
@@ -339,13 +313,11 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                val stop = stopOnPipDismiss
-                stopOnPipDismiss = null
-                if (!moveTaskToBack(true)) stopOnPipDismiss = stop
+                val stop = webViewManager.detachStopOnPipDismiss()
+                if (!moveTaskToBack(true)) webViewManager.restoreStopOnPipDismiss(stop)
             }
             "pipClose" -> if (isInPictureInPictureMode) {
-                stopOnPipDismiss?.invoke()
-                stopOnPipDismiss = null
+                webViewManager.invokeStopOnPipDismiss()
                 finish()
             }
             else -> webViewManager.dispatchMediaCommand(cmd)
@@ -359,13 +331,13 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 34) {
             val cb = object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(backEvent: android.window.BackEvent) {
-                    if (!uiReady || !isStateInitialized() || !isNavGestureControllerInitialized()) return
+                    if (!uiReady) return
                     val isRightEdge = backEvent.swipeEdge == android.window.BackEvent.EDGE_RIGHT
                     val dir = NavGestureDecision.resolveDirection(
                         isRightEdge = isRightEdge,
                         rightEdgeForwardEnabled = state.rightEdgeForwardGesture,
-                        canGoBack = isWebViewInitialized() && !commandBarVisible && webView.canGoBack(),
-                        canGoForward = isWebViewInitialized() && !commandBarVisible && webView.canGoForward(),
+                        canGoBack = !commandBarVisible && webView.canGoBack(),
+                        canGoForward = !commandBarVisible && webView.canGoForward(),
                         hasBlockingOverlay = hasBlockingOverlayForNavGesture()
                     )
                     if (dir != null) {
@@ -374,19 +346,19 @@ class MainActivity : Activity() {
                 }
 
                 override fun onBackProgressed(backEvent: android.window.BackEvent) {
-                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                    if (uiReady && navGestureController.isPeeking) {
                         navGestureController.updatePeek(backEvent.progress)
                     }
                 }
 
                 override fun onBackCancelled() {
-                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                    if (uiReady && navGestureController.isPeeking) {
                         navGestureController.cancelPeek()
                     }
                 }
 
                 override fun onBackInvoked() {
-                    if (isNavGestureControllerInitialized() && navGestureController.isPeeking) {
+                    if (uiReady && navGestureController.isPeeking) {
                         navGestureController.commitPeek()
                         return
                     }
@@ -504,9 +476,9 @@ class MainActivity : Activity() {
         sheetPresenter = SheetPresenter(this).also { overlayPanels += it }
         snackbarPresenter = SnackbarPresenter(this).also { overlayPanels += it }
 
+        uiReady = true
         setContentView(root)
         setupEdgeToEdge()
-        uiReady = true
         runAutoCloseTabs()
         applyDarkMode()
         val isViewIntent = intent?.action == Intent.ACTION_VIEW
@@ -624,27 +596,16 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        stopped = false
+        if (::webViewManager.isInitialized) webViewManager.onActivityStart()
     }
 
     override fun onStop() {
         super.onStop()
-        stopped = true
-        stopDismissedPip()
-    }
-
-    // システムの × が setCloseAction を経由せず直接小窓を閉じる端末もある。
-    // 停止と PiP 離脱の両方を確認する。画面消灯や最大化だけでは止めない。
-    private fun stopDismissedPip() {
-        if (stopped && !isInPictureInPictureMode && !isChangingConfigurations) {
-            stopOnPipDismiss?.invoke()
-            stopOnPipDismiss = null
-        }
+        if (::webViewManager.isInitialized) webViewManager.onActivityStop(isChangingConfigurations)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!isInPictureInPictureMode) stopOnPipDismiss = null
         if (!uiReady || !::state.isInitialized) return
         if (::webViewManager.isInitialized) webViewManager.onActivityResume()
         runAutoCloseTabs()
@@ -689,31 +650,32 @@ class MainActivity : Activity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!uiReady) return
-        Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$stopped")
+        val isStopped = ::webViewManager.isInitialized && webViewManager.pipMedia.lifecycle.isStopped
+        Log.d("ArchPip", "onPipModeChanged=$isInPictureInPictureMode stopped=$isStopped")
         if (isInPictureInPictureMode) {
             if (sidebarOpen && !isTwoPaneActive) closeSidebar()
             dismissActiveSheet()
             hideSettingsPage()
             hideHistoryPage()
             hideFindInPage()
-            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.GONE
-            if (isWebContainerInitialized()) webContainer.setPadding(0, 0, 0, 0)
-            if (::webViewManager.isInitialized) {
-                if (fullscreenView == null) webViewManager.setPipVideoPresentation(true)
-                stopOnPipDismiss = webViewManager.pipStopAction()
-            }
+            pageProgressBar.visibility = View.GONE
+            webContainer.setPadding(0, 0, 0, 0)
+            webViewManager.onPipModeChanged(
+                isInPip = true,
+                isChangingConfigurations = isChangingConfigurations,
+                hasFullscreenView = fullscreenView != null
+            )
         } else {
-            if (isStateInitialized()) {
-                state.lastPausedAt = System.currentTimeMillis()
-            }
-            if (::webViewManager.isInitialized) {
-                webViewManager.setPipVideoPresentation(false, restoringAfterStop = stopped)
-            }
-            if (isPageProgressBarInitialized()) pageProgressBar.visibility = View.VISIBLE
-            if (isWebContainerInitialized()) webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
-            if (isWebViewInitialized()) webView.requestLayout()
+            state.lastPausedAt = System.currentTimeMillis()
+            webViewManager.onPipModeChanged(
+                isInPip = false,
+                isChangingConfigurations = isChangingConfigurations,
+                hasFullscreenView = fullscreenView != null
+            )
+            pageProgressBar.visibility = View.VISIBLE
+            webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            webView.requestLayout()
             applyTwoPaneLayout()
-            stopDismissedPip()
             updatePipParams()
         }
     }

@@ -62,16 +62,7 @@ internal fun MainActivity.findCommandBarOriginTab(): CommandBarOrigin? {
 
 internal fun MainActivity.prepareOriginWebViewUnderCommandBar(origin: CommandBarOrigin) {
     val wv = webViewPool[origin.tabId] ?: return
-    if (isWebViewInitialized() && webView !== wv) {
-        webView.visibility = View.GONE
-        if (!webViewManager.shouldKeepPlaying(webView)) {
-            webView.onPause()
-        }
-    }
-    webView = wv
-    wv.animate().cancel()
-    wv.visibility = View.VISIBLE
-    wv.onResume()
+    webViewManager.switchVisibleWebView(wv, resetTransform = false)
     wv.translationX = -pageWidth().toFloat()
     wv.alpha = 1f
 }
@@ -395,7 +386,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
 }
 
 internal fun MainActivity.updateCommandBarCardWidth() {
-    if (!isCommandBarOverlayInitialized()) return
+    if (!uiReady) return
     val cardMaxW = dp(560)
     val availW = resources.displayMetrics.widthPixels - if (isTwoPaneActive) sidebarWidth else 0
     val desiredW = if (availW - dp(32) > cardMaxW) cardMaxW else FrameLayout.LayoutParams.MATCH_PARENT
@@ -408,7 +399,7 @@ internal fun MainActivity.updateCommandBarCardWidth() {
 }
 
 internal fun MainActivity.updateCommandBarInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
-    if (!isCommandBarOverlayInitialized()) return
+    if (!uiReady) return
     val imeOpen = imeInset > 0
     commandBarOverlay.setPadding(
         dp(16),
@@ -426,23 +417,19 @@ internal fun MainActivity.updateCommandBarInsets(topInset: Int, bottomInset: Int
 }
 
 internal fun MainActivity.applyCommandBarTheme() {
-    if (!isCommandBarOverlayInitialized()) return
+    if (!uiReady) return
     val palette = themePalette
     commandBarOverlay.background = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
         intArrayOf(palette.commandBarTop, palette.commandBarBottom)
     )
     commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
-    if (isCommandBarInputRowInitialized()) {
-        commandBarInputRow.background = null
-    }
-    if (isCommandBarSearchIconInitialized()) {
-        commandBarSearchIcon.tintColor = palette.accentColor
-    }
+    commandBarInputRow.background = null
+    commandBarSearchIcon.tintColor = palette.accentColor
 }
 
 internal fun MainActivity.showCommandBar(autoFocus: Boolean) {
-    if (!isCommandBarOverlayInitialized()) return
+    if (!uiReady) return
     applyCommandBarTheme()
     commandBarVisible = true
     commandBarOverlay.visibility = View.VISIBLE
@@ -460,7 +447,7 @@ internal fun MainActivity.showCommandBar(autoFocus: Boolean) {
 }
 
 internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
-    if (!isCommandBarOverlayInitialized() || !commandBarVisible) return
+    if (!uiReady || !commandBarVisible) return
     commandBarVisible = false
     commandBarSuggestSeq++
     commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }

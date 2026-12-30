@@ -105,7 +105,7 @@ internal fun MainActivity.favoriteGlyph(fav: FavoriteData): View {
     }
     box.addView(fallback, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
     box.addView(img, FrameLayout.LayoutParams(dp(26), dp(26)).apply { gravity = Gravity.CENTER })
-    val cached = if (isFaviconCacheInitialized()) faviconCache.getCached(host) else null
+    val cached = if (uiReady) faviconCache.getCached(host) else null
     fun setCrispBitmap(bmp: android.graphics.Bitmap) {
         img.setImageDrawable(BitmapDrawable(resources, bmp).apply {
             isFilterBitmap = true
@@ -116,7 +116,7 @@ internal fun MainActivity.favoriteGlyph(fav: FavoriteData): View {
     }
     if (cached != null) {
         setCrispBitmap(cached)
-    } else if (isFaviconCacheInitialized() && host.isNotBlank()) {
+    } else if (uiReady && host.isNotBlank()) {
         faviconCache.fetch(host) { bmp ->
             setCrispBitmap(bmp)
         }
@@ -176,7 +176,7 @@ private fun MainActivity.toggleStockSection() {
         ?.rotation(if (stockExpanded) 0f else 90f)
         ?.setDuration(180)
         ?.start()
-    if (!isPinnedBoxInitialized()) return
+    if (!uiReady) return
     stockToggleAnimator?.cancel()
     stockToggleAnimator = null
     pinnedBox.animate().cancel()
@@ -311,6 +311,6 @@ internal fun MainActivity.faviconDot(url: String, sizeDp: Int = 22): View {
     val badge = FaviconBadgeView(this, sizeDp = sizeDp).apply {
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
-    badge.bind(url, if (isFaviconCacheInitialized()) faviconCache else null)
+    badge.bind(url, if (uiReady) faviconCache else null)
     return badge
 }

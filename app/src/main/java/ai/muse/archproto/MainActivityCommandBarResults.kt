@@ -36,7 +36,7 @@ internal fun MainActivity.scheduleCommandBarSuggestions(raw: String) {
 }
 
 internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = true) {
-    if (!isCommandBarResultsBoxInitialized()) return
+    if (!uiReady) return
     val query = commandBarInput.text?.toString() ?: ""
     val activeId = if (excludeActiveTab) space.activeTab()?.id else null
     val items = CommandSearch.query(

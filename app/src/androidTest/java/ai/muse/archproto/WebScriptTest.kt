@@ -1,6 +1,8 @@
 package ai.muse.archproto
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
@@ -582,5 +584,104 @@ class WebScriptTest {
         val activity = videoInPip()
         instrumentation.runOnMainSync { activity.buildPipParams().closeAction!!.actionIntent.send() }
         awaitMain { activity.isDestroyed && MediaPlaybackService.commandListener == null }
+    }
+
+    @Test
+    fun evictedTab_reacquiresDocumentStartMediaScript() {
+        val activity = startMainActivityWithPlayingVideo()
+        lateinit var firstTab: TabData
+        instrumentation.runOnMainSync {
+            val app = activity.application as OfflineApplication
+            firstTab = TabData(activity.state.newId(), "https://fixture.invalid/evict-first", "EvictFirst")
+            app.serve(
+                firstTab.id,
+                firstTab.url,
+                firstTab.title,
+                "<script>window.__hadBridgeAtParse = !!window.__archMediaBridgeInstalled;</script>"
+            )
+            activity.space.tabs += firstTab
+            activity.selectTab(firstTab)
+            // LRU 上限(8)を超えるタブを開いて firstTab の WebView を追い出す。
+            repeat(9) { i ->
+                val t = TabData(activity.state.newId(), "https://fixture.invalid/evict-$i", "Evict$i")
+                app.serve(t.id, t.url, t.title)
+                activity.space.tabs += t
+                activity.selectTab(t)
+            }
+            assertFalse(activity.webViewPool.containsKey(firstTab.id))
+            activity.selectTab(firstTab)
+            view = activity.webView
+        }
+        await("document.title==='EvictFirst' && window.__hadBridgeAtParse === true")
+    }
+
+    @Test
+    fun pipExitBeforeStop_masksRestoreAndIgnoresOffscreenDraw() {
+        val activity = startMainActivityWithPlayingVideo()
+        val archView = view as ArchWebView
+        instrumentation.runOnMainSync {
+            activity.webViewManager.onActivityPause()
+            activity.webViewManager.onPipModeChanged(
+                isInPip = true,
+                isChangingConfigurations = false,
+                hasFullscreenView = false
+            )
+        }
+        await("clip.classList.contains('arch-pip-video')")
+        // OS によっては PiP 終了通知が onStop より先に届く。
+        instrumentation.runOnMainSync {
+            activity.webViewManager.onPipModeChanged(
+                isInPip = false,
+                isChangingConfigurations = false,
+                hasFullscreenView = false
+            )
+            activity.webViewManager.onActivityStop(isChangingConfigurations = false)
+            assertTrue(archView.isRestoringAfterPip)
+            assertFalse(archView.isPipTransformed)
+            // オフスクリーンのスナップショット描画で覆いの解除処理が進まないこと。
+            val offscreen = Bitmap.createBitmap(64, 64, Bitmap.Config.RGB_565)
+            archView.draw(Canvas(offscreen))
+            offscreen.recycle()
+            assertTrue(archView.isRestoringAfterPip)
+        }
+        await("clip.paused && !clip.classList.contains('arch-pip-video')")
+        instrumentation.runOnMainSync {
+            activity.webViewManager.onActivityStart()
+            activity.webViewManager.onActivityResume()
+            archView.invalidate()
+        }
+        awaitMain { !archView.isRestoringAfterPip }
+    }
+
+    @Test
+    fun delayedStop_cancelsResumeOnGuardedOriginalVideo() {
+        val activity = startMainActivityWithPlayingVideo()
+        lateinit var stopOriginal: () -> Unit
+        instrumentation.runOnMainSync {
+            activity.webViewManager.preparePipEnter()
+            stopOriginal = checkNotNull(activity.webViewManager.pipStopAction())
+        }
+        js("""
+            (() => {
+              window.__archSetAppBackgrounded(true);
+              const clip2=document.createElement('video');
+              clip2.id='clip2';
+              clip2.playsInline=true;
+              clip2.style.cssText='position:fixed;top:0;left:0;width:60vw;height:40vh';
+              const c=document.createElement('canvas');
+              c.width=320;c.height=180;
+              const painter=c.getContext('2d');
+              clip2.srcObject=c.captureStream(10);
+              setInterval(()=>painter.fillRect(0,0,320,180),80);
+              document.body.appendChild(clip2);
+              clip2.play();
+              clip.style.cssText='position:fixed;left:-2000px;top:0;width:10px;height:10px';
+            })();
+        """)
+        await("clip2.currentTime>0 && !clip.paused")
+        instrumentation.runOnMainSync { stopOriginal() }
+        await("clip.paused")
+        SystemClock.sleep(300)
+        assertEquals("true", js("clip.paused && !clip2.paused"))
     }
 }

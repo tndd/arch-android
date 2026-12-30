@@ -508,7 +508,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             }
         }
         val favVer: (String) -> Int = { host ->
-            if (activity.isFaviconCacheInitialized()) activity.faviconCache.getVersion(host) else 0
+            if (activity.uiReady) activity.faviconCache.getVersion(host) else 0
         }
         val built = HistoryTimelineBuilder.build(
             records = rawRecords,
@@ -526,28 +526,28 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 // ---- MainActivity compatibility entry points -------------------------------
 
 internal fun MainActivity.beginHistoryDrag() {
-    if (isHistoryControllerInitialized()) historyController.beginDrag()
+    if (uiReady) historyController.beginDrag()
 }
 
 internal fun MainActivity.applyHistoryDrag(dx: Float) {
-    if (isHistoryControllerInitialized()) historyController.applyDrag(dx)
+    if (uiReady) historyController.applyDrag(dx)
 }
 
 internal fun MainActivity.finishHistoryDrag(dx: Float, vx: Float = 0f) {
-    if (isHistoryControllerInitialized()) historyController.finishDrag(dx, vx)
+    if (uiReady) historyController.finishDrag(dx, vx)
 }
 
 internal fun MainActivity.slideHistoryOut() {
-    if (isHistoryControllerInitialized()) historyController.slideOut()
+    if (uiReady) historyController.slideOut()
 }
 
 internal fun MainActivity.hideHistoryPage() {
-    if (isHistoryControllerInitialized()) historyController.hide()
+    if (uiReady) historyController.hide()
 }
 
 internal fun MainActivity.isHistoryPageShown(): Boolean =
-    isHistoryControllerInitialized() && historyController.isShown()
+    uiReady && historyController.isShown()
 
 internal fun MainActivity.refreshHistoryPage() {
-    if (isHistoryControllerInitialized()) historyController.refresh()
+    if (uiReady) historyController.refresh()
 }

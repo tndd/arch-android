@@ -63,6 +63,9 @@ internal class NavigationGestureController(
     /** Captures a 0.5x RGB_565 snapshot for `(tabId, currentHistoryIndex)`. */
     fun captureCurrentPage(tabId: Long, wv: WebView) {
         if (isPeeking || activePreviewLayer != null) return
+        if (activity.isInPictureInPictureMode) return
+        if (!wv.isAttachedToWindow || wv.windowVisibility != View.VISIBLE) return
+        if ((wv as? ArchWebView)?.isRestoringAfterPip == true) return
         val w = wv.width
         val h = wv.height
         if (w <= 0 || h <= 0 || wv.visibility != View.VISIBLE) return
@@ -366,7 +369,7 @@ internal class NavigationGestureController(
             layoutParams = LinearLayout.LayoutParams(activity.dp(40), activity.dp(40)).apply {
                 bottomMargin = activity.dp(12)
             }
-            bind(url, if (activity.isFaviconCacheInitialized()) activity.faviconCache else null)
+            bind(url, if (activity.uiReady) activity.faviconCache else null)
         }
         card.addView(badge)
         card.addView(TextView(activity).apply {

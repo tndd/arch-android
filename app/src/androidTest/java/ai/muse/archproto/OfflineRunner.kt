@@ -18,7 +18,7 @@ class OfflineRunner : AndroidJUnitRunner() {
 }
 
 class OfflineApplication : Application(), WebResourceProvider {
-    private data class Page(val title: String, val requests: AtomicInteger = AtomicInteger())
+    private data class Page(val title: String, val body: String = "Local visit", val requests: AtomicInteger = AtomicInteger())
     private val pages = ConcurrentHashMap<Pair<Long, String>, Page>()
 
     override fun onCreate() {
@@ -32,8 +32,8 @@ class OfflineApplication : Application(), WebResourceProvider {
         }
     }
 
-    fun serve(tabId: Long, url: String, title: String): AtomicInteger {
-        val page = Page(title)
+    fun serve(tabId: Long, url: String, title: String, body: String = "Local visit"): AtomicInteger {
+        val page = Page(title, body)
         pages[tabId to url] = page
         return page.requests
     }
@@ -49,7 +49,7 @@ class OfflineApplication : Application(), WebResourceProvider {
                 emptyMap(), ByteArrayInputStream(ByteArray(0)))
         page.requests.incrementAndGet()
         val title = page.title
-        val html = "<!doctype html><title>$title</title><body>Local visit</body>"
+        val html = "<!doctype html><title>$title</title><body>${page.body}</body>"
         return WebResourceResponse("text/html", "UTF-8", 200, "OK",
             mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(html.toByteArray()))
     }

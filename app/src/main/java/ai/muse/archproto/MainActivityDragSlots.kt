@@ -21,7 +21,7 @@ private fun findFolderBar(wrap: View): View? {
 }
 
 internal fun MainActivity.collectPinnedFolderBlocks(): List<FolderBlock> {
-    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+    if (!uiReady || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
         return emptyList()
     }
     val blocks = mutableListOf<FolderBlock>()
@@ -68,7 +68,7 @@ internal fun MainActivity.collectPinnedFolderBlocks(): List<FolderBlock> {
 }
 
 internal fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
-    if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+    if (!uiReady || !tabRecycler.isAttachedToWindow) return emptyList()
     val ordered = mutableListOf<Pair<View, Rect>>()
     for (i in 0 until tabRecycler.childCount) {
         val child = tabRecycler.getChildAt(i)
@@ -125,7 +125,7 @@ internal fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
 }
 
 private fun MainActivity.collectPinnedUnfiledTabs(): List<Triple<View, Rect, TabData>> {
-    if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+    if (!uiReady || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
         return emptyList()
     }
     val out = mutableListOf<Triple<View, Rect, TabData>>()
@@ -140,7 +140,7 @@ private fun MainActivity.collectPinnedUnfiledTabs(): List<Triple<View, Rect, Tab
 }
 
 private fun MainActivity.collectFlowUnfiledTabs(): List<Triple<View, Rect, TabData>> {
-    if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+    if (!uiReady || !tabRecycler.isAttachedToWindow) return emptyList()
     val out = mutableListOf<Triple<View, Rect, TabData>>()
     for (i in 0 until tabRecycler.childCount) {
         val child = tabRecycler.getChildAt(i)
@@ -157,7 +157,7 @@ private fun MainActivity.collectFlowUnfiledTabs(): List<Triple<View, Rect, TabDa
 private fun MainActivity.collectFolderChildTabs(folderId: Long, pinned: Boolean): List<Triple<View, Rect, TabData>> {
     val out = mutableListOf<Triple<View, Rect, TabData>>()
     if (pinned) {
-        if (!isPinnedBoxInitialized() || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
+        if (!uiReady || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
             return emptyList()
         }
         for (i in 0 until pinnedBox.childCount) {
@@ -168,7 +168,7 @@ private fun MainActivity.collectFolderChildTabs(folderId: Long, pinned: Boolean)
             }
         }
     } else {
-        if (!isTabRecyclerInitialized() || !tabRecycler.isAttachedToWindow) return emptyList()
+        if (!uiReady || !tabRecycler.isAttachedToWindow) return emptyList()
         for (i in 0 until tabRecycler.childCount) {
             val child = tabRecycler.getChildAt(i)
             val holder = tabRecycler.getChildViewHolder(child) as? TabRowHolder ?: continue
@@ -188,7 +188,7 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
     var from: Int? = null
-    if (isFavBoxInitialized()) {
+    if (uiReady) {
         for (i in 0 until favBox.childCount) {
             val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
             for (j in 0 until rowBox.childCount) {
@@ -204,7 +204,7 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     drag.favSlotRects = rects
     drag.favFromIdx = from
     drag.favInsertIdx = null
-    drag.favBaseHeight = if (isFavBoxInitialized()) favBox.height else 0
+    drag.favBaseHeight = if (uiReady) favBox.height else 0
     drag.favExpandedExtraRows = 0
 }
 
@@ -221,7 +221,7 @@ internal fun MainActivity.captureShelfSlots(dragged: TabData?) {
         rects += r
         tabs += t
     }
-    val pinnedRect = if (isPinnedBoxInitialized() && pinnedBox.isAttachedToWindow) screenRect(pinnedBox) else Rect()
+    val pinnedRect = if (uiReady && pinnedBox.isAttachedToWindow) screenRect(pinnedBox) else Rect()
     drag.shelfSlotViews = views
     drag.shelfSlotRects = rects
     drag.shelfSlotTabs = tabs
@@ -244,7 +244,7 @@ internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
         rects += r
         tabs += t
     }
-    val wrapRect = if (isTabScrollWrapInitialized() && tabScrollWrap.isAttachedToWindow) screenRect(tabScrollWrap) else Rect()
+    val wrapRect = if (uiReady && tabScrollWrap.isAttachedToWindow) screenRect(tabScrollWrap) else Rect()
     drag.flowSlotViews = views
     drag.flowSlotRects = rects
     drag.flowSlotTabs = tabs

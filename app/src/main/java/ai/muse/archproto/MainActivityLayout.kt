@@ -114,7 +114,7 @@ internal fun MainActivity.setupEdgeToEdge() {
 }
 
 internal fun MainActivity.updatePageProgress(progress: Int) {
-    if (!isPageProgressBarInitialized()) return
+    if (!uiReady) return
     val p = progress.coerceIn(0, 100)
     pageProgressBar.animate().cancel()
     if (p < 100) {
@@ -164,13 +164,13 @@ internal fun MainActivity.toggleTwoPaneSidebar() {
 }
 
 internal fun MainActivity.applyTwoPaneLayout() {
-    if (!isSidebarInitialized() || isInPictureInPictureMode) return
+    if (!uiReady || isInPictureInPictureMode) return
     val eligible = canUseTwoPane()
     if (!eligible && sidebarPinnedTwoPane) {
         sidebarPinnedTwoPane = false
     }
     val active = isTwoPaneActive
-    if (isSidebarPinInitialized()) {
+    if (uiReady) {
         sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
         sidebarPinBtn.background = if (active) {
             rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)
@@ -188,7 +188,7 @@ internal fun MainActivity.applyTwoPaneLayout() {
         }
     }
     val contentLeft = if (active) sidebarWidth else 0
-    if (isWebContainerInitialized()) {
+    if (uiReady) {
         (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.leftMargin != contentLeft) {
                 lp.leftMargin = contentLeft
@@ -196,7 +196,7 @@ internal fun MainActivity.applyTwoPaneLayout() {
             }
         }
     }
-    if (isCommandBarOverlayInitialized()) {
+    if (uiReady) {
         (commandBarOverlay.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.leftMargin != contentLeft) {
                 lp.leftMargin = contentLeft
@@ -204,7 +204,7 @@ internal fun MainActivity.applyTwoPaneLayout() {
             }
         }
     }
-    if (isFindInPageInitialized()) {
+    if (uiReady) {
         findInPageController.applyTwoPaneOffset(contentLeft)
     }
     sidebar.animate().cancel()
@@ -223,7 +223,7 @@ internal fun MainActivity.hideKeyboard() {
     val imm = getSystemService(InputMethodManager::class.java)
     val token = currentFocus?.windowToken ?: window.decorView.windowToken
     imm?.hideSoftInputFromWindow(token, 0)
-    if (isAddressEditInitialized()) addressEdit.clearFocus()
+    if (uiReady) addressEdit.clearFocus()
 }
 
 internal fun MainActivity.showKeyboard(target: View) {

@@ -10,7 +10,7 @@ import android.widget.ImageView
 // ---- Pull-to-refresh indicator, new-page swipe transition & nav slide ------
 
 internal fun MainActivity.resetPullRefreshIndicatorImmediate() {
-    if (!isPullRefreshInitialized()) return
+    if (!uiReady) return
     pullRefreshGeneration++
     pullRefreshBadge.animate().cancel()
     pullRefreshIcon.animate().cancel()
@@ -25,7 +25,7 @@ internal fun MainActivity.resetPullRefreshIndicatorImmediate() {
 }
 
 internal fun MainActivity.pulsePullRefreshArmed() {
-    if (!isPullRefreshInitialized()) return
+    if (!uiReady) return
     // Animate the inner spinner icon so continuous ACTION_MOVE updates on the badge never cancel it.
     pullRefreshIcon.animate().cancel()
     pullRefreshIcon.animate()
@@ -47,7 +47,7 @@ internal fun MainActivity.pulsePullRefreshArmed() {
 }
 
 internal fun MainActivity.updatePullRefreshIndicator(progress: Float, armed: Boolean) {
-    if (!isPullRefreshInitialized()) return
+    if (!uiReady) return
     val p = themePalette
     pullRefreshGeneration++
     pullRefreshBadge.animate().cancel()
@@ -73,7 +73,7 @@ internal fun MainActivity.updatePullRefreshIndicator(progress: Float, armed: Boo
 }
 
 internal fun MainActivity.startPullRefreshSpinning(): Int {
-    if (!isPullRefreshInitialized()) return pullRefreshGeneration
+    if (!uiReady) return pullRefreshGeneration
     val gen = ++pullRefreshGeneration
     pullRefreshBadge.animate().cancel()
     val spinner = pullRefreshIcon as? IOSRefreshSpinnerView
@@ -95,7 +95,7 @@ internal fun MainActivity.startPullRefreshSpinning(): Int {
 }
 
 internal fun MainActivity.dismissPullRefreshIndicator(expectedGeneration: Int) {
-    if (!isPullRefreshInitialized()) return
+    if (!uiReady) return
     if (expectedGeneration != pullRefreshGeneration) return
     val gen = ++pullRefreshGeneration
     pullRefreshBadge.animate().cancel()
@@ -332,7 +332,7 @@ private fun MainActivity.animateNavSlide(backward: Boolean, snapshot: Bitmap?) {
 internal fun MainActivity.goBackAnimated() {
     if (!webView.canGoBack()) return
     state.activeDisplayTabId()?.let { id ->
-        if (isNavGestureControllerInitialized()) navGestureController.captureCurrentPage(id, webView)
+        if (uiReady) navGestureController.captureCurrentPage(id, webView)
     }
     val snap = captureWebViewSnapshot()
     webView.goBack()
@@ -342,7 +342,7 @@ internal fun MainActivity.goBackAnimated() {
 internal fun MainActivity.goForwardAnimated() {
     if (!webView.canGoForward()) return
     state.activeDisplayTabId()?.let { id ->
-        if (isNavGestureControllerInitialized()) navGestureController.captureCurrentPage(id, webView)
+        if (uiReady) navGestureController.captureCurrentPage(id, webView)
     }
     val snap = captureWebViewSnapshot()
     webView.goForward()
