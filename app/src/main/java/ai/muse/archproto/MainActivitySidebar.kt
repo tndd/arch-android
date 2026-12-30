@@ -170,6 +170,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressRow.addView(addressLockIcon)
     addressEdit = EditText(this).apply {
         textSize = 15f
+        includeFontPadding = false
         setTextColor(textMain)
         setHintTextColor(muted)
         hint = "検索または URL を入力..."
@@ -179,7 +180,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         isCursorVisible = false
         imeOptions = EditorInfo.IME_ACTION_GO
         background = null
-        setPadding(dp(10), dp(11), dp(4), dp(11))
+        setPadding(dp(10), dp(9), dp(4), dp(9))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         setOnClickListener { openCommandBarForCurrentUrl() }
         setOnEditorActionListener { _, actionId, ev ->
@@ -249,7 +250,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
     }
     bar.addView(favBox)
 
@@ -287,7 +288,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     divider.addView(sidebarDividerLine)
     divider.addView(TextView(this).apply {
         text = "すべて閉じる"
-        textSize = 13.5f
+        textSize = 13f
+        includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(10), 0, 0, 0)
         setOnClickListener { clearUnpinnedTabs() }
@@ -300,12 +302,13 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = rippleBorderless(10)
-        setPadding(dp(11), dp(10), dp(8), dp(10))
+        setPadding(dp(11), dp(8), dp(8), dp(8))
         setOnClickListener { addTab() }
     }
     newTabRow.addView(TextView(this).apply {
         text = "+"
         textSize = 20f
+        includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
@@ -313,6 +316,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     newTabRow.addView(TextView(this).apply {
         text = "新しいタブ"
         textSize = 15f
+        includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(11), 0, 0, 0)
     })
