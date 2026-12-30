@@ -189,20 +189,184 @@ class BrowserState(
 
     fun newId(): Long = idSeq++
 
+    internal data class RemoveTabResult(
+        val originalIndex: Int,
+        val wasActiveInSpace: Boolean,
+        val wasDisplayed: Boolean,
+        val fallbackNewTab: TabData?,
+        val nextDisplayedTab: TabData?
+    )
+
+    internal data class MoveFavoriteResult(
+        val tab: TabData,
+        val obsoleteWebViewTabId: Long?,
+        val shouldDisplayTab: Boolean
+    )
+
     /** WebView と履歴を維持するため、移動元の ID をタイルに引き継ぐ。 */
-    internal fun moveTabToFavorite(tab: TabData, name: String): FavoriteData? {
+    internal fun moveTabToFavorite(
+        tab: TabData,
+        name: String,
+        insertIndex: Int? = null
+    ): FavoriteData? {
         val space = currentSpace()
         val index = space.tabs.indexOf(tab)
         if (index < 0) return null
+        if (favorites.any { urlMatchesFavorite(tab.url, it.url) || it.url == tab.url }) return null
         val selected = space.activeTab() == tab
         val displayed = activeDisplayTabId() == tab.id
         space.tabs.removeAt(index)
         if (space.tabs.isEmpty()) space.tabs += TabData(newId(), NEW_TAB_URL, NEW_TAB_TITLE)
         if (selected) space.activeTabId = space.tabs[minOf(index, space.tabs.lastIndex)].id
         val favorite = FavoriteData(name, tab.url, tabId = tab.id)
-        favorites += favorite
+        val pos = (insertIndex ?: favorites.size).coerceIn(0, favorites.size)
+        favorites.add(pos, favorite)
         if (displayed) activeFavoriteTabId = favorite.tabId
         return favorite
+    }
+
+    /**
+     * タイルを現在スペースのタブ（フロー／ストック／フォルダ）へ戻す。
+     * 同一URLの既存タブがない場合は `fav.tabId` をそのまま引き継ぎ、WebView と履歴を維持する。
+     */
+    internal fun moveFavoriteToTab(
+        fav: FavoriteData,
+        pinned: Boolean = false,
+        folderId: Long? = null,
+        insertIndex: Int? = null,
+        activateInSpace: Boolean = false,
+        now: Long = System.currentTimeMillis()
+    ): MoveFavoriteResult? {
+        if (fav !in favorites) return null
+        val sp = currentSpace()
+        val wasActiveFav = activeFavoriteTabId == fav.tabId
+        val existing = if (pinned || folderId != null) sp.tabs.firstOrNull { it.url == fav.url } else null
+        val targetTab: TabData
+        var obsoleteId: Long? = null
+
+        if (existing != null) {
+            targetTab = existing
+            obsoleteId = fav.tabId
+            if (pinned) existing.pinTo(folderId) else existing.unpin(folderId)
+            if (folderId != null) {
+                sp.tabs.remove(existing)
+                sp.tabs += existing
+            } else if (pinned && insertIndex != null) {
+                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != existing.id }
+                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id != existing.id }.toMutableList()
+                unfiledPinned.add(insertIndex.coerceIn(0, unfiledPinned.size), existing)
+                val rest = sp.tabs.filter { !it.pinned }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedFolderTabs)
+                sp.tabs.addAll(unfiledPinned)
+                sp.tabs.addAll(rest)
+            }
+        } else {
+            targetTab = TabData(
+                id = fav.tabId,
+                url = fav.effectiveUrl,
+                title = fav.displayTitle,
+                pinned = pinned,
+                folderId = folderId,
+                lastActiveTime = now,
+                pinnedUrl = if (pinned) fav.url else null,
+                pinnedTitle = if (pinned) fav.name else null
+            )
+            if (pinned && folderId == null) {
+                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null }
+                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null }.toMutableList()
+                val pos = (insertIndex ?: unfiledPinned.size).coerceIn(0, unfiledPinned.size)
+                unfiledPinned.add(pos, targetTab)
+                val rest = sp.tabs.filter { !it.pinned }
+                sp.tabs.clear()
+                sp.tabs.addAll(pinnedFolderTabs)
+                sp.tabs.addAll(unfiledPinned)
+                sp.tabs.addAll(rest)
+            } else {
+                sp.tabs += targetTab
+            }
+        }
+
+        favorites.remove(fav)
+        val shouldDisplay = wasActiveFav || activateInSpace
+        if (shouldDisplay) {
+            activeFavoriteTabId = -1L
+            sp.activeTabId = targetTab.id
+        } else if (sp.activeTab() == null) {
+            sp.activeTabId = targetTab.id
+        }
+        return MoveFavoriteResult(
+            tab = targetTab,
+            obsoleteWebViewTabId = obsoleteId,
+            shouldDisplayTab = shouldDisplay
+        )
+    }
+
+    /**
+     * スペースからタブを削除する。お気に入り表示中に裏のスペースタブを閉じた場合は
+     * `activeFavoriteTabId` を壊さず、表示中の WebView も奪わない。
+     */
+    internal fun removeTabFromSpace(space: SpaceData, tab: TabData): RemoveTabResult? {
+        val idx = space.tabs.indexOf(tab)
+        if (idx < 0) return null
+        val wasActiveInSpace = space.activeTab()?.id == tab.id
+        val wasDisplayed = activeFavoriteTabId == -1L && currentSpaceId == space.id && wasActiveInSpace
+        space.tabs.removeAt(idx)
+        var fallback: TabData? = null
+        var nextDisplayed: TabData? = null
+        when {
+            space.tabs.isEmpty() -> {
+                val fresh = TabData(newId(), NEW_TAB_URL, NEW_TAB_TITLE)
+                space.tabs += fresh
+                space.activeTabId = fresh.id
+                fallback = fresh
+                if (wasDisplayed) nextDisplayed = fresh
+            }
+            wasActiveInSpace -> {
+                val next = space.tabs[minOf(idx, space.tabs.lastIndex)]
+                space.activeTabId = next.id
+                if (wasDisplayed) nextDisplayed = next
+            }
+        }
+        return RemoveTabResult(
+            originalIndex = idx,
+            wasActiveInSpace = wasActiveInSpace,
+            wasDisplayed = wasDisplayed,
+            fallbackNewTab = fallback,
+            nextDisplayedTab = nextDisplayed
+        )
+    }
+
+    /** 削除・アーカイブ直後の Undo 復元。表示を切り替えるべきときのみ true を返す。 */
+    internal fun restoreTabToSpace(
+        space: SpaceData,
+        tab: TabData,
+        originalIndex: Int,
+        wasActiveInSpace: Boolean,
+        wasDisplayed: Boolean,
+        fallbackNewTab: TabData?
+    ): Boolean {
+        if (fallbackNewTab != null && isNewTabUrl(fallbackNewTab.url)) {
+            space.tabs.remove(fallbackNewTab)
+        }
+        if (space.tabs.none { it.id == tab.id }) {
+            val fid = tab.folderId
+            if (fid != null) {
+                val folder = space.folders.firstOrNull { it.id == fid }
+                if (folder == null || folder.pinned != tab.pinned) {
+                    tab.folderId = null
+                }
+            }
+            space.tabs.add(originalIndex.coerceIn(0, space.tabs.size), tab)
+        }
+        if (wasActiveInSpace) {
+            space.activeTabId = tab.id
+        }
+        if (wasDisplayed && currentSpaceId == space.id) {
+            activeFavoriteTabId = -1L
+            return true
+        }
+        return false
     }
 
     /** Guarantees every favorite tile owns a unique persistent tab ID. */

@@ -1274,12 +1274,15 @@ class GestureJourneyTest {
         )
     }
 
-    // ---- 3. Tab dragged onto the favorites grid registers (copy) ------------
+    // ---- 3. Tab dragged onto the favorites grid moves (same as swipe) -------
 
     @Test
-    fun tabDrag_ontoFavoritesGrid_registersFavorite_tabStays() {
+    fun tabDrag_ontoFavoritesGrid_movesTabWithoutCopy() {
         resetAndLaunch()
         openSidebar()
+
+        val before = awaitState("active moon") { activeTabUrl(it) == URL_MOON }
+        val moonId = space(before).getLong("activeTabId")
 
         // The Gmail tile's label sits inside the favorites grid; the
         // dragged row's centre landing there is the drop.
@@ -1290,14 +1293,18 @@ class GestureJourneyTest {
         val src = rowCenter(1)
         longPressDrag(src.x, src.y, target.x, target.y)
 
-        val after = awaitState("favorite registered") { s ->
-            URL_MOON in favoriteUrls(s)
+        val after = awaitState("favorite moved without copy") { s ->
+            URL_MOON in favoriteUrls(s) && URL_MOON !in tabUrls(s)
         }
         assertEquals(5, favoriteUrls(after).size)
-        assertTrue("the tab itself stays (a copy)", URL_MOON in tabUrls(after))
+        assertEquals(moonId, after.getLong("activeFavoriteTabId"))
+        val favorites = after.getJSONArray("favorites")
+        val moved = (0 until favorites.length()).map { favorites.getJSONObject(it) }
+            .single { it.getString("url") == URL_MOON }
+        assertEquals(moonId, moved.getLong("tabId"))
     }
 
-    // ---- 4. Favorite tile dragged onto the list moves (not a copy) ----------
+    // ---- 4. Favorite tile dragged onto the list moves & preserves tabId -----
     // The tile's drag starts on movement alone since v16 (no
     // long-press gate), so this uses the press-and-move stream.
 
@@ -1306,7 +1313,11 @@ class GestureJourneyTest {
         val activity = launchOfflineSidebarFixture()
         val before = awaitState("seed favorite") { URL_CLAUDE in favoriteUrls(it) }
         val beforeIds = tabsOf(before).map { it.getLong("id") }.toSet()
-        val requests = servePage(activity, before.getLong("idSeq"), URL_CLAUDE, "Offline Muse")
+        val claudeFav = (0 until before.getJSONArray("favorites").length())
+            .map { before.getJSONArray("favorites").getJSONObject(it) }
+            .single { it.getString("url") == URL_CLAUDE }
+        val claudeTabId = claudeFav.getLong("tabId")
+        val requests = servePage(activity, claudeTabId, URL_CLAUDE, "Offline Muse")
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = claude.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val rv = tabRecycler().visibleBounds
@@ -1315,6 +1326,7 @@ class GestureJourneyTest {
         val after = awaitState("favorite moved to a tab") { s ->
             val newTab = tabsOf(s).singleOrNull { it.getLong("id") !in beforeIds }
             URL_CLAUDE !in favoriteUrls(s) && newTab != null &&
+                newTab.getLong("id") == claudeTabId &&
                 newTab.getLong("id") == space(s).getLong("activeTabId") &&
                 newTab.getString("url") == URL_CLAUDE && newTab.getString("title") == "Offline Muse"
         }
@@ -1621,30 +1633,30 @@ class GestureJourneyTest {
         assertEquals(6, tabUrls(after).size)
     }
 
-    // ---- 9. Stocked row dragged onto the grid registers a tile (copy) -------
-    // The reverse trip: shelf → grid is a registration, so the
-    // stocked tab stays where it is and a tile appears. The shelf
-    // row starts its drag on vertical travel alone (horizontal is
-    // the swipe-reveal's), so the finger travels straight up the
-    // row's own x and releases over the grid.
+    // ---- 9. Stocked row dragged onto the grid moves (same as swipe) ---------
 
     @Test
-    fun stockDrag_ontoGrid_registersTile_stockStays() {
+    fun stockDrag_ontoGrid_movesStockWithoutCopy() {
         resetAndLaunch()
         openSidebar()
+
+        val before = awaitState("seed stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
+        val archId = tabsOf(before).single { it.getString("url") == URL_ARCH }.getLong("id")
 
         val src = stockRowCenter()
         val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
         val target = Point(src.x, gmail.visibleBounds.centerY())
         pressMoveDrag(src.x, src.y, target.x, target.y)
 
-        val after = awaitState("stock registered as a tile, tab stays stocked") { s ->
-            URL_ARCH in favoriteUrls(s) &&
-                tabsOf(s).first { it.getString("url") == URL_ARCH }
-                    .optBoolean("pinned", false)
+        val after = awaitState("stock moved to tile without copy") { s ->
+            URL_ARCH in favoriteUrls(s) && URL_ARCH !in tabUrls(s)
         }
         assertEquals(5, favoriteUrls(after).size)
-        assertEquals("no tab is created or lost", 5, tabUrls(after).size)
+        assertEquals(4, tabUrls(after).size)
+        val moved = (0 until after.getJSONArray("favorites").length())
+            .map { after.getJSONArray("favorites").getJSONObject(it) }
+            .single { it.getString("url") == URL_ARCH }
+        assertEquals(archId, moved.getLong("tabId"))
     }
 
     // ---- 10. Favorite tile dragged onto another tile reorders the grid ------
