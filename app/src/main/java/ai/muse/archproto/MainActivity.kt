@@ -25,15 +25,12 @@ import android.view.KeyEvent
 import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
-import java.util.concurrent.Executors
 
 /**
  * Arch Android prototype.
@@ -149,7 +146,12 @@ class MainActivity : Activity() {
     internal lateinit var addressReloadStopBtn: TextView
     internal lateinit var addressSliderIcon: SliderIconView
     internal lateinit var sidebarDividerLine: View
-    internal lateinit var addressEdit: EditText
+    internal lateinit var addressPillText: TextView
+    internal lateinit var sidebarClearBtn: TextView
+    internal lateinit var sidebarNewTabPlus: TextView
+    internal lateinit var sidebarNewTabLabel: TextView
+    internal lateinit var sidebarArchiveIcon: ArchiveBoxIconView
+    internal lateinit var sidebarAddSpaceBtn: TextView
     internal lateinit var favBox: LinearLayout
     internal lateinit var spaceContentBox: LinearLayout
     internal lateinit var spaceHeaderBox: LinearLayout
@@ -190,29 +192,11 @@ class MainActivity : Activity() {
     internal var lastImeInset = 0
     internal var openSwipeView: View? = null
 
-    // Arc-style Command Bar overlay (shown for arch://newtab tabs)
-    internal lateinit var commandBarOverlay: FrameLayout
-    internal lateinit var commandBarCard: LinearLayout
-    internal lateinit var commandBarInputRow: LinearLayout
-    internal lateinit var commandBarSearchIcon: SearchIconView
-    internal lateinit var commandBarModeChip: TextView
-    internal lateinit var commandBarHintRow: TextView
-    internal lateinit var commandBarInput: EditText
-    internal lateinit var commandBarClearBtn: TextView
-    internal lateinit var commandBarResultsBox: LinearLayout
-    internal lateinit var commandBarScroll: ScrollView
-    internal var commandBarMode: CommandSearchMode = CommandSearchMode.NORMAL
-    internal var commandBarUpdatingInput = false
-    internal var commandBarResults: List<CommandResult> = emptyList()
-    internal var commandBarSuggestions: List<String> = emptyList()
-    internal var commandBarSuggestSeq = 0
-    internal val commandBarSuggestHandler = Handler(Looper.getMainLooper())
-    internal var commandBarSuggestRunnable: Runnable? = null
-    internal val commandBarSuggestExecutor = Executors.newSingleThreadExecutor()
-    internal var commandBarVisible = false
-    internal var commandBarOriginSpaceId: Long = -1L
-    internal var commandBarOriginTabId: Long = -1L
-    internal var commandBarOriginFavoriteTabId: Long = -1L
+    // Arc-style Command Bar controller (shown for arch://newtab tabs)
+    internal val commandBar: CommandBarController by lazy { CommandBarController(this) }
+    internal var commandBarVisible: Boolean
+        get() = commandBar.visible
+        set(value) { commandBar.visible = value }
 
     // Shared UI/gesture fields accessed by MainActivity extension files
     internal val drag = DragDropState()
@@ -235,8 +219,6 @@ class MainActivity : Activity() {
     internal var spaceChevronView: ChevronIconView? = null
     internal var stockExpanded = true
     internal var stockToggleAnimator: android.animation.ValueAnimator? = null
-    internal var lastTouchRawX = 0f
-    internal var lastTouchRawY = 0f
     internal var activeRowTouchCount = 0
     internal var sidebarRefreshDeferred = false
     internal val dragInProgress: Boolean get() = drag.ghostDragActive
@@ -541,16 +523,8 @@ class MainActivity : Activity() {
         webView.visibility = View.VISIBLE
 
         overlayPanels.clear()
-        commandBarOverlay = buildCommandBarOverlay()
-        root.addView(commandBarOverlay, FrameLayout.LayoutParams(-1, -1))
-        overlayPanels += object : OverlayPanel {
-            override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
-                updateCommandBarInsets(topInset, bottomInset, imeInset)
-            }
-            override fun applyTheme(palette: ThemePalette) {
-                applyCommandBarTheme()
-            }
-        }
+        commandBar.attachTo(root)
+        overlayPanels += commandBar
 
         findInPageController = FindInPageController(this)
         findInPageController.attachTo(root)
@@ -697,8 +671,7 @@ class MainActivity : Activity() {
             MediaPlaybackService.stop(this)
         }
         mediaCommandListener = null
-        commandBarSuggestRunnable?.let { commandBarSuggestHandler.removeCallbacks(it) }
-        commandBarSuggestExecutor.shutdownNow()
+        commandBar.shutdown()
         barColorAnimator?.cancel()
         barColorAnimator = null
         stockToggleAnimator?.cancel()
@@ -904,6 +877,7 @@ class MainActivity : Activity() {
         const val SWIPE_DESC_UNGRID = "グリッドから外す"
         const val SWIPE_DESC_ARCHIVE = "アーカイブ"
         const val SWIPE_DESC_RENAME = "名前を変更"
+        const val ADDRESS_PILL_DESC = "アドレスバー"
         const val FOLDER_BAR_TAG = "arch_folder_bar"
     }
 }

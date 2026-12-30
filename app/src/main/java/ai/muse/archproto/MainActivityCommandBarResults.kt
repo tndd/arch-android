@@ -317,9 +317,9 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         setPadding(dp(8), dp(3), dp(8), dp(3))
         background = rounded(
             if (isMutedBadge) {
-                Color.argb(65, 0xA3, 0xA8, 0xC2)
+                ThemePaletteFactory.withAlpha(palette.textMuted, 0x38)
             } else {
-                blendColors(Color.rgb(0x1E, 0x22, 0x43), badgeColor, 0.45f)
+                blendColors(palette.commandBarCard, badgeColor, 0.55f)
             },
             8
         )

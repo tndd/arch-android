@@ -306,16 +306,14 @@ internal fun MainActivity.applyTwoPaneLayout() {
         sidebarPinnedTwoPane = false
     }
     val active = isTwoPaneActive
-    if (uiReady) {
-        sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
-        sidebarPinBtn.background = if (active) {
-            rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)
-        } else {
-            rounded(themePalette.tileBg, 10)
-        }
-        sidebarPinIcon.pinned = active
-        sidebarPinIcon.tintColor = if (active) themePalette.accentColor else muted
+    sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
+    sidebarPinBtn.background = if (active) {
+        rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)
+    } else {
+        rounded(themePalette.tileBg, 10)
     }
+    sidebarPinIcon.pinned = active
+    sidebarPinIcon.tintColor = if (active) themePalette.accentColor else muted
     sidebarWidth = computeSidebarWidth()
     (sidebar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
         if (lp.width != sidebarWidth) {
@@ -324,25 +322,19 @@ internal fun MainActivity.applyTwoPaneLayout() {
         }
     }
     val contentLeft = if (active) sidebarWidth else 0
-    if (uiReady) {
-        (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.leftMargin != contentLeft) {
-                lp.leftMargin = contentLeft
-                webContainer.layoutParams = lp
-            }
+    (webContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        if (lp.leftMargin != contentLeft) {
+            lp.leftMargin = contentLeft
+            webContainer.layoutParams = lp
         }
     }
-    if (uiReady) {
-        (commandBarOverlay.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.leftMargin != contentLeft) {
-                lp.leftMargin = contentLeft
-                commandBarOverlay.layoutParams = lp
-            }
+    (commandBarOverlay.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        if (lp.leftMargin != contentLeft) {
+            lp.leftMargin = contentLeft
+            commandBarOverlay.layoutParams = lp
         }
     }
-    if (uiReady) {
-        findInPageController.applyTwoPaneOffset(contentLeft)
-    }
+    findInPageController.applyTwoPaneOffset(contentLeft)
     sidebar.animate().cancel()
     if (active) {
         sidebarOpen = true
@@ -359,7 +351,6 @@ internal fun MainActivity.hideKeyboard() {
     val imm = getSystemService(InputMethodManager::class.java)
     val token = currentFocus?.windowToken ?: window.decorView.windowToken
     imm?.hideSoftInputFromWindow(token, 0)
-    if (uiReady) addressEdit.clearFocus()
 }
 
 internal fun MainActivity.showKeyboard(target: View) {

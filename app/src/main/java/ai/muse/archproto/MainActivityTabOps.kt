@@ -103,35 +103,6 @@ internal fun MainActivity.promptRenameTab(tab: TabData) {
     }
 }
 
-internal fun MainActivity.showMoveToFolder(tab: TabData) {
-    val sp = space
-    val labels = mutableListOf<String>()
-    labels += "フォルダなし"
-    sp.folders.forEach { labels += it.name }
-    labels += "新しいフォルダ…"
-    showDarkMenuDialog("フォルダへ移動", labels) { which ->
-        when {
-            which == 0 -> tab.folderId = null
-            which == labels.lastIndex -> {
-                promptNewFolder(defaultPinned = tab.pinned) { created ->
-                    tab.folderId = created.id
-                    tab.pinned = created.pinned
-                    saveState()
-                    refreshSidebarDynamic()
-                }
-                return@showDarkMenuDialog
-            }
-            else -> {
-                val target = sp.folders[which - 1]
-                tab.folderId = target.id
-                tab.pinned = target.pinned
-            }
-        }
-        saveState()
-        refreshSidebarDynamic()
-    }
-}
-
 /** 軽量 Dark Reader エンジンを全 WebView へリロード不要で即時反映する。 */
 internal fun MainActivity.applyDarkMode() {
     if (isWebViewManagerInitialized()) {
@@ -404,14 +375,4 @@ internal fun MainActivity.openInActiveTab(url: String) {
     saveState()
     refreshSidebarDynamic()
     closeSidebar()
-}
-
-internal fun MainActivity.searchUrlFor(query: String): String =
-    CommandSearch.buildSearchUrl(query, state.searchEngine)
-
-internal fun MainActivity.navigateFromAddress() {
-    val raw = addressEdit.text.toString().trim()
-    if (raw.isEmpty()) return
-    val url = CommandSearch.resolveNavigationUrl(raw, state.searchEngine)
-    openInActiveTab(url)
 }

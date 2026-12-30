@@ -212,7 +212,7 @@ class GestureJourneyTest {
     }
 
     private fun addressField(): UiObject2? =
-        device.findObject(By.clazz("android.widget.EditText"))
+        device.findObject(By.desc(MainActivity.ADDRESS_PILL_DESC))
 
     private fun openSidebar() {
         val w = device.displayWidth
@@ -1508,8 +1508,7 @@ class GestureJourneyTest {
         if (fromFavorite) {
             awaitObject("YouTube favorite") { device.findObject(By.desc("YouTube")) }.click()
         } else instrumentation.runOnMainSync {
-            activity.addressEdit.setText(fixtureUrl)
-            activity.navigateFromAddress()
+            activity.openInActiveTab(fixtureUrl)
         }
 
         val visited = awaitState("specific offline visit recorded in history", 30_000) { s ->
