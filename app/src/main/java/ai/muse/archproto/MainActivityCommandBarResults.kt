@@ -76,7 +76,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
                             setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
                         }
                         header.addView(View(this).apply {
-                            background = rounded(item.spaceColor ?: accent, 4)
+                            background = rounded(item.spaceColor ?: themePalette.accentColor, 4)
                             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
                                 rightMargin = dp(7)
                             }
@@ -110,12 +110,13 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
 }
 
 private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boolean): View {
+    val palette = themePalette
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(10))
         background = if (isHighlighted) {
-            rounded(blendColors(tileSel, space.color, 0.18f), 13)
+            rounded(palette.tileSelectedBg, 13)
         } else {
             rounded(Color.TRANSPARENT, 13)
         }
@@ -129,7 +130,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         CommandItemKind.SEARCH, CommandItemKind.QUICK_SEARCH, CommandItemKind.SUGGESTION -> FrameLayout(this).apply {
             background = rounded(
                 if (item.kind == CommandItemKind.SEARCH || item.kind == CommandItemKind.QUICK_SEARCH) {
-                    blendColors(tile, accent, 0.25f)
+                    blendColors(palette.tileBg, palette.accentColor, 0.25f)
                 } else {
                     Color.argb(45, 0xA3, 0xA8, 0xC2)
                 },
@@ -145,7 +146,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
             )
         }
         CommandItemKind.URL -> FrameLayout(this).apply {
-            background = rounded(blendColors(tile, accent, 0.25f), 8)
+            background = rounded(blendColors(palette.tileBg, palette.accentColor, 0.25f), 8)
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
             addView(GlobeIconView(this@commandBarRow, textMain), FrameLayout.LayoutParams(dp(18), dp(18)).apply {
                 gravity = Gravity.CENTER
@@ -189,7 +190,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     when (item.kind) {
         CommandItemKind.TAB -> {
             badgeText = if (item.isCurrentSpace) "Tab" else (item.spaceName ?: "別スペース")
-            badgeColor = item.spaceColor ?: accent
+            badgeColor = item.spaceColor ?: palette.accentColor
         }
         CommandItemKind.PINNED -> {
             badgeText = if (item.isCurrentSpace) "Stock" else (item.spaceName ?: "Stock")
@@ -209,11 +210,11 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         }
         CommandItemKind.SEARCH -> {
             badgeText = item.badgeLabel ?: CommandSearch.searchEngineLabel(state.searchEngine)
-            badgeColor = accent
+            badgeColor = palette.accentColor
         }
         CommandItemKind.QUICK_SEARCH -> {
             badgeText = item.badgeLabel ?: "検索"
-            badgeColor = accent
+            badgeColor = palette.accentColor
         }
         CommandItemKind.SUGGESTION -> {
             badgeText = "候補"
@@ -221,7 +222,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         }
         CommandItemKind.URL -> {
             badgeText = "開く"
-            badgeColor = accent
+            badgeColor = palette.accentColor
         }
     }
     val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION

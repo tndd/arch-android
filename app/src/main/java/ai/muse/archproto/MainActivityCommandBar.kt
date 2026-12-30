@@ -280,7 +280,8 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         setPadding(dp(16), dp(12), dp(12), dp(12))
     }
     commandBarInputRow = inputRow
-    inputRow.addView(SearchIconView(this, accent), LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+    commandBarSearchIcon = SearchIconView(this, themePalette.accentColor)
+    inputRow.addView(commandBarSearchIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
         rightMargin = dp(12)
     })
     val input = EditText(this).apply {
@@ -415,6 +416,9 @@ internal fun MainActivity.applyCommandBarTheme() {
     commandBarCard.background = rounded(palette.commandBarCard, 20, palette.commandBarBorder, strokeDp = 1)
     if (isCommandBarInputRowInitialized()) {
         commandBarInputRow.background = null
+    }
+    if (isCommandBarSearchIconInitialized()) {
+        commandBarSearchIcon.tintColor = palette.accentColor
     }
 }
 

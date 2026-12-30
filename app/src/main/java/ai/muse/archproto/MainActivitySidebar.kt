@@ -55,10 +55,11 @@ internal fun MainActivity.navButton(glyph: String, onClick: () -> Unit): TextVie
     }
 
 internal fun MainActivity.buildSidebar(): LinearLayout {
+    val palette = themePalette
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(sbBg, sbBg2)
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
         setPadding(dp(16), dp(16), dp(16), dp(12))
         elevation = dpF(10)
@@ -80,10 +81,10 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
             bottomMargin = dp(14)
         }
     }
-    val addressRow = LinearLayout(this).apply {
+    addressRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(tile, 13)
+        background = rounded(palette.tileBg, 13)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
     addressEdit = EditText(this).apply {
@@ -106,19 +107,20 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         }
     }
     addressRow.addView(addressEdit)
-    addressRow.addView(SliderIconView(this, tile).apply {
+    addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
             rightMargin = dp(8)
         }
         setOnClickListener { showSettingsPage() }
-    })
+    }
+    addressRow.addView(addressSliderIcon)
     topBarRow.addView(addressRow)
 
     sidebarPinIcon = SidebarPinIconView(this, muted, initialPinned = sidebarPinnedTwoPane)
     sidebarPinBtn = FrameLayout(this).apply {
         contentDescription = "2ペイン表示を切り替え"
-        background = rounded(tile, 10)
+        background = rounded(palette.tileBg, 10)
         visibility = if (canUseTwoPane()) View.VISIBLE else View.GONE
         layoutParams = LinearLayout.LayoutParams(dp(38), dp(42)).apply {
             leftMargin = dp(8)
@@ -170,10 +172,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(6), 0, dp(4))
     }
-    divider.addView(View(this).apply {
-        setBackgroundColor(line)
+    sidebarDividerLine = View(this).apply {
+        setBackgroundColor(palette.dividerLine)
         layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
-    })
+    }
+    divider.addView(sidebarDividerLine)
     divider.addView(TextView(this).apply {
         text = "Clear"
         textSize = 14f
@@ -267,7 +270,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
 }
 
 internal val MainActivity.themePalette: ThemePalette
-    get() = ThemePaletteFactory.fromSpaceColor(space.color)
+    get() = if (isStateInitialized()) ThemePaletteFactory.fromSpaceColor(space.color) else ThemePaletteFactory.DEFAULT
 
 internal fun MainActivity.applySpaceThemeBackground() {
     val palette = themePalette
@@ -277,11 +280,22 @@ internal fun MainActivity.applySpaceThemeBackground() {
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
     }
+    if (isAddressRowInitialized()) {
+        addressRow.background = rounded(palette.tileBg, 13)
+        addressSliderIcon.knobColor = palette.tileBg
+    }
+    if (isSidebarDividerInitialized()) {
+        sidebarDividerLine.setBackgroundColor(palette.dividerLine)
+    }
     if (isPageProgressBarInitialized()) {
         pageProgressBar.setBackgroundColor(palette.progressBarColor)
     }
     if (isWebContainerInitialized()) {
+        root.setBackgroundColor(palette.sidebarBottom)
         webContainer.setBackgroundColor(palette.sidebarBottom)
+    }
+    if (isPullRefreshInitialized()) {
+        (pullRefreshIcon as? IOSRefreshSpinnerView)?.updateColors(muted, palette.accentColor)
     }
     if (isSidebarPinInitialized()) {
         val active = isTwoPaneActive

@@ -110,13 +110,27 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
         1
     )
 
+    private var twoPaneLeftOffset = 0
+
     fun attachTo(root: FrameLayout) {
         root.addView(bar, FrameLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.TOP
-            leftMargin = activity.dp(12)
+            leftMargin = twoPaneLeftOffset + activity.dp(12)
             rightMargin = activity.dp(12)
             topMargin = activity.dp(10) + activity.lastTopInset
         })
+    }
+
+    /** 2ペイン表示時は固定サイドバーの幅だけ右へずらし、検索バーの重なりを防ぐ。 */
+    fun applyTwoPaneOffset(leftOffsetPx: Int) {
+        twoPaneLeftOffset = leftOffsetPx
+        (bar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val desiredLeft = leftOffsetPx + activity.dp(12)
+            if (lp.leftMargin != desiredLeft) {
+                lp.leftMargin = desiredLeft
+                bar.layoutParams = lp
+            }
+        }
     }
 
     override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {

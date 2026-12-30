@@ -53,6 +53,14 @@ class ThemePaletteTest {
                 ThemePaletteFactory.contrastRatio(textMain, p.tileBg) >= 4.5
             )
             assertTrue(
+                "textMain on rowSwipeSurface contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(textMain, p.rowSwipeSurface) >= 4.5
+            )
+            assertTrue(
+                "textMain on snackbarBg contrast too low for color=${Integer.toHexString(c)}",
+                ThemePaletteFactory.contrastRatio(textMain, p.snackbarBg) >= 4.5
+            )
+            assertTrue(
                 "accentColor on commandBarCard contrast too low for color=${Integer.toHexString(c)}",
                 ThemePaletteFactory.contrastRatio(p.accentColor, p.commandBarCard) >= 4.0
             )

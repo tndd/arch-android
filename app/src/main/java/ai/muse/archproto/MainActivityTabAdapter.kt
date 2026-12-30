@@ -37,7 +37,8 @@ internal sealed class TabListItem {
         val url: String = tab.url,
         val isActive: Boolean = false,
         val isFav: Boolean = false,
-        val faviconVersion: Int = 0
+        val faviconVersion: Int = 0,
+        val themeSpaceColor: Int = ThemePaletteFactory.DEFAULT_SPACE_COLOR
     ) : TabListItem()
 }
 
@@ -77,7 +78,8 @@ internal class TabListAdapter(private val activity: MainActivity) : RecyclerView
                             old.url == nw.url &&
                             old.isActive == nw.isActive &&
                             old.isFav == nw.isFav &&
-                            old.faviconVersion == nw.faviconVersion
+                            old.faviconVersion == nw.faviconVersion &&
+                            old.themeSpaceColor == nw.themeSpaceColor
                     else -> false
                 }
             }
@@ -233,7 +235,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
-        face.background = if (isActive) activity.rounded(activity.tileSel, 10) else null
+        face.background = if (isActive) activity.rounded(activity.themePalette.tileSelectedBg, 10) else null
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor
         val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams

@@ -41,16 +41,9 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    // Palette (anchor values from the mock v1)
-    internal val sbBg = Color.rgb(0x22, 0x26, 0x4A)
-    internal val sbBg2 = Color.rgb(0x1B, 0x1E, 0x3C)
-    internal val tile = Color.rgb(0x36, 0x3C, 0x5F)
-    internal val tileSel = Color.rgb(0x45, 0x4C, 0x74)
-    internal val accent = Color.rgb(0x5B, 0x8C, 0xFF)
+    // Fixed semantic text & swipe-action colors (surface/accent colors come from ThemePalette)
     internal val textMain = Color.rgb(0xEC, 0xEE, 0xF6)
     internal val muted = Color.rgb(0xA3, 0xA8, 0xC2)
-    internal val line = Color.rgb(0x45, 0x4A, 0x6E)
-    internal val rowFace = Color.rgb(0x1E, 0x22, 0x43)
     internal val archiveRed = Color.rgb(0xE5, 0x48, 0x4D)
     internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
@@ -100,6 +93,9 @@ class MainActivity : Activity() {
     internal lateinit var sidebar: LinearLayout
     internal lateinit var sidebarPinBtn: FrameLayout
     internal lateinit var sidebarPinIcon: SidebarPinIconView
+    internal lateinit var addressRow: LinearLayout
+    internal lateinit var addressSliderIcon: SliderIconView
+    internal lateinit var sidebarDividerLine: View
     internal lateinit var addressEdit: EditText
     internal lateinit var favBox: LinearLayout
     internal lateinit var spaceContentBox: LinearLayout
@@ -144,6 +140,7 @@ class MainActivity : Activity() {
     internal lateinit var commandBarOverlay: FrameLayout
     internal lateinit var commandBarCard: LinearLayout
     internal lateinit var commandBarInputRow: LinearLayout
+    internal lateinit var commandBarSearchIcon: SearchIconView
     internal lateinit var commandBarInput: EditText
     internal lateinit var commandBarClearBtn: TextView
     internal lateinit var commandBarResultsBox: LinearLayout
@@ -214,6 +211,9 @@ class MainActivity : Activity() {
     internal fun isTabScrollWrapInitialized(): Boolean = ::tabScrollWrap.isInitialized
     internal fun isSidebarInitialized(): Boolean = ::sidebar.isInitialized
     internal fun isSidebarPinInitialized(): Boolean = ::sidebarPinBtn.isInitialized && ::sidebarPinIcon.isInitialized
+    internal fun isAddressRowInitialized(): Boolean = ::addressRow.isInitialized && ::addressSliderIcon.isInitialized
+    internal fun isSidebarDividerInitialized(): Boolean = ::sidebarDividerLine.isInitialized
+    internal fun isCommandBarSearchIconInitialized(): Boolean = ::commandBarSearchIcon.isInitialized
     internal fun isPageProgressBarInitialized(): Boolean = ::pageProgressBar.isInitialized
     internal fun isSpaceIndicatorBoxInitialized(): Boolean = ::spaceIndicatorBox.isInitialized
     internal fun isSpaceContentBoxInitialized(): Boolean = ::spaceContentBox.isInitialized
@@ -426,23 +426,29 @@ class MainActivity : Activity() {
         mediaCommandListener = listener
         MediaPlaybackService.commandListener = listener
 
-        root = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
+        val initialPalette = themePalette
+        root = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
 
-        webContainer = FrameLayout(this).apply { setBackgroundColor(sbBg2) }
+        webContainer = FrameLayout(this).apply { setBackgroundColor(initialPalette.sidebarBottom) }
         root.addView(webContainer, FrameLayout.LayoutParams(-1, -1))
         navGestureController = NavigationGestureController(this, webContainer)
         webViewManager = WebViewPoolManager(this, webContainer)
         pageProgressBar = View(this).apply {
-            setBackgroundColor(accent)
+            setBackgroundColor(initialPalette.progressBarColor)
             pivotX = 0f
             scaleX = 0f
             alpha = 0f
             elevation = dpF(4)
         }
         webContainer.addView(pageProgressBar, FrameLayout.LayoutParams(-1, dp(3)))
-        pullRefreshIcon = IOSRefreshSpinnerView(this, muted, accent)
+        pullRefreshIcon = IOSRefreshSpinnerView(this, muted, initialPalette.accentColor)
         pullRefreshBadge = FrameLayout(this).apply {
-            background = rounded(tileSel, 20, ThemePaletteFactory.withAlpha(accent, 0x60), 1)
+            background = rounded(
+                initialPalette.tileSelectedBg,
+                20,
+                ThemePaletteFactory.withAlpha(initialPalette.accentColor, 0x60),
+                1
+            )
             elevation = dpF(8)
             visibility = View.GONE
             alpha = 0f

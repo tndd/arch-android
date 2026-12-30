@@ -462,7 +462,7 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         textSize = 15f
         setTextColor(textMain)
         setHintTextColor(muted)
-        background = rounded(tile, 11)
+        background = rounded(themePalette.tileBg, 11)
         setPadding(dp(14), dp(11), dp(14), dp(11))
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }

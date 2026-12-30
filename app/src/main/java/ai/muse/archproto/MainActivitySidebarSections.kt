@@ -144,7 +144,7 @@ private fun MainActivity.favoriteFallbackGlyph(fav: FavoriteData, host: String):
         host.contains("gemini.") -> TextView(this).apply {
             text = "✦"
             textSize = 22f
-            setTextColor(accent)
+            setTextColor(themePalette.accentColor)
             gravity = Gravity.CENTER
         }
         host.contains("claude.") || host.contains("anthropic.") -> TextView(this).apply {

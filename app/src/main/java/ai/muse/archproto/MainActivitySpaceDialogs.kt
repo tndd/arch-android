@@ -149,10 +149,11 @@ internal fun MainActivity.showUndoSnackbar(
     onUndo: () -> Unit
 ) {
     dismissUndoSnackbar()
+    val palette = themePalette
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(Color.rgb(0x16, 0x19, 0x33), 14, Color.argb(0x55, 0xA3, 0xA8, 0xC2), strokeDp = 1)
+        background = rounded(palette.snackbarBg, 14, palette.snackbarBorder, strokeDp = 1)
         elevation = dpF(26)
         setPadding(dp(16), dp(12), dp(12), dp(12))
         alpha = 0f

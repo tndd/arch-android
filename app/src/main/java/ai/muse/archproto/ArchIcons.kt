@@ -22,7 +22,7 @@ internal fun View.dpPx(v: Int): Float = v * resources.displayMetrics.density
 
 internal class SliderIconView(
     context: Context,
-    knobColor: Int
+    initialKnobColor: Int
 ) : View(context) {
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(0x9E, 0xA3, 0xA8, 0xC2)
@@ -31,9 +31,17 @@ internal class SliderIconView(
         strokeCap = Paint.Cap.ROUND
     }
     private val knobFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = knobColor
+        color = initialKnobColor
         style = Paint.Style.FILL
     }
+    var knobColor: Int = initialKnobColor
+        set(value) {
+            if (field != value) {
+                field = value
+                knobFill.color = value
+                invalidate()
+            }
+        }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
