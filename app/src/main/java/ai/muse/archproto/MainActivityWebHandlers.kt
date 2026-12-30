@@ -112,7 +112,7 @@ internal object WebErrorPage {
     }
 }
 
-internal fun MainActivity.sanitizeDownloadFileName(raw: String, fallbackExt: String): String {
+internal fun sanitizeDownloadFileName(raw: String, fallbackExt: String): String {
     val cleaned = raw
         .substringAfterLast('/')
         .substringAfterLast('\\')
@@ -165,6 +165,31 @@ internal fun MainActivity.saveDataUrlToDownloads(dataUrl: String, suggestedFileN
     }
 }
 
+internal fun buildBlobDownloadScript(blobUrl: String, token: String): String {
+    val quotedUrl = org.json.JSONObject.quote(blobUrl)
+    val quotedToken = org.json.JSONObject.quote(token)
+    return """
+        (function() {
+          fetch($quotedUrl)
+            .then(function(r) { return r.blob(); })
+            .then(function(blob) {
+              var reader = new FileReader();
+              reader.onloadend = function() {
+                if (window.ArchDownloadBridge && typeof reader.result === 'string') {
+                  window.ArchDownloadBridge.onBlobData($quotedToken, reader.result);
+                }
+              };
+              reader.readAsDataURL(blob);
+            })
+            .catch(function() {
+              if (window.ArchDownloadBridge) {
+                window.ArchDownloadBridge.onBlobError($quotedToken);
+              }
+            });
+        })();
+    """.trimIndent()
+}
+
 internal fun MainActivity.startBlobDownload(
     targetWebView: WebView,
     blobUrl: String,
@@ -179,45 +204,58 @@ internal fun MainActivity.startBlobDownload(
         val oldest = pendingBlobDownloads.keys.firstOrNull()
         if (oldest != null && oldest != token) pendingBlobDownloads.remove(oldest)
     }
-    val escapedUrl = blobUrl.replace("\\", "\\\\").replace("'", "\\'")
-    val escapedToken = token.replace("'", "")
-    val js = """
-        (function() {
-          fetch('$escapedUrl')
-            .then(function(r) { return r.blob(); })
-            .then(function(blob) {
-              var reader = new FileReader();
-              reader.onloadend = function() {
-                if (window.ArchDownloadBridge && typeof reader.result === 'string') {
-                  window.ArchDownloadBridge.onBlobData('$escapedToken', reader.result);
-                }
-              };
-              reader.readAsDataURL(blob);
-            })
-            .catch(function() {
-              if (window.ArchDownloadBridge) {
-                window.ArchDownloadBridge.onBlobError('$escapedToken');
-              }
-            });
-        })();
-    """.trimIndent()
-    targetWebView.evaluateJavascript(js, null)
+    targetWebView.evaluateJavascript(buildBlobDownloadScript(blobUrl, token), null)
+}
+
+/** 複数のランタイム権限要求が連続しても先行コールバックを潰さず順次処理するキュー。 */
+internal class RuntimePermissionQueue(
+    private val isGranted: (String) -> Boolean,
+    private val launchSystemRequest: (Array<String>) -> Unit
+) {
+    private data class Request(
+        val permissions: List<String>,
+        val onResult: (Boolean) -> Unit
+    )
+
+    private val queue = ArrayDeque<Request>()
+    private var inFlight: Request? = null
+
+    fun enqueue(permissions: Array<String>, onResult: (Boolean) -> Unit) {
+        val distinct = permissions.distinct()
+        if (inFlight == null && distinct.all(isGranted)) {
+            onResult(true)
+            return
+        }
+        queue.addLast(Request(distinct, onResult))
+        drainNext()
+    }
+
+    fun onSystemResult(allGranted: Boolean) {
+        val active = inFlight ?: return
+        inFlight = null
+        active.onResult(allGranted)
+        drainNext()
+    }
+
+    private fun drainNext() {
+        while (inFlight == null && queue.isNotEmpty()) {
+            val next = queue.removeFirst()
+            val missing = next.permissions.filter { !isGranted(it) }
+            if (missing.isEmpty()) {
+                next.onResult(true)
+            } else {
+                inFlight = next
+                launchSystemRequest(missing.toTypedArray())
+            }
+        }
+    }
 }
 
 internal fun MainActivity.requestRuntimePermissions(
     permissions: Array<String>,
     onResult: (granted: Boolean) -> Unit
 ) {
-    val missing = permissions.filter {
-        checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
-    }
-    if (missing.isEmpty()) {
-        onResult(true)
-        return
-    }
-    pendingRuntimePermissionCallback?.invoke(false)
-    pendingRuntimePermissionCallback = onResult
-    requestPermissions(missing.toTypedArray(), MainActivity.RUNTIME_PERMISSION_REQ_CODE)
+    runtimePermissionQueue.enqueue(permissions, onResult)
 }
 
 internal fun MainActivity.handleWebPermissionRequest(request: PermissionRequest) {

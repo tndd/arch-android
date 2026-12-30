@@ -105,7 +105,10 @@ internal fun MainActivity.startDownload(
         return
     }
     try {
-        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val fallbackExt = android.webkit.MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mimeType) ?: "bin"
+        val fileName = sanitizeDownloadFileName(guessed, fallbackExt)
         val req = DownloadManager.Request(Uri.parse(url)).apply {
             if (mimeType.isNotBlank() && mimeType != "image/*") setMimeType(mimeType)
             val cookies = CookieManager.getInstance().getCookie(url)

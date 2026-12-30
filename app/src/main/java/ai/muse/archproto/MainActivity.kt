@@ -119,7 +119,14 @@ class MainActivity : Activity() {
     internal var fullscreenView: View? = null
     internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     internal val fileChooserReqCode = 1001
-    internal var pendingRuntimePermissionCallback: ((Boolean) -> Unit)? = null
+    internal val runtimePermissionQueue: RuntimePermissionQueue by lazy {
+        RuntimePermissionQueue(
+            isGranted = { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED },
+            launchSystemRequest = { perms ->
+                requestPermissions(perms, RUNTIME_PERMISSION_REQ_CODE)
+            }
+        )
+    }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
     internal var activeSheetOverlay: FrameLayout? = null
     internal var activeSheetCard: View? = null
@@ -552,11 +559,9 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == RUNTIME_PERMISSION_REQ_CODE) {
-            val cb = pendingRuntimePermissionCallback
-            pendingRuntimePermissionCallback = null
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-            cb?.invoke(allGranted)
+            runtimePermissionQueue.onSystemResult(allGranted)
         } else if (requestCode == 1002) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED

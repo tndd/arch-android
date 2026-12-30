@@ -521,6 +521,9 @@ internal class WebViewPoolManager(
                 if (activity.isNavGestureControllerInitialized()) {
                     activity.navGestureController.captureCurrentPage(tabId, view)
                 }
+                // メインフレーム送信前にドメイン別の倍率・PC版UAを反映し、初回リクエストから正しいUAで取得する。
+                activity.applyTextZoomForWebView(view, targetUrl)
+                activity.applyDesktopModeForWebView(view, targetUrl)
             }
             return activity.handleExternalScheme(targetUrl)
         }
@@ -621,13 +624,7 @@ internal class WebViewPoolManager(
             view: WebView,
             detail: RenderProcessGoneDetail
         ): Boolean {
-            if (pipTarget?.view === view) pipTarget = null
-            if (guardedView === view) guardedView = null
-            if (activeMediaTabId == tabId) stopBackgroundMedia()
-            pool.remove(tabId)
-            suppressHistoryTabs.remove(tabId)
-            container.removeView(view)
-            try { view.destroy() } catch (_: Exception) {}
+            releaseWebView(tabId, view)
             val isActive = activity.isStateInitialized() && activity.state.activeDisplayTabId() == tabId
             val reloadUrl = if (activity.isStateInitialized()) {
                 activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
@@ -823,43 +820,77 @@ internal class WebViewPoolManager(
         }
     }
 
+    /**
+     * WebView の破棄に伴う全リソース（メディア状態・document-start スクリプト・
+     * 履歴抑制フラグ・遷移スナップショット）を漏れなく解放する単一経路。
+     */
+    private fun releaseWebView(
+        tabId: Long,
+        view: WebView,
+        removeFromPool: Boolean = true,
+        clearNavSnapshots: Boolean = true,
+        stopMediaIfActive: Boolean = true
+    ) {
+        if (pipTarget?.tabId == tabId || pipTarget?.view === view) pipTarget = null
+        if (guardedView === view) guardedView = null
+        if (stopMediaIfActive && activeMediaTabId == tabId) stopBackgroundMedia()
+        if (clearNavSnapshots && activity.isNavGestureControllerInitialized()) {
+            activity.navGestureController.clearTab(tabId)
+        }
+        try {
+            mediaDocStartScripts.remove(tabId)?.remove()
+        } catch (_: Exception) {
+        }
+        if (removeFromPool && pool[tabId] === view) {
+            pool.remove(tabId)
+        }
+        suppressHistoryTabs.remove(tabId)
+        container.removeView(view)
+        try { view.onPause() } catch (_: Exception) {}
+        try { view.destroy() } catch (_: Exception) {}
+    }
+
     private fun evictOld(keepId: Long) {
         while (pool.size > maxPooledWebViews) {
             val oldest = pool.entries.firstOrNull {
                 it.key != keepId && it.key != pipTarget?.tabId &&
                     !(activity.state.backgroundPlayback && it.key == activeMediaTabId && activeMediaPlaying)
             } ?: break
-            pool.remove(oldest.key)
-            container.removeView(oldest.value)
-            oldest.value.onPause()
-            oldest.value.destroy()
+            releaseWebView(oldest.key, oldest.value)
         }
     }
 
     fun destroy(tabId: Long) {
+        val wv = pool[tabId]
+        if (wv != null) {
+            releaseWebView(tabId, wv)
+            return
+        }
         if (pipTarget?.tabId == tabId) pipTarget = null
         if (activeMediaTabId == tabId) stopBackgroundMedia()
         if (activity.isNavGestureControllerInitialized()) activity.navGestureController.clearTab(tabId)
-        mediaDocStartScripts.remove(tabId)?.remove()
-        val wv = pool.remove(tabId) ?: return
+        try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
         suppressHistoryTabs.remove(tabId)
-        container.removeView(wv)
-        wv.onPause()
-        wv.destroy()
     }
 
     fun destroyAll() {
+        val entries = pool.entries.toList()
+        pool.clear()
+        for ((id, wv) in entries) {
+            releaseWebView(
+                tabId = id,
+                view = wv,
+                removeFromPool = false,
+                clearNavSnapshots = false,
+                stopMediaIfActive = false
+            )
+        }
         pipTarget = null
         guardedView = null
         for (handler in mediaDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
         mediaDocStartScripts.clear()
-        for (wv in pool.values) {
-            container.removeView(wv)
-            wv.destroy()
-        }
-        pool.clear()
         suppressHistoryTabs.clear()
     }
 
