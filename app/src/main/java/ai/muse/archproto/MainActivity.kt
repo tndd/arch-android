@@ -243,13 +243,13 @@ class MainActivity : Activity() {
         notifPermissionRequested = true
         requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
             if (granted && isWebViewManagerInitialized()) {
-                webViewManager.repostMediaNotificationIfActive()
+                webViewManager.pipMedia.repostMediaNotificationIfActive()
             }
         }
     }
 
     internal fun stopBackgroundMedia() {
-        if (::webViewManager.isInitialized) webViewManager.stopBackgroundMedia()
+        if (::webViewManager.isInitialized) webViewManager.pipMedia.stopBackgroundMedia()
     }
 
     internal fun applyBackgroundPlaybackSetting(enabled: Boolean) {
@@ -258,9 +258,9 @@ class MainActivity : Activity() {
 
     internal fun buildPipParams(): PictureInPictureParams {
         val (w, h) = if (::webViewManager.isInitialized) {
-            webViewManager.activeVideoAspectRatioPair()
+            webViewManager.pipMedia.activeVideoAspectRatioPair()
         } else 16 to 9
-        val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
+        val playing = ::webViewManager.isInitialized && webViewManager.pipMedia.isActiveMediaPlayingNow()
         val actions = listOf(
             RemoteAction(
                 Icon.createWithResource(this, R.drawable.ic_pip_audio),
@@ -288,7 +288,7 @@ class MainActivity : Activity() {
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
         if (::webViewManager.isInitialized && fullscreenView == null) {
-            webViewManager.pipSourceRect()?.let { builder.setSourceRectHint(it) }
+            webViewManager.pipMedia.pipSourceRect()?.let { builder.setSourceRectHint(it) }
         }
         if (Build.VERSION.SDK_INT >= 33) {
             builder.setCloseAction(RemoteAction(
@@ -298,7 +298,7 @@ class MainActivity : Activity() {
             ))
         }
         if (Build.VERSION.SDK_INT >= 31) {
-            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
+            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.pipMedia.canEnterPip()
             builder.setAutoEnterEnabled(canAutoPip)
             builder.setSeamlessResizeEnabled(true)
         }
@@ -308,12 +308,12 @@ class MainActivity : Activity() {
     internal fun updatePipParams() {
         if (!uiReady || isDestroyed || isFinishing) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
-        val canAutoPip = ::webViewManager.isInitialized && webViewManager.canEnterPip()
+        val canAutoPip = ::webViewManager.isInitialized && webViewManager.pipMedia.canEnterPip()
         try {
             setPictureInPictureParams(buildPipParams())
             if (Build.VERSION.SDK_INT >= 31) {
                 if (lastAutoEnterEnabled != canAutoPip) {
-                    val detail = if (::webViewManager.isInitialized) webViewManager.pipDebugState() else "uninitialized"
+                    val detail = if (::webViewManager.isInitialized) webViewManager.pipMedia.pipDebugState() else "uninitialized"
                     Log.d("ArchPip", "updatePipParams autoEnter=$canAutoPip $detail")
                 }
                 lastAutoEnterEnabled = canAutoPip
@@ -335,21 +335,21 @@ class MainActivity : Activity() {
     internal fun enterPipModeIfVideoPlaying(): Boolean {
         if (!uiReady || !::webViewManager.isInitialized || isInPictureInPictureMode) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
-        if (!webViewManager.canEnterPip()) {
-            Log.d("ArchPip", "enterPip skipped: ${webViewManager.pipDebugState()}")
+        if (!webViewManager.pipMedia.canEnterPip()) {
+            Log.d("ArchPip", "enterPip skipped: ${webViewManager.pipMedia.pipDebugState()}")
             return false
         }
         return try {
             // 縮小中は sourceRectHint の元位置に映像を残す。中央配置は PiP 移行完了時に行う。
             // ただし縮小直前の一時停止誤発火だけは CSS を触らずに保護する。
-            webViewManager.preparePipEnter()
+            webViewManager.pipMedia.preparePipEnter()
             val entered = enterPictureInPictureMode(buildPipParams())
             if (!entered) webViewManager.setPipVideoPresentation(false)
-            Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipDebugState()}")
+            Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipMedia.pipDebugState()}")
             entered
         } catch (e: Exception) {
             webViewManager.setPipVideoPresentation(false)
-            Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipDebugState()}")
+            Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipMedia.pipDebugState()}")
             false
         }
     }
@@ -359,14 +359,14 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                val stop = webViewManager.detachStopOnPipDismiss()
-                if (!moveTaskToBack(true)) webViewManager.restoreStopOnPipDismiss(stop)
+                val stop = webViewManager.pipMedia.detachStopOnPipDismiss()
+                if (!moveTaskToBack(true)) webViewManager.pipMedia.restoreStopOnPipDismiss(stop)
             }
             "pipClose" -> if (isInPictureInPictureMode) {
-                webViewManager.invokeStopOnPipDismiss()
+                webViewManager.pipMedia.invokeStopOnPipDismiss()
                 finish()
             }
-            else -> webViewManager.dispatchMediaCommand(cmd)
+            else -> webViewManager.pipMedia.dispatchMediaCommand(cmd)
         }
     }
 
@@ -684,7 +684,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (::webViewManager.isInitialized) webViewManager.onActivityStart()
+        if (::webViewManager.isInitialized) webViewManager.pipMedia.onActivityStart()
     }
 
     override fun onStop() {

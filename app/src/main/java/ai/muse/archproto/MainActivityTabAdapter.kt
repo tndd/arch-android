@@ -329,7 +329,7 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         setOnClickListener {
             val t = holder()?.tab ?: return@setOnClickListener
             hapticTick(this)
-            webViewManager.toggleMediaForTab(t.id)
+            webViewManager.pipMedia.toggleMediaForTab(t.id)
         }
     })
     face.addView(TextView(this).apply {

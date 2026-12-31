@@ -86,10 +86,6 @@ internal class WebViewPoolManager(
         return current?.takeIf { ownerOf(it) != null } ?: poolReadOnlyView.values.firstOrNull()
     }
 
-    fun stopBackgroundMedia() = pipMedia.stopBackgroundMedia()
-
-    fun repostMediaNotificationIfActive() = pipMedia.repostMediaNotificationIfActive()
-
     fun applyBackgroundPlaybackSetting(enabled: Boolean) {
         for ((id, wv) in pool) {
             wv.settings.mediaPlaybackRequiresUserGesture = !enabled
@@ -206,15 +202,7 @@ internal class WebViewPoolManager(
         view.loadUrl(url)
     }
 
-    fun dispatchMediaCommand(cmd: String) = pipMedia.dispatchMediaCommand(cmd)
-
-    fun isBackgroundMediaPlaying(): Boolean = pipMedia.isBackgroundMediaPlaying()
-
     fun isTabLoading(tabId: Long): Boolean = tabId in loadingTabIds
-
-    fun isTabPlayingMedia(tabId: Long): Boolean = pipMedia.isTabPlayingMedia(tabId)
-
-    fun toggleMediaForTab(tabId: Long) = pipMedia.toggleMediaForTab(tabId)
 
     internal fun setTabLoading(tabId: Long, loading: Boolean) {
         val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
@@ -224,41 +212,17 @@ internal class WebViewPoolManager(
         activity.sidebarDirty = true
     }
 
-    fun canEnterPip(): Boolean = pipMedia.canEnterPip()
-
-    fun isActiveMediaPlayingNow(): Boolean = pipMedia.isActiveMediaPlayingNow()
-
-    fun pipSourceRect() = pipMedia.pipSourceRect()
-
-    fun activeVideoAspectRatioPair(): Pair<Int, Int> = pipMedia.activeVideoAspectRatioPair()
-
-    fun pipStopAction(): (() -> Unit)? = pipMedia.pipStopAction()
-
-    fun preparePipEnter() = pipMedia.preparePipEnter()
-
     fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) =
         pipMedia.setPipVideoPresentation(enabled, restoringAfterStop)
 
     fun syncActiveTabPipState(forceReportMedia: Boolean = false) =
         pipMedia.syncActiveTabPipState(forceReportMedia)
 
-    fun pipDebugState(): String = pipMedia.pipDebugState()
-
-    fun shouldKeepPlaying(wv: WebView): Boolean = pipMedia.shouldKeepPlaying(wv)
-
-    fun onActivityStart() = pipMedia.onActivityStart()
-
     fun onActivityStop(isChangingConfigurations: Boolean) =
         pipMedia.onActivityStop(isChangingConfigurations)
 
     fun onPipModeChanged(isInPip: Boolean, isChangingConfigurations: Boolean, hasFullscreenView: Boolean) =
         pipMedia.onPipModeChanged(isInPip, isChangingConfigurations, hasFullscreenView)
-
-    fun detachStopOnPipDismiss(): (() -> Unit)? = pipMedia.detachStopOnPipDismiss()
-
-    fun restoreStopOnPipDismiss(action: (() -> Unit)?) = pipMedia.restoreStopOnPipDismiss(action)
-
-    fun invokeStopOnPipDismiss() = pipMedia.invokeStopOnPipDismiss()
 
     fun onActivityPause() {
         // 更新やプロセス終了に備え、全タブ共通の Cookie を UI スレッド外で保存する。
@@ -601,7 +565,7 @@ internal class WebViewPoolManager(
             ownerOf(view)?.let { activity.findTabById(it) }?.lastActiveTime = System.currentTimeMillis()
         }
         view.visibility = View.GONE
-        if (!shouldKeepPlaying(view)) view.onPause()
+        if (!pipMedia.shouldKeepPlaying(view)) view.onPause()
     }
 
     /** 表示する WebView を統一手順で切り替え、変形状態や休止状態を揃える。 */
