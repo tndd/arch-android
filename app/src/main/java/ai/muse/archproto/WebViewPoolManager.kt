@@ -75,11 +75,13 @@ internal class WebViewPoolManager(
 
     private fun pauseAllWebViewsAndTimers() {
         for (wv in pool.values) wv.onPause()
-        if (activity.isWebViewInitialized()) {
-            activity.webView.pauseTimers()
-        } else {
-            pool.values.firstOrNull()?.pauseTimers()
-        }
+        timerHost()?.pauseTimers()
+    }
+
+    /** タイマーの停止・再開は全 WebView 共通だが、破棄済みのインスタンスからは効かない。 */
+    private fun timerHost(): WebView? {
+        val current = if (activity.isWebViewInitialized()) activity.webView else null
+        return current?.takeIf { ownerOf(it) != null } ?: poolReadOnlyView.values.firstOrNull()
     }
 
     fun stopBackgroundMedia() = pipMedia.stopBackgroundMedia()
@@ -274,16 +276,14 @@ internal class WebViewPoolManager(
                 wv.onPause()
             }
         }
-        if (!keepBgMedia && activity.isWebViewInitialized()) {
-            activity.webView.pauseTimers()
-        }
+        if (!keepBgMedia) timerHost()?.pauseTimers()
     }
 
     fun onActivityResume() {
         pipMedia.onActivityResume()
+        timerHost()?.resumeTimers()
         if (!activity.isWebViewInitialized()) return
-        activity.webView.resumeTimers()
-        if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
+        if (!activity.commandBarVisible && ownerOf(activity.webView) != null && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
         pipMedia.syncActiveTabPipState(forceReportMedia = true)
@@ -391,6 +391,10 @@ internal class WebViewPoolManager(
     internal fun consumeHistorySuppression(tabId: Long) = suppressHistoryTabs.remove(tabId)
 
     internal fun recoverRenderer(tabId: Long, view: WebView) {
+        // 破棄済みの通知が後から届いても、作り直した WebView には触れない。
+        if (poolReadOnlyView[tabId] !== view) return
+        // 新規タブ画面などでは、表示対象でないタブの WebView が現在の参照のままになっている。
+        val wasCurrent = activity.isWebViewInitialized() && activity.webView === view
         pool.remove(tabId)
         poolReadOnlyView.remove(tabId)
         disposeWebView(tabId, view, clearNavSnapshots = false)
@@ -398,6 +402,10 @@ internal class WebViewPoolManager(
         val reloadUrl = if (activity.isStateInitialized()) {
             activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
         } else null
+        if (!isActive && wasCurrent) {
+            // 読み込みは次にこのタブを表示するときに行う。
+            activity.webView = acquire(tabId)
+        }
         if (isActive) {
             val fresh = acquire(tabId)
             if (!activity.commandBarVisible) {

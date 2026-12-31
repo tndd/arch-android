@@ -1,8 +1,12 @@
 package ai.muse.archproto
 
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+
+private const val MEDIA_GRACE_MS = 15_000L
 
 /**
  * バックグラウンド再生・メディア通知・PiP セッションおよびライフサイクル遷移を管理する。
@@ -16,6 +20,7 @@ internal class PipMediaController(
 
     private data class PipTarget(val tabId: Long, val view: WebView, val mediaId: String)
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var pipTarget: PipTarget? = null
     private var lastExitedPipView: ArchWebView? = null
     private var pendingRestoreToken: Long = 0L
@@ -115,6 +120,7 @@ internal class PipMediaController(
                         activeMediaPlaying && activeVideoWidth > 0) return@runOnUiThread
                 }
                 if (hasMedia && playing) {
+                    cancelDeferredStop()
                     val displayId = activity.state.activeDisplayTabId()
                     val visibleVideoAlreadyPlaying = displayId != null &&
                         displayId != tabId &&
@@ -170,7 +176,7 @@ internal class PipMediaController(
                         activity.updatePipParams()
                         notifySidebarMediaIndicator()
                     } else {
-                        stopBackgroundMedia()
+                        stopAfterTrackSwitchGrace()
                     }
                 }
             }
@@ -191,7 +197,27 @@ internal class PipMediaController(
         }
     }
 
+    private val deferredStop = Runnable { stopBackgroundMedia() }
+
+    /**
+     * 曲の差し替えでは一瞬「メディアなし」になる。バックグラウンドでここで止めると、
+     * JS タイマーが止まって次の曲が始まらず、前面サービスも起動し直せないため少し待つ。
+     */
+    private fun stopAfterTrackSwitchGrace() {
+        if (!lifecycle.isStopped) {
+            stopBackgroundMedia()
+            return
+        }
+        activeMediaPlaying = false
+        activeMediaLastPlayMs = System.currentTimeMillis()
+        cancelDeferredStop()
+        mainHandler.postDelayed(deferredStop, MEDIA_GRACE_MS)
+    }
+
+    private fun cancelDeferredStop() = mainHandler.removeCallbacks(deferredStop)
+
     fun stopBackgroundMedia(pauseIdleWebViews: Boolean = true) {
+        cancelDeferredStop()
         clearBackgroundGuard()
         videoBounds = null
         activeMediaTabId = -1L
@@ -262,7 +288,7 @@ internal class PipMediaController(
     }
 
     private fun isWithinMediaGraceWindow(): Boolean =
-        activeMediaLastPlayMs > 0L && (System.currentTimeMillis() - activeMediaLastPlayMs) < 15_000L
+        activeMediaLastPlayMs > 0L && (System.currentTimeMillis() - activeMediaLastPlayMs) < MEDIA_GRACE_MS
 
     fun isBackgroundMediaPlaying(): Boolean =
         activity.isStateInitialized() &&
@@ -499,6 +525,7 @@ internal class PipMediaController(
     }
 
     fun onDestroyAll() {
+        cancelDeferredStop()
         pipTarget = null
         lastExitedPipView = null
         pendingRestoreToken = 0L
