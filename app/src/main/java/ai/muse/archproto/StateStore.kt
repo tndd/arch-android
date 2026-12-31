@@ -144,7 +144,10 @@ internal class StateStore(
         } catch (_: Exception) {
             preserveCorruptState()
         }
-        return if (seedForTest) BrowserState.seedForTest() else BrowserState.defaults()
+        // メイン状態が壊れていても、別ファイルの履歴は引き継ぐ。
+        return (if (seedForTest) BrowserState.seedForTest() else BrowserState.defaults()).also {
+            loadSeparateHistoryInto(it, stateHistoryExplicitlyEmpty = false)
+        }
     }
 
     private fun loadSeparateHistoryInto(state: BrowserState, stateHistoryExplicitlyEmpty: Boolean) {
@@ -183,7 +186,8 @@ internal class StateStore(
             if (historyFile.exists()) {
                 val histDest = File(filesDir, "arch-history.corrupt.json")
                 if (histDest.exists()) histDest.delete()
-                historyFile.renameTo(histDest)
+                // 退避用の控えだけを作り、元のファイルは読み込みに使う。
+                historyFile.copyTo(histDest)
             }
         } catch (_: Exception) {
             // Best-effort; failing to preserve must not crash startup.
