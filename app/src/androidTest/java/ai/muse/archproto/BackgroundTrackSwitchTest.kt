@@ -9,6 +9,10 @@ import org.junit.Test
 class BackgroundTrackSwitchTest : UiJourneyTestBase() {
     @Test fun emptyReportInBackground_waitsForNextTrackThenStops() {
         val context = instrumentation.targetContext
+        // 再生の通知で許可ダイアログが出ると、後続の実行の画面を塞ぐ。
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         val intent = context.packageManager.getLaunchIntentForPackage(PKG)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra(MainActivity.EXTRA_SEED_FOR_TEST, true)
