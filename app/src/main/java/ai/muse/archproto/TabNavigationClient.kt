@@ -96,7 +96,7 @@ internal class TabNavigationClient(
         super.doUpdateVisitedHistory(view, url, isReload)
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
-        if (isNewTabUrl(url) || url.isBlank() || url.startsWith("about:") || url.startsWith("data:")) return
+        if (!isHistoryRecordableUrl(url)) return
         var changed = false
         val tab = activity.findTabById(tabId)
         if (tab != null) {
@@ -205,7 +205,8 @@ internal class TabNavigationClient(
                 if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
             }
         }
-        if (!manager.consumeHistorySuppression(tabId)) {
+        // 抑制フラグは記録しないページでも消費し、次のページへ持ち越さない。
+        if (!manager.consumeHistorySuppression(tabId) && isHistoryRecordableUrl(url)) {
             val hTitle = view.title?.takeIf { it.isNotBlank() }
                 ?: (Uri.parse(url).host ?: url)
             activity.state.addHistory(hTitle, url, System.currentTimeMillis())

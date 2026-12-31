@@ -8,6 +8,10 @@ const val NEW_TAB_TITLE = "新しいタブ"
 
 fun isNewTabUrl(url: String?): Boolean = url == NEW_TAB_URL
 
+/** 閲覧履歴やタブの現在地として残すページか。空ウィンドウや埋め込みデータは除く。 */
+internal fun isHistoryRecordableUrl(url: String): Boolean =
+    url.isNotBlank() && !isNewTabUrl(url) && !url.startsWith("about:") && !url.startsWith("data:")
+
 enum class CommandSearchMode(
     val id: String,
     val label: String,
