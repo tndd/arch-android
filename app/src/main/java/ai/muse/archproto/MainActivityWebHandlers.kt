@@ -376,7 +376,9 @@ internal fun MainActivity.handleGeolocationPermissionRequest(
         requestRuntimePermissions(
             arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
         ) { granted ->
-            callback.invoke(origin, granted || hasAnyLocationPermission(), true)
+            val allowed = granted || hasAnyLocationPermission()
+            // Android 側の拒否を記憶させると、後で権限を許可してもサイトで使えなくなる。
+            callback.invoke(origin, allowed, allowed)
         }
     }
 
