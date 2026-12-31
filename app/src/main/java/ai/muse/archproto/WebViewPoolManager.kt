@@ -75,11 +75,13 @@ internal class WebViewPoolManager(
 
     private fun pauseAllWebViewsAndTimers() {
         for (wv in pool.values) wv.onPause()
-        if (activity.isWebViewInitialized()) {
-            activity.webView.pauseTimers()
-        } else {
-            pool.values.firstOrNull()?.pauseTimers()
-        }
+        timerHost()?.pauseTimers()
+    }
+
+    /** タイマーの停止・再開は全 WebView 共通だが、破棄済みのインスタンスからは効かない。 */
+    private fun timerHost(): WebView? {
+        val current = if (activity.isWebViewInitialized()) activity.webView else null
+        return current?.takeIf { ownerOf(it) != null } ?: poolReadOnlyView.values.firstOrNull()
     }
 
     fun stopBackgroundMedia() = pipMedia.stopBackgroundMedia()
@@ -274,16 +276,14 @@ internal class WebViewPoolManager(
                 wv.onPause()
             }
         }
-        if (!keepBgMedia && activity.isWebViewInitialized()) {
-            activity.webView.pauseTimers()
-        }
+        if (!keepBgMedia) timerHost()?.pauseTimers()
     }
 
     fun onActivityResume() {
         pipMedia.onActivityResume()
+        timerHost()?.resumeTimers()
         if (!activity.isWebViewInitialized()) return
-        activity.webView.resumeTimers()
-        if (!activity.commandBarVisible && activity.webView.visibility == View.VISIBLE) {
+        if (!activity.commandBarVisible && ownerOf(activity.webView) != null && activity.webView.visibility == View.VISIBLE) {
             activity.webView.onResume()
         }
         pipMedia.syncActiveTabPipState(forceReportMedia = true)
