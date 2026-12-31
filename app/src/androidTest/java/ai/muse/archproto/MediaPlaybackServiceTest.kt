@@ -54,4 +54,32 @@ class MediaPlaybackServiceTest {
             instrumentation.runOnMainSync { activity.finish() }
         }
     }
+
+    @Test fun pauseBeforeServiceCreation_isNotDropped() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        fun toggleLabel() = notifications.activeNotifications
+            .firstOrNull { it.notification.channelId == "arch_media_playback" }
+            ?.notification?.actions?.getOrNull(1)?.title?.toString()
+        try {
+            // 同じメインスレッド処理内なので、2件目の時点でサービスはまだ生成されていない。
+            instrumentation.runOnMainSync {
+                MediaPlaybackService.update(activity, "動画", "", "", true, 0, 10000)
+                MediaPlaybackService.update(activity, "動画", "", "", false, 1000, 10000)
+            }
+            val deadline = SystemClock.elapsedRealtime() + 8000
+            while (toggleLabel() != "再生" && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+            org.junit.Assert.assertEquals("一時停止の更新が通知に反映されていません", "再生", toggleLabel())
+        } finally {
+            MediaPlaybackService.stop(activity)
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
 }

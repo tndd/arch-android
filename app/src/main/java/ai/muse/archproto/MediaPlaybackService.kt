@@ -212,6 +212,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun stopSelfSafely() {
+        startRequested = false
         cancelScheduledDetach()
         isForegroundActive = false
         try {
@@ -374,6 +375,10 @@ class MediaPlaybackService : Service() {
         @Volatile
         private var serviceRunning: Boolean = false
 
+        /** startService 済みで onCreate がまだの間も、後続の一時停止を受け付けるための印。 */
+        @Volatile
+        private var startRequested: Boolean = false
+
         fun actionPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent =
             PendingIntent.getService(
                 context, reqCode,
@@ -390,7 +395,7 @@ class MediaPlaybackService : Service() {
             positionMs: Long,
             durationMs: Long
         ) {
-            if (!playing && !serviceRunning) return
+            if (!playing && !serviceRunning && !startRequested) return
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -404,6 +409,7 @@ class MediaPlaybackService : Service() {
                 // 動画切替で onStartCommand 前に停止しても昇格期限が残らないよう、
                 // 通常起動し、受信した最初の更新で直ちに startForeground する。
                 context.startService(intent)
+                startRequested = true
             } catch (e: IllegalStateException) {
                 android.util.Log.w("MediaPlaybackService", "Service start restricted", e)
             } catch (e: SecurityException) {
@@ -412,6 +418,7 @@ class MediaPlaybackService : Service() {
         }
 
         fun stop(context: Context) {
+            startRequested = false
             try {
                 context.stopService(Intent(context, MediaPlaybackService::class.java))
             } catch (_: Exception) {
