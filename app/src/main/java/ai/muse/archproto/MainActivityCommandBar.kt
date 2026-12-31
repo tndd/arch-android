@@ -242,13 +242,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
                         val target = originTarget
                         val threshold = minOf(pageWidth() * 0.30f, dpF(200))
                         val commit = ev.actionMasked == MotionEvent.ACTION_UP &&
-                            HorizontalSwipeDecision.shouldCommit(
-                                travelPx = dx,
-                                velocityPxPerSec = vx,
-                                distanceThresholdPx = threshold,
-                                minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
-                                flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
-                            )
+                            shouldCommitSwipe(dx, vx, threshold)
                         gestureMode = CommandBarGestureMode.UNDECIDED
                         originTarget = null
                         if (target != null && commit) {

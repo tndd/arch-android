@@ -173,7 +173,7 @@ internal fun MainActivity.syncSystemBarAppearance(animate: Boolean = true) {
             isSettingsPageShown() ||
             isHistoryPageShown() ||
             activeSheetOverlay != null ||
-            isReaderModeShown()
+            readerMode.isReaderModeShown()
     val targetTop = if (overlayActive) palette.sidebarTop else (pageTopBarColor ?: palette.sidebarBottom)
     val targetBottom = if (overlayActive) palette.sidebarBottom else (pageBottomBarColor ?: pageTopBarColor ?: palette.sidebarBottom)
 

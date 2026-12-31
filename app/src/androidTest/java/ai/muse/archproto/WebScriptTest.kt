@@ -348,7 +348,7 @@ class WebScriptTest {
             clip.play();
         """)
         await("clip.currentTime>0 && !clip.paused")
-        awaitMain { activity.webViewManager.canEnterPip() }
+        awaitMain { activity.webViewManager.pipMedia.canEnterPip() }
         awaitMain { activity.buildPipParams().sourceRectHint?.let { it.width() > 0 && it.height() in 1 until view.height } == true }
         return activity
     }
@@ -405,12 +405,12 @@ class WebScriptTest {
         await("!hiddenClip.paused && frame.contentWindow.__archMediaBridgeInstalled && " +
             "frame.contentDocument.querySelector('video').currentTime>0.4")
         instrumentation.runOnMainSync {
-            assertTrue(activity.webViewManager.canEnterPip())
-            assertEquals(178 to 100, activity.webViewManager.activeVideoAspectRatioPair())
+            assertTrue(activity.webViewManager.pipMedia.canEnterPip())
+            assertEquals(178 to 100, activity.webViewManager.pipMedia.activeVideoAspectRatioPair())
         }
         js("frame.contentDocument.querySelector('video').pause()")
         await("frame.contentDocument.querySelector('video').paused && clip.currentTime>1")
-        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.canEnterPip()) }
+        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.pipMedia.canEnterPip()) }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             instrumentation.runOnMainSync {
                 assertTrue(activity.buildPipParams().isAutoEnterEnabled)
@@ -437,8 +437,8 @@ class WebScriptTest {
             otherClip.play();
         """)
         await("otherClip.currentTime>0")
-        awaitMain { activity.webViewManager.canEnterPip() &&
-            activity.webViewManager.activeVideoAspectRatioPair().first < 100 }
+        awaitMain { activity.webViewManager.pipMedia.canEnterPip() &&
+            activity.webViewManager.pipMedia.activeVideoAspectRatioPair().first < 100 }
     }
 
     @Test
@@ -449,7 +449,7 @@ class WebScriptTest {
         lateinit var stopOriginal: () -> Unit
         instrumentation.runOnMainSync {
             activity.webViewManager.setPipVideoPresentation(true)
-            stopOriginal = checkNotNull(activity.webViewManager.pipStopAction())
+            stopOriginal = checkNotNull(activity.webViewManager.pipMedia.pipStopAction())
         }
         await("clip.classList.contains('arch-pip-video')")
         playOtherTab(activity)
@@ -463,7 +463,7 @@ class WebScriptTest {
         view = other
         val position = js("otherClip.currentTime").toDouble()
         await("!otherClip.paused && otherClip.currentTime > " + (position + 0.3))
-        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.canEnterPip()) }
+        instrumentation.runOnMainSync { assertTrue(activity.webViewManager.pipMedia.canEnterPip()) }
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
@@ -475,22 +475,22 @@ class WebScriptTest {
             videoTab = activity.space.activeTab()!!
             assertTrue(activity.buildPipParams().isAutoEnterEnabled)
             activity.showCommandBar(autoFocus = false)
-            assertFalse(activity.webViewManager.canEnterPip())
+            assertFalse(activity.webViewManager.pipMedia.canEnterPip())
             assertFalse(activity.buildPipParams().isAutoEnterEnabled)
             activity.hideCommandBar()
         }
-        awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+        awaitMain { activity.webViewManager.pipMedia.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
 
         // 別タブへ移って別メディアを再生・停止し、動画タブへ戻っても PiP 可否と自動移行が回復する。
         playOtherTab(activity)
         js("otherClip.pause()")
         await("otherClip.paused")
-        awaitMain { !activity.webViewManager.canEnterPip() && !activity.buildPipParams().isAutoEnterEnabled }
+        awaitMain { !activity.webViewManager.pipMedia.canEnterPip() && !activity.buildPipParams().isAutoEnterEnabled }
         instrumentation.runOnMainSync {
             activity.selectTab(videoTab)
             view = activity.webView
         }
-        awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+        awaitMain { activity.webViewManager.pipMedia.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
         instrumentation.runOnMainSync { assertTrue(activity.enterPipModeIfVideoPlaying()) }
         awaitMain { activity.isInPictureInPictureMode }
     }
@@ -503,7 +503,7 @@ class WebScriptTest {
         val bringToFront = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         repeat(3) { round ->
-            awaitMain { activity.webViewManager.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
+            awaitMain { activity.webViewManager.pipMedia.canEnterPip() && activity.buildPipParams().isAutoEnterEnabled }
             if (round == 2) {
                 context.startActivity(
                     Intent(android.provider.Settings.ACTION_SETTINGS)
@@ -558,7 +558,7 @@ class WebScriptTest {
         val x = device.displayWidth / 2
         val y = device.displayHeight - (64 * view.resources.displayMetrics.density).toInt()
         device.executeShellCommand("input swipe ${bounds.centerX()} ${bounds.centerY()} $x $y 450")
-        awaitMain { !activity.isInPictureInPictureMode && !activity.webViewManager.isBackgroundMediaPlaying() }
+        awaitMain { !activity.isInPictureInPictureMode && !activity.webViewManager.pipMedia.isBackgroundMediaPlaying() }
         await("clip.paused")
 
         val context = instrumentation.targetContext
@@ -646,7 +646,7 @@ class WebScriptTest {
         }
         await("clip.paused && !clip.classList.contains('arch-pip-video')")
         instrumentation.runOnMainSync {
-            activity.webViewManager.onActivityStart()
+            activity.webViewManager.pipMedia.onActivityStart()
             activity.webViewManager.onActivityResume()
             archView.invalidate()
         }
@@ -658,8 +658,8 @@ class WebScriptTest {
         val activity = startMainActivityWithPlayingVideo()
         lateinit var stopOriginal: () -> Unit
         instrumentation.runOnMainSync {
-            activity.webViewManager.preparePipEnter()
-            stopOriginal = checkNotNull(activity.webViewManager.pipStopAction())
+            activity.webViewManager.pipMedia.preparePipEnter()
+            stopOriginal = checkNotNull(activity.webViewManager.pipMedia.pipStopAction())
         }
         js("""
             (() => {

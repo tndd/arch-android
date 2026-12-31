@@ -16,8 +16,6 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
     var mode = SidebarSwipeMode.UNDECIDED
     var activeSpaceIdx = 0
     val velocity = HorizontalSwipeTracker()
-    val minFlingPx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt())
-    val flingVelPx = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
 
     fun finishOrCancel(dx: Float, vx: Float) {
         val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
@@ -25,7 +23,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
             SidebarSwipeMode.HISTORY_DRAG -> finishHistoryDrag(dx, vx)
             SidebarSwipeMode.SPACE_PREV -> {
                 val threshold = minOf(w * 0.25f, dpF(80))
-                val commit = HorizontalSwipeDecision.shouldCommit(dx, vx, threshold, minFlingPx, flingVelPx)
+                val commit = shouldCommitSwipe(dx, vx, threshold)
                 if (commit && activeSpaceIdx > 0) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
                 } else {
@@ -34,7 +32,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
             }
             SidebarSwipeMode.SPACE_NEXT -> {
                 val threshold = minOf(w * 0.25f, dpF(80))
-                val commit = HorizontalSwipeDecision.shouldCommit(-dx, -vx, threshold, minFlingPx, flingVelPx)
+                val commit = shouldCommitSwipe(-dx, -vx, threshold)
                 if (commit && activeSpaceIdx < state.spaces.lastIndex) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
                 } else {
@@ -43,7 +41,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
             }
             SidebarSwipeMode.CLOSE_SIDEBAR -> {
                 val threshold = minOf(w * 0.25f, dpF(70))
-                val commit = HorizontalSwipeDecision.shouldCommit(-dx, -vx, threshold, minFlingPx, flingVelPx)
+                val commit = shouldCommitSwipe(-dx, -vx, threshold)
                 if (commit) {
                     closeSidebar()
                 } else {

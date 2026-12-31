@@ -270,7 +270,7 @@ internal fun SettingsController.refreshQuickSheet() {
         })
         heroCard.addView(findBtn)
 
-        val readerActive = activity.isReaderModeShown()
+        val readerActive = activity.readerMode.isReaderModeShown()
         val readerBtn = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -289,7 +289,7 @@ internal fun SettingsController.refreshQuickSheet() {
             setOnClickListener {
                 hideQuickSheet()
                 activity.closeSidebar()
-                activity.toggleReaderMode()
+                activity.readerMode.toggleReaderMode()
             }
         }
         readerBtn.addView(

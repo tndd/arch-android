@@ -15,7 +15,7 @@ internal enum class TimelineLineStyle {
 
 /**
  * Pure-Kotlin data model and builder for the Timeline + Quick-Revisit Library (#21).
- * Kept Android-free so date bucketing, 1-hour dashed session breaks, cross-midnight
+ * Kept Android-free so date bucketing, 10-minute dashed session breaks, cross-midnight
  * continuous sessions, and frequent-site aggregation are directly covered by JVM tests.
  */
 internal object HistoryTimelineBuilder {
@@ -94,9 +94,9 @@ internal object HistoryTimelineBuilder {
 
     /**
      * Determines the rail connection style between two adjacent records:
-     * - Gap < 1h -> [TimelineLineStyle.SOLID] (even when crossing midnight across a date header)
-     * - Gap >= 1h on the same day -> [TimelineLineStyle.DASHED]
-     * - Gap >= 1h across different days (or invalid timestamps) -> [TimelineLineStyle.NONE]
+     * - Gap < 10m -> [TimelineLineStyle.SOLID] (even when crossing midnight across a date header)
+     * - Gap >= 10m on the same day -> [TimelineLineStyle.DASHED]
+     * - Gap >= 10m across different days (or invalid timestamps) -> [TimelineLineStyle.NONE]
      */
     fun computeConnectionStyle(
         t1: Long,

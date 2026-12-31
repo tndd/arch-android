@@ -228,7 +228,7 @@ private fun MainActivity.tabRow(
             }
         })
     }
-    if (uiReady && webViewManager.isTabPlayingMedia(tab.id)) {
+    if (uiReady && webViewManager.pipMedia.isTabPlayingMedia(tab.id)) {
         row.addView(FrameLayout(this).apply {
             contentDescription = "再生を一時停止"
             background = rippleBorderless(14)
@@ -241,7 +241,7 @@ private fun MainActivity.tabRow(
             )
             setOnClickListener {
                 hapticTick(this)
-                webViewManager.toggleMediaForTab(tab.id)
+                webViewManager.pipMedia.toggleMediaForTab(tab.id)
             }
         })
     }
@@ -369,7 +369,7 @@ private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
             isActive = activeId == tab.id,
             isFav = state.isFavoriteUrl(tab.url),
             isLoading = uiReady && webViewManager.isTabLoading(tab.id),
-            isPlayingMedia = uiReady && webViewManager.isTabPlayingMedia(tab.id),
+            isPlayingMedia = uiReady && webViewManager.pipMedia.isTabPlayingMedia(tab.id),
             faviconVersion = favVer,
             themeSpaceColor = sp.color,
             isLightTheme = lightTheme

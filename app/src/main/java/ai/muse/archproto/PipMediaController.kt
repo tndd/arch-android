@@ -44,10 +44,10 @@ internal class PipMediaController(
 
     val pipTargetTabId: Long? get() = pipTarget?.tabId
 
-    fun createJsBridge(tabId: Long, owner: WebView, bridgeToken: String): Any =
+    fun createJsBridge(tabId: Long, owner: WebView, bridgeToken: String): MediaJsBridge =
         MediaJsBridge(tabId, owner, bridgeToken)
 
-    private inner class MediaJsBridge(
+    inner class MediaJsBridge(
         private val tabId: Long,
         private val owner: WebView,
         private val expectedToken: String

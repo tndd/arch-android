@@ -38,6 +38,8 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val poolReadOnlyView = HashMap<Long, WebView>()
+    /** 別ウィンドウで開いたタブから、開いた元のタブへの対応。 */
+    val popupOpeners = mutableMapOf<Long, Long>()
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
@@ -58,17 +60,14 @@ internal class WebViewPoolManager(
         @JavascriptInterface
         fun onBlobData(token: String, dataUrl: String) {
             activity.runOnUiThread {
-                val suggested = activity.pendingBlobDownloads.remove(token) ?: return@runOnUiThread
-                activity.saveDataUrlToDownloads(dataUrl, suggestedFileName = suggested)
+                activity.downloads.onBlobData(token, dataUrl)
             }
         }
 
         @JavascriptInterface
         fun onBlobError(token: String) {
             activity.runOnUiThread {
-                if (activity.pendingBlobDownloads.remove(token) != null) {
-                    activity.showInfoSnackbar("ダウンロードを開始できませんでした")
-                }
+                activity.downloads.onBlobError(token)
             }
         }
     }
@@ -83,10 +82,6 @@ internal class WebViewPoolManager(
         val current = if (activity.isWebViewInitialized()) activity.webView else null
         return current?.takeIf { ownerOf(it) != null } ?: poolReadOnlyView.values.firstOrNull()
     }
-
-    fun stopBackgroundMedia() = pipMedia.stopBackgroundMedia()
-
-    fun repostMediaNotificationIfActive() = pipMedia.repostMediaNotificationIfActive()
 
     fun applyBackgroundPlaybackSetting(enabled: Boolean) {
         for ((id, wv) in pool) {
@@ -204,15 +199,7 @@ internal class WebViewPoolManager(
         view.loadUrl(url)
     }
 
-    fun dispatchMediaCommand(cmd: String) = pipMedia.dispatchMediaCommand(cmd)
-
-    fun isBackgroundMediaPlaying(): Boolean = pipMedia.isBackgroundMediaPlaying()
-
     fun isTabLoading(tabId: Long): Boolean = tabId in loadingTabIds
-
-    fun isTabPlayingMedia(tabId: Long): Boolean = pipMedia.isTabPlayingMedia(tabId)
-
-    fun toggleMediaForTab(tabId: Long) = pipMedia.toggleMediaForTab(tabId)
 
     internal fun setTabLoading(tabId: Long, loading: Boolean) {
         val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
@@ -222,41 +209,17 @@ internal class WebViewPoolManager(
         activity.sidebarDirty = true
     }
 
-    fun canEnterPip(): Boolean = pipMedia.canEnterPip()
-
-    fun isActiveMediaPlayingNow(): Boolean = pipMedia.isActiveMediaPlayingNow()
-
-    fun pipSourceRect() = pipMedia.pipSourceRect()
-
-    fun activeVideoAspectRatioPair(): Pair<Int, Int> = pipMedia.activeVideoAspectRatioPair()
-
-    fun pipStopAction(): (() -> Unit)? = pipMedia.pipStopAction()
-
-    fun preparePipEnter() = pipMedia.preparePipEnter()
-
     fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) =
         pipMedia.setPipVideoPresentation(enabled, restoringAfterStop)
 
     fun syncActiveTabPipState(forceReportMedia: Boolean = false) =
         pipMedia.syncActiveTabPipState(forceReportMedia)
 
-    fun pipDebugState(): String = pipMedia.pipDebugState()
-
-    fun shouldKeepPlaying(wv: WebView): Boolean = pipMedia.shouldKeepPlaying(wv)
-
-    fun onActivityStart() = pipMedia.onActivityStart()
-
     fun onActivityStop(isChangingConfigurations: Boolean) =
         pipMedia.onActivityStop(isChangingConfigurations)
 
     fun onPipModeChanged(isInPip: Boolean, isChangingConfigurations: Boolean, hasFullscreenView: Boolean) =
         pipMedia.onPipModeChanged(isInPip, isChangingConfigurations, hasFullscreenView)
-
-    fun detachStopOnPipDismiss(): (() -> Unit)? = pipMedia.detachStopOnPipDismiss()
-
-    fun restoreStopOnPipDismiss(action: (() -> Unit)?) = pipMedia.restoreStopOnPipDismiss(action)
-
-    fun invokeStopOnPipDismiss() = pipMedia.invokeStopOnPipDismiss()
 
     fun onActivityPause() {
         // 更新やプロセス終了に備え、全タブ共通の Cookie を UI スレッド外で保存する。
@@ -289,7 +252,8 @@ internal class WebViewPoolManager(
         pipMedia.syncActiveTabPipState(forceReportMedia = true)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // WrongConstant は、androidx.webkit の注釈が WEB_AUTHENTICATION を許可値に含めないための誤検知。
+    @SuppressLint("SetJavaScriptEnabled", "WrongConstant")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
         val bridgeToken = mediaBridgeTokens.getOrPut(tabId) { UUID.randomUUID().toString() }
@@ -335,11 +299,7 @@ internal class WebViewPoolManager(
             syncDocumentStartDarkScript(tabId, this)
             syncDocumentStartYtAdScript(tabId, this)
             setDownloadListener { url, ua, cd, mime, _ ->
-                if (url.startsWith("blob:", ignoreCase = true)) {
-                    activity.startBlobDownload(this, url, cd, mime)
-                } else {
-                    activity.startDownload(url, ua, cd, mime)
-                }
+                handleDownload(this, ownerOf(this) ?: tabId, url, ua, cd, mime)
             }
             setOnLongClickListener { view ->
                 val wvTarget = view as WebView
@@ -494,7 +454,31 @@ internal class WebViewPoolManager(
         }
     }
 
+    private fun handleDownload(
+        source: WebView, tabId: Long, url: String, userAgent: String, contentDisposition: String, mimeType: String
+    ) {
+        fun start(webView: WebView) {
+            if (url.startsWith("blob:", ignoreCase = true)) {
+                activity.downloads.startBlobDownload(webView, url, contentDisposition, mimeType)
+            } else {
+                activity.downloads.startDownload(url, userAgent, contentDisposition, mimeType)
+            }
+        }
+        // ページを一度も表示していない別ウィンドウは、ダウンロード専用なので閉じる。
+        val openerId = popupOpeners.remove(tabId)
+        if (openerId == null || source.copyBackForwardList().size > 0) {
+            start(source)
+            return
+        }
+        // WebView 自身のコールバック内では破棄しない。
+        source.post {
+            activity.closeDownloadPopup(tabId, openerId)
+            start(pool[openerId] ?: activity.webView)
+        }
+    }
+
     fun destroy(tabId: Long) {
+        popupOpeners.remove(tabId)
         tabStateStore.remove(tabId)
         renderCrashTracker.remove(tabId)
         poolReadOnlyView.remove(tabId)
@@ -578,7 +562,7 @@ internal class WebViewPoolManager(
             ownerOf(view)?.let { activity.findTabById(it) }?.lastActiveTime = System.currentTimeMillis()
         }
         view.visibility = View.GONE
-        if (!shouldKeepPlaying(view)) view.onPause()
+        if (!pipMedia.shouldKeepPlaying(view)) view.onPause()
     }
 
     /** 表示する WebView を統一手順で切り替え、変形状態や休止状態を揃える。 */
@@ -609,7 +593,7 @@ internal class WebViewPoolManager(
         forceLoadIfUrlDiffers: Boolean = false
     ) {
         activity.hideWebErrorOverlay()
-        if (activity.isReaderModeShown()) activity.hideReaderMode()
+        if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         if (activity.uiReady) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar(syncPip = false)
@@ -654,7 +638,7 @@ internal class WebViewPoolManager(
     fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
-            if (activity.isReaderModeShown()) activity.hideReaderMode()
+            if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()
             hideActiveWebView()

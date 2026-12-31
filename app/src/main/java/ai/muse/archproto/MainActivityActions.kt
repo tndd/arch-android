@@ -1,6 +1,5 @@
 package ai.muse.archproto
 
-import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -8,13 +7,9 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 import android.net.Uri
-import android.os.Environment
 import android.print.PrintAttributes
 import android.print.PrintManager
-import android.webkit.CookieManager
-import android.webkit.URLUtil
 import android.webkit.WebView
-import android.widget.Toast
 
 // ---- External intents, OS integration, downloads, clipboard, sharing & link context menu ----
 
@@ -166,44 +161,6 @@ internal fun MainActivity.handleExternalScheme(url: String, source: WebView): Bo
     }
 }
 
-internal fun MainActivity.startDownload(
-    url: String,
-    userAgent: String,
-    contentDisposition: String,
-    mimeType: String
-) {
-    if (url.startsWith("data:", ignoreCase = true)) {
-        saveDataUrlToDownloads(url)
-        return
-    }
-    if (url.startsWith("blob:", ignoreCase = true) && isWebViewInitialized()) {
-        startBlobDownload(webView, url, contentDisposition, mimeType)
-        return
-    }
-    try {
-        val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
-        val fallbackExt = android.webkit.MimeTypeMap.getSingleton()
-            .getExtensionFromMimeType(mimeType) ?: "bin"
-        val fileName = sanitizeDownloadFileName(guessed, fallbackExt)
-        val req = DownloadManager.Request(Uri.parse(url)).apply {
-            if (mimeType.isNotBlank() && mimeType != "image/*") setMimeType(mimeType)
-            val cookies = CookieManager.getInstance().getCookie(url)
-            if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
-            if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
-            val referer = if (isWebViewInitialized()) webView.url else null
-            if (!referer.isNullOrBlank()) addRequestHeader("Referer", referer)
-            setTitle(fileName)
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-        }
-        val dm = getSystemService(DownloadManager::class.java)
-        dm?.enqueue(req)
-        showInfoSnackbar("ダウンロードを開始: $fileName")
-    } catch (_: Exception) {
-        showInfoSnackbar("ダウンロードを開始できませんでした")
-    }
-}
-
 internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
     val tab = state.openTab(url, title, background = true)
     saveState()
@@ -225,7 +182,7 @@ internal fun MainActivity.showLinkContextMenu(url: String, isImage: Boolean, ima
     if (!dlImage.isNullOrBlank()) {
         actions += "画像を保存" to {
             val ua = if (isWebViewInitialized()) webView.settings.userAgentString else ""
-            startDownload(dlImage, ua, "", "image/*")
+            downloads.startDownload(dlImage, ua, "", "image/*")
         }
     }
     actions += "URL をコピー" to { copyTextToClipboard("URL", url) }

@@ -16,8 +16,6 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.util.Rational
 import android.view.Gravity
@@ -167,24 +165,15 @@ class MainActivity : Activity() {
     internal val overlayPanels = mutableListOf<OverlayPanel>()
 
     internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
-    internal var fullscreenView: View? = null
-    internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     internal val fileChooserReqCode = 1001
-    internal val runtimePermissionQueue: RuntimePermissionQueue by lazy {
-        RuntimePermissionQueue(
-            isGranted = { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED },
-            launchSystemRequest = { perms ->
-                requestPermissions(perms, RUNTIME_PERMISSION_REQ_CODE)
-            }
-        )
-    }
-    internal val pendingBlobDownloads = LinkedHashMap<String, String>()
+    internal val webPermissions = WebPermissionController(this)
+    internal val downloads = DownloadController(this)
+    internal val fullscreenVideo = FullscreenVideoController(this)
+    internal val readerMode = ReaderModeController(this)
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
         get() = sheetPresenter?.overlay
-    internal var readerOverlay: View? = null
-    internal var readerWebView: WebView? = null
     internal var webErrorOverlay: View? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
@@ -241,15 +230,15 @@ class MainActivity : Activity() {
             PackageManager.PERMISSION_GRANTED
         ) return
         notifPermissionRequested = true
-        requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
+        webPermissions.requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
             if (granted && isWebViewManagerInitialized()) {
-                webViewManager.repostMediaNotificationIfActive()
+                webViewManager.pipMedia.repostMediaNotificationIfActive()
             }
         }
     }
 
     internal fun stopBackgroundMedia() {
-        if (::webViewManager.isInitialized) webViewManager.stopBackgroundMedia()
+        if (::webViewManager.isInitialized) webViewManager.pipMedia.stopBackgroundMedia()
     }
 
     internal fun applyBackgroundPlaybackSetting(enabled: Boolean) {
@@ -258,9 +247,9 @@ class MainActivity : Activity() {
 
     internal fun buildPipParams(): PictureInPictureParams {
         val (w, h) = if (::webViewManager.isInitialized) {
-            webViewManager.activeVideoAspectRatioPair()
+            webViewManager.pipMedia.activeVideoAspectRatioPair()
         } else 16 to 9
-        val playing = ::webViewManager.isInitialized && webViewManager.isActiveMediaPlayingNow()
+        val playing = ::webViewManager.isInitialized && webViewManager.pipMedia.isActiveMediaPlayingNow()
         val actions = listOf(
             RemoteAction(
                 Icon.createWithResource(this, R.drawable.ic_pip_audio),
@@ -287,8 +276,8 @@ class MainActivity : Activity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
-        if (::webViewManager.isInitialized && fullscreenView == null) {
-            webViewManager.pipSourceRect()?.let { builder.setSourceRectHint(it) }
+        if (::webViewManager.isInitialized && !fullscreenVideo.isShown) {
+            webViewManager.pipMedia.pipSourceRect()?.let { builder.setSourceRectHint(it) }
         }
         if (Build.VERSION.SDK_INT >= 33) {
             builder.setCloseAction(RemoteAction(
@@ -298,7 +287,7 @@ class MainActivity : Activity() {
             ))
         }
         if (Build.VERSION.SDK_INT >= 31) {
-            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.canEnterPip()
+            val canAutoPip = uiReady && ::webViewManager.isInitialized && webViewManager.pipMedia.canEnterPip()
             builder.setAutoEnterEnabled(canAutoPip)
             builder.setSeamlessResizeEnabled(true)
         }
@@ -308,12 +297,12 @@ class MainActivity : Activity() {
     internal fun updatePipParams() {
         if (!uiReady || isDestroyed || isFinishing) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
-        val canAutoPip = ::webViewManager.isInitialized && webViewManager.canEnterPip()
+        val canAutoPip = ::webViewManager.isInitialized && webViewManager.pipMedia.canEnterPip()
         try {
             setPictureInPictureParams(buildPipParams())
             if (Build.VERSION.SDK_INT >= 31) {
                 if (lastAutoEnterEnabled != canAutoPip) {
-                    val detail = if (::webViewManager.isInitialized) webViewManager.pipDebugState() else "uninitialized"
+                    val detail = if (::webViewManager.isInitialized) webViewManager.pipMedia.pipDebugState() else "uninitialized"
                     Log.d("ArchPip", "updatePipParams autoEnter=$canAutoPip $detail")
                 }
                 lastAutoEnterEnabled = canAutoPip
@@ -335,21 +324,21 @@ class MainActivity : Activity() {
     internal fun enterPipModeIfVideoPlaying(): Boolean {
         if (!uiReady || !::webViewManager.isInitialized || isInPictureInPictureMode) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
-        if (!webViewManager.canEnterPip()) {
-            Log.d("ArchPip", "enterPip skipped: ${webViewManager.pipDebugState()}")
+        if (!webViewManager.pipMedia.canEnterPip()) {
+            Log.d("ArchPip", "enterPip skipped: ${webViewManager.pipMedia.pipDebugState()}")
             return false
         }
         return try {
             // 縮小中は sourceRectHint の元位置に映像を残す。中央配置は PiP 移行完了時に行う。
             // ただし縮小直前の一時停止誤発火だけは CSS を触らずに保護する。
-            webViewManager.preparePipEnter()
+            webViewManager.pipMedia.preparePipEnter()
             val entered = enterPictureInPictureMode(buildPipParams())
             if (!entered) webViewManager.setPipVideoPresentation(false)
-            Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipDebugState()}")
+            Log.d("ArchPip", "enterPip result=$entered ${webViewManager.pipMedia.pipDebugState()}")
             entered
         } catch (e: Exception) {
             webViewManager.setPipVideoPresentation(false)
-            Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipDebugState()}")
+            Log.w("ArchPip", "enterPip exception: ${e.javaClass.simpleName}: ${e.message} ${webViewManager.pipMedia.pipDebugState()}")
             false
         }
     }
@@ -359,14 +348,14 @@ class MainActivity : Activity() {
         when (cmd) {
             "pipAudio" -> if (isInPictureInPictureMode) {
                 // タスクを背面に移し、再生中の WebView と通知を維持する。
-                val stop = webViewManager.detachStopOnPipDismiss()
-                if (!moveTaskToBack(true)) webViewManager.restoreStopOnPipDismiss(stop)
+                val stop = webViewManager.pipMedia.detachStopOnPipDismiss()
+                if (!moveTaskToBack(true)) webViewManager.pipMedia.restoreStopOnPipDismiss(stop)
             }
             "pipClose" -> if (isInPictureInPictureMode) {
-                webViewManager.invokeStopOnPipDismiss()
+                webViewManager.pipMedia.invokeStopOnPipDismiss()
                 finish()
             }
-            else -> webViewManager.dispatchMediaCommand(cmd)
+            else -> webViewManager.pipMedia.dispatchMediaCommand(cmd)
         }
     }
 
@@ -624,13 +613,7 @@ class MainActivity : Activity() {
         if (requestCode == RUNTIME_PERMISSION_REQ_CODE) {
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-            runtimePermissionQueue.onSystemResult(allGranted)
-        } else if (requestCode == 1002) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted && ::webViewManager.isInitialized) {
-                webViewManager.repostMediaNotificationIfActive()
-            }
+            webPermissions.onSystemResult(allGranted)
         }
     }
 
@@ -676,10 +659,10 @@ class MainActivity : Activity() {
         stockToggleAnimator = null
         drag.favHeightAnimator?.cancel()
         drag.favHeightAnimator = null
-        exitFullscreenVideo()
+        fullscreenVideo.exitFullscreenVideo()
         sheetPresenter?.dismiss()
         snackbarPresenter?.dismiss()
-        hideReaderMode()
+        readerMode.hideReaderMode()
         if (::navGestureController.isInitialized) navGestureController.clearAll()
         if (::webViewManager.isInitialized) {
             webViewManager.destroyAll()
@@ -690,7 +673,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (::webViewManager.isInitialized) webViewManager.onActivityStart()
+        if (::webViewManager.isInitialized) webViewManager.pipMedia.onActivityStart()
     }
 
     override fun onStop() {
@@ -761,7 +744,7 @@ class MainActivity : Activity() {
             hideSettingsPage()
             hideHistoryPage()
             hideFindInPage()
-            hideReaderMode()
+            readerMode.hideReaderMode()
             hideWebErrorOverlay()
             navGestureController.cleanupImmediate()
             pageProgressBar.visibility = View.GONE
@@ -771,7 +754,7 @@ class MainActivity : Activity() {
             webViewManager.onPipModeChanged(
                 isInPip = true,
                 isChangingConfigurations = isChangingConfigurations,
-                hasFullscreenView = fullscreenView != null
+                hasFullscreenView = fullscreenVideo.isShown
             )
         } else {
             state.lastPausedAt = System.currentTimeMillis()
@@ -779,7 +762,7 @@ class MainActivity : Activity() {
             webViewManager.onPipModeChanged(
                 isInPip = false,
                 isChangingConfigurations = isChangingConfigurations,
-                hasFullscreenView = fullscreenView != null
+                hasFullscreenView = fullscreenVideo.isShown
             )
             pageProgressBar.visibility = View.VISIBLE
             topBarBackdrop.visibility = View.VISIBLE
@@ -806,24 +789,24 @@ class MainActivity : Activity() {
 
     private fun hasBlockingOverlayForNavGesture(): Boolean =
         crashReportShown ||
-            fullscreenView != null ||
+            fullscreenVideo.isShown ||
             activeSheetOverlay != null ||
             isSettingsPageShown() ||
             isHistoryPageShown() ||
             isFindInPageShown() ||
-            isReaderModeShown() ||
+            readerMode.isReaderModeShown() ||
             (sidebarOpen && !isTwoPaneActive) ||
             commandBarVisible
 
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false
         return when {
-            fullscreenView != null -> { exitFullscreenVideo(); true }
+            fullscreenVideo.isShown -> { fullscreenVideo.exitFullscreenVideo(); true }
             activeSheetOverlay != null -> { dismissActiveSheet(); true }
             isSettingsPageShown() -> { hideSettingsPage(); true }
             isHistoryPageShown() -> { hideHistoryPage(); true }
             isFindInPageShown() -> { hideFindInPage(); true }
-            isReaderModeShown() -> { hideReaderMode(); true }
+            readerMode.isReaderModeShown() -> { readerMode.hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
             isCommandBarOverPage() -> { hideCommandBar(); true }
             commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {
