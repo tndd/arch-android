@@ -40,9 +40,15 @@ class OfflineApplication : Application(), WebResourceProvider {
 
     fun requested(tabId: Long, url: String) = (pages[tabId to url]?.requests?.get() ?: 0) > 0
 
-    override fun intercept(tabId: Long, request: WebResourceRequest): WebResourceResponse {
+    override fun intercept(tabId: Long, request: WebResourceRequest): WebResourceResponse? {
         if (!request.isForMainFrame) {
             return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+        }
+        // 予約済みの .invalid は名前解決できず、外部に接続せずに読み込みの失敗を再現できる。
+        if (request.url.host == UNREACHABLE_HOST) return null
+        if (request.url.toString().endsWith(".zip")) {
+            return WebResourceResponse("application/zip", null, 200, "OK",
+                mapOf("Content-Disposition" to "attachment; filename=a.zip"), ByteArrayInputStream(ByteArray(8)))
         }
         val page = pages[tabId to request.url.toString()]
             ?: return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
@@ -52,5 +58,9 @@ class OfflineApplication : Application(), WebResourceProvider {
         val html = "<!doctype html><title>$title</title><body>${page.body}</body>"
         return WebResourceResponse("text/html", "UTF-8", 200, "OK",
             mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(html.toByteArray()))
+    }
+
+    companion object {
+        const val UNREACHABLE_HOST = "unreachable.invalid"
     }
 }
