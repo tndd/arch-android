@@ -260,18 +260,12 @@ class BrowserState(
         insertIndex: Int? = null
     ): FavoriteData? {
         val space = currentSpace()
-        val index = space.tabs.indexOf(tab)
-        if (index < 0) return null
         if (favorites.any { urlMatchesFavorite(tab.url, it.url) || it.url == tab.url }) return null
-        val selected = space.activeTab() == tab
-        val displayed = activeDisplayTabId() == tab.id
-        space.tabs.removeAt(index)
-        if (space.tabs.isEmpty()) space.tabs += TabData(newId(), NEW_TAB_URL, NEW_TAB_TITLE)
-        if (selected) space.activeTabId = space.tabs[minOf(index, space.tabs.lastIndex)].id
+        val removed = removeTabFromSpace(space, tab) ?: return null
         val favorite = FavoriteData(name, tab.url, tabId = tab.id)
         val pos = (insertIndex ?: favorites.size).coerceIn(0, favorites.size)
         favorites.add(pos, favorite)
-        if (displayed) activeFavoriteTabId = favorite.tabId
+        if (removed.wasDisplayed) activeFavoriteTabId = favorite.tabId
         return favorite
     }
 
@@ -291,52 +285,30 @@ class BrowserState(
         val sp = currentSpace()
         val wasActiveFav = activeFavoriteTabId == fav.tabId
         val existing = if (pinned || folderId != null) sp.tabs.firstOrNull { it.url == fav.url } else null
-        val targetTab: TabData
-        var obsoleteId: Long? = null
-
-        if (existing != null) {
-            targetTab = existing
-            obsoleteId = fav.tabId
-            if (pinned) existing.pinTo(folderId) else existing.unpin(folderId)
-            if (folderId != null) {
+        val folder = folderId?.let { id ->
+            sp.folders.firstOrNull { it.id == id && it.pinned == pinned } ?: return null
+        }
+        val targetTab = existing ?: TabData(
+            id = fav.tabId,
+            url = fav.effectiveUrl,
+            title = fav.displayTitle,
+            pinned = pinned,
+            folderId = folderId,
+            lastActiveTime = now,
+            pinnedUrl = if (pinned) fav.url else null,
+            pinnedTitle = if (pinned) fav.name else null
+        ).also { sp.tabs += it }
+        if (folder != null && insertIndex == null) {
+            if (existing != null) {
+                if (pinned) existing.pinTo(folder.id) else existing.unpin(folder.id)
                 sp.tabs.remove(existing)
                 sp.tabs += existing
-            } else if (pinned && insertIndex != null) {
-                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != existing.id }
-                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id != existing.id }.toMutableList()
-                unfiledPinned.add(insertIndex.coerceIn(0, unfiledPinned.size), existing)
-                val rest = sp.tabs.filter { !it.pinned }
-                sp.tabs.clear()
-                sp.tabs.addAll(pinnedFolderTabs)
-                sp.tabs.addAll(unfiledPinned)
-                sp.tabs.addAll(rest)
             }
-        } else {
-            targetTab = TabData(
-                id = fav.tabId,
-                url = fav.effectiveUrl,
-                title = fav.displayTitle,
-                pinned = pinned,
-                folderId = folderId,
-                lastActiveTime = now,
-                pinnedUrl = if (pinned) fav.url else null,
-                pinnedTitle = if (pinned) fav.name else null
-            )
-            if (pinned && folderId == null) {
-                val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null }
-                val unfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null }.toMutableList()
-                val pos = (insertIndex ?: unfiledPinned.size).coerceIn(0, unfiledPinned.size)
-                unfiledPinned.add(pos, targetTab)
-                val rest = sp.tabs.filter { !it.pinned }
-                sp.tabs.clear()
-                sp.tabs.addAll(pinnedFolderTabs)
-                sp.tabs.addAll(unfiledPinned)
-                sp.tabs.addAll(rest)
-            } else {
-                sp.tabs += targetTab
-            }
+        } else if (insertIndex != null || (pinned && existing == null)) {
+            sp.moveTab(targetTab, pinned, folder, insertIndex ?: Int.MAX_VALUE)
+        } else if (existing != null) {
+            existing.pinTo()
         }
-
         favorites.remove(fav)
         val shouldDisplay = wasActiveFav || activateInSpace
         if (shouldDisplay) {
@@ -347,7 +319,7 @@ class BrowserState(
         }
         return MoveFavoriteResult(
             tab = targetTab,
-            obsoleteWebViewTabId = obsoleteId,
+            obsoleteWebViewTabId = existing?.let { fav.tabId },
             shouldDisplayTab = shouldDisplay
         )
     }
