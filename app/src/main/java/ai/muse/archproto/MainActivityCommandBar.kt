@@ -558,6 +558,10 @@ internal fun MainActivity.showCommandBar(autoFocus: Boolean, initialText: String
     syncSystemBarAppearance(animate = true)
 }
 
+/** 新規タブではなく、開いているページの上にアドレス編集として重なっているか。 */
+internal fun MainActivity.isCommandBarOverPage(): Boolean =
+    commandBarVisible && state.activeDisplayUrl()?.let { it.isNotBlank() && !isNewTabUrl(it) } == true
+
 internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
     if (!uiReady || !commandBarVisible) return
     commandBarVisible = false

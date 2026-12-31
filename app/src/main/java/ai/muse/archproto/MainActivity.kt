@@ -825,6 +825,7 @@ class MainActivity : Activity() {
             isFindInPageShown() -> { hideFindInPage(); true }
             isReaderModeShown() -> { hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
+            isCommandBarOverPage() -> { hideCommandBar(); true }
             commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {
                 commandBarInput.setText("")
                 setCommandBarMode(CommandSearchMode.NORMAL)

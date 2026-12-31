@@ -342,7 +342,14 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
         return
     }
     if (item.kind == CommandItemKind.ACTION) {
-        hideCommandBar()
+        if (isCommandBarOverPage()) {
+            hideCommandBar()
+        } else {
+            // 新規タブには背後のページがないため、検索画面を残したまま操作する。
+            hideKeyboard()
+            commandBarInput.setText("")
+            setCommandBarMode(CommandSearchMode.NORMAL)
+        }
         when (item.url) {
             "arch://action/reader" -> toggleReaderMode()
             "arch://action/desktop" -> {
