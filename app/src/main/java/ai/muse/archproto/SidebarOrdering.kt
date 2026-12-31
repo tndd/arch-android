@@ -65,3 +65,20 @@ internal fun BrowserState.reorderFavorite(fav: FavoriteData, index: Int): Boolea
     favorites.add(dest, favorites.removeAt(from))
     return true
 }
+
+internal fun BrowserState.createFolder(name: String, color: Int, pinned: Boolean): FolderData {
+    val folder = FolderData(newId(), name, expanded = true, pinned = pinned, color = color)
+    currentSpace().folders += folder
+    return folder
+}
+
+internal fun SpaceData.deleteFolder(folder: FolderData) {
+    if (!folders.remove(folder)) return
+    tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
+}
+
+internal fun SpaceData.togglePin(tab: TabData): Boolean {
+    if (tab !in tabs) return false
+    if (tab.pinned) tab.unpin() else tab.pinTo()
+    return true
+}

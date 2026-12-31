@@ -328,6 +328,7 @@ class BrowserState(
      * `activeFavoriteTabId` を壊さず、表示中の WebView も奪わない。
      */
     internal fun removeTabFromSpace(space: SpaceData, tab: TabData): RemoveTabResult? {
+        if (space !in spaces) return null
         val idx = space.tabs.indexOf(tab)
         if (idx < 0) return null
         val wasActiveInSpace = space.activeTab()?.id == tab.id
@@ -358,37 +359,6 @@ class BrowserState(
         )
     }
 
-    /** 削除・アーカイブ直後の Undo 復元。表示を切り替えるべきときのみ true を返す。 */
-    internal fun restoreTabToSpace(
-        space: SpaceData,
-        tab: TabData,
-        originalIndex: Int,
-        wasActiveInSpace: Boolean,
-        wasDisplayed: Boolean,
-        fallbackNewTab: TabData?
-    ): Boolean {
-        if (fallbackNewTab != null && isNewTabUrl(fallbackNewTab.url)) {
-            space.tabs.remove(fallbackNewTab)
-        }
-        if (space.tabs.none { it.id == tab.id }) {
-            val fid = tab.folderId
-            if (fid != null) {
-                val folder = space.folders.firstOrNull { it.id == fid }
-                if (folder == null || folder.pinned != tab.pinned) {
-                    tab.folderId = null
-                }
-            }
-            space.tabs.add(originalIndex.coerceIn(0, space.tabs.size), tab)
-        }
-        if (wasActiveInSpace) {
-            space.activeTabId = tab.id
-        }
-        if (wasDisplayed && currentSpaceId == space.id) {
-            activeFavoriteTabId = -1L
-            return true
-        }
-        return false
-    }
 
     /**
      * 読み込み後・初期化後の不変条件を保証する：

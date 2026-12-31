@@ -12,8 +12,7 @@ internal fun MainActivity.showFolderMenu(folder: FolderData) {
         initialColor = folder.color,
         positiveLabel = "保存",
         onDelete = {
-            space.tabs.forEach { if (it.folderId == folder.id) it.folderId = null }
-            space.folders.remove(folder)
+            space.deleteFolder(folder)
             saveState()
             refreshSidebarDynamic()
         }
@@ -39,14 +38,7 @@ internal fun MainActivity.promptNewFolder(
         initialColor = defaultColor,
         positiveLabel = "作成"
     ) { name, color ->
-        val folder = FolderData(
-            id = state.newId(),
-            name = name,
-            expanded = true,
-            pinned = defaultPinned,
-            color = color
-        )
-        space.folders += folder
+        val folder = state.createFolder(name, color, defaultPinned)
         saveState()
         refreshSidebarDynamic()
         onCreated?.invoke(folder)
@@ -55,11 +47,7 @@ internal fun MainActivity.promptNewFolder(
 
 // ---- Tab pin / favorite toggles (long-press menu and swipe buttons) --------
 internal fun MainActivity.togglePin(tab: TabData, source: View) {
-    if (tab.pinned) {
-        tab.unpin()
-    } else {
-        tab.pinTo()
-    }
+    if (!space.togglePin(tab)) return
     saveState()
     animateSwipeMove(source, tab)
 }
@@ -245,6 +233,7 @@ internal fun MainActivity.archiveTab(tab: TabData) {
     state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts)
     saveState()
     showUndoSnackbar("「${tab.displayTitle}」をアーカイブしました") {
+        if (sp !in state.spaces) return@showUndoSnackbar
         state.archive.removeAll { it.url == tab.url && it.time == ts }
         restoreRemovedTab(sp, tab, result)
     }
@@ -255,19 +244,9 @@ internal fun MainActivity.restoreRemovedTab(
     tab: TabData,
     removed: BrowserState.RemoveTabResult
 ) {
-    val fallback = removed.fallbackNewTab
-    if (fallback != null && isNewTabUrl(fallback.url)) {
-        destroyTabWebView(fallback.id)
-    }
-    val shouldShow = state.restoreTabToSpace(
-        space = sp,
-        tab = tab,
-        originalIndex = removed.originalIndex,
-        wasActiveInSpace = removed.wasActiveInSpace,
-        wasDisplayed = removed.wasDisplayed,
-        fallbackNewTab = fallback
-    )
-    if (shouldShow) {
+    val result = state.restoreTabToSpace(sp, tab, removed) ?: return
+    result.discardedTabId?.let { destroyTabWebView(it) }
+    if (result.shouldDisplay) {
         showTabWebView(tab, quietInitialLoad = false)
     }
     saveState()
@@ -290,29 +269,13 @@ internal fun MainActivity.removeTabFromSpace(sp: SpaceData, tab: TabData): Brows
 
 internal fun MainActivity.clearUnpinnedTabs() {
     val sp = space
-    val active = sp.activeTab()
-    val removed = sp.tabs.mapIndexedNotNull { idx, t ->
-        if (!t.pinned && t !== active) idx to t else null
-    }
+    val removed = sp.removeBackgroundTabs()
     if (removed.isEmpty()) return
-    removed.forEach { (_, t) -> destroyTabWebView(t.id) }
-    sp.tabs.retainAll { it.pinned || it === active }
-    if (active != null) sp.activeTabId = active.id
+    removed.forEach { (_, tab) -> destroyTabWebView(tab.id) }
     saveState()
     refreshSidebarDynamic()
     showUndoSnackbar("${removed.size} 件のタブを削除しました") {
-        for ((idx, t) in removed) {
-            if (sp.tabs.none { it.id == t.id }) {
-                val fid = t.folderId
-                if (fid != null) {
-                    val folder = sp.folders.firstOrNull { it.id == fid }
-                    if (folder == null || folder.pinned != t.pinned) {
-                        t.folderId = null
-                    }
-                }
-                sp.tabs.add(idx.coerceIn(0, sp.tabs.size), t)
-            }
-        }
+        state.restoreTabs(sp, removed)
         saveState()
         refreshSidebarDynamic()
     }

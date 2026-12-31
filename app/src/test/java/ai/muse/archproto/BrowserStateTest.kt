@@ -641,15 +641,7 @@ class BrowserStateTest {
         assertEquals(fav.tabId, state.activeFavoriteTabId)
         assertEquals(fav.tabId, state.activeDisplayTabId())
 
-        val shouldSwitch = state.restoreTabToSpace(
-            space = sp,
-            tab = bgActiveTab,
-            originalIndex = removed.originalIndex,
-            wasActiveInSpace = removed.wasActiveInSpace,
-            wasDisplayed = removed.wasDisplayed,
-            fallbackNewTab = removed.fallbackNewTab
-        )
-        assertFalse(shouldSwitch)
+        assertFalse(state.restoreTabToSpace(sp, bgActiveTab, removed)!!.shouldDisplay)
         assertEquals(fav.tabId, state.activeFavoriteTabId)
         assertEquals(bgActiveTab.id, sp.activeTabId)
     }

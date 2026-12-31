@@ -103,12 +103,7 @@ internal fun MainActivity.runAutoCloseTabs() {
     val cutoff = System.currentTimeMillis() - hours.toLong() * 60L * 60L * 1000L
     var changed = false
     for (sp in state.spaces) {
-        val activeId = sp.activeTab()?.id
-        val stale = sp.tabs.filter {
-            !it.pinned && it.id != activeId && it.lastActiveTime > 0L && it.lastActiveTime < cutoff
-        }
-        for (t in stale) {
-            sp.tabs.remove(t)
+        for ((_, t) in sp.removeBackgroundTabs(before = cutoff)) {
             destroyTabWebView(t.id)
             changed = true
         }
