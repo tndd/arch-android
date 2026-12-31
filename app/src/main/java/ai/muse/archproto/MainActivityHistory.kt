@@ -244,13 +244,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 
     fun finishDrag(dx: Float, vx: Float = 0f) {
         val threshold = minOf(pageWidth() * 0.35f, activity.dpF(260))
-        val commit = HorizontalSwipeDecision.shouldCommit(
-            travelPx = dx,
-            velocityPxPerSec = vx,
-            distanceThresholdPx = threshold,
-            minFlingDistancePx = activity.dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
-            flingVelocityPxPerSec = activity.dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
-        )
+        val commit = activity.shouldCommitSwipe(dx, vx, threshold)
         if (commit) {
             isOpen = true
             page.animate().translationX(0f).setDuration(160).start()
@@ -339,13 +333,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     if (wasDismissing) {
                         val dx = if (ev.actionMasked == MotionEvent.ACTION_UP) ev.rawX - downRawX else 0f
                         val threshold = minOf(pageWidth() * 0.25f, activity.dpF(90))
-                        val commit = HorizontalSwipeDecision.shouldCommit(
-                            travelPx = -dx,
-                            velocityPxPerSec = -vx,
-                            distanceThresholdPx = threshold,
-                            minFlingDistancePx = activity.dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
-                            flingVelocityPxPerSec = activity.dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
-                        )
+                        val commit = activity.shouldCommitSwipe(-dx, -vx, threshold)
                         if (commit) {
                             slideOut()
                         } else {

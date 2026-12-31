@@ -86,13 +86,7 @@ internal fun MainActivity.finishSidebarDrag(dx: Float, vx: Float = 0f) {
     if (isTwoPaneActive) return
     val w = sidebarWidth.toFloat().coerceAtLeast(dpF(260))
     val threshold = minOf(w * 0.28f, dpF(GestureThresholds.PAGE_SIDEBAR_TRIGGER_DP))
-    val commit = HorizontalSwipeDecision.shouldCommit(
-        travelPx = dx,
-        velocityPxPerSec = vx,
-        distanceThresholdPx = threshold,
-        minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
-        flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
-    )
+    val commit = shouldCommitSwipe(dx, vx, threshold)
     if (commit) {
         openSidebar()
     } else {

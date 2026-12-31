@@ -60,3 +60,13 @@ internal class HorizontalSwipeTracker {
         tracker = null
     }
 }
+
+/** 弾き操作の最小距離と速度に、画面密度に合わせた既定値を使う。 */
+internal fun MainActivity.shouldCommitSwipe(travelPx: Float, velocityPxPerSec: Float, distanceThresholdPx: Float): Boolean =
+    HorizontalSwipeDecision.shouldCommit(
+        travelPx = travelPx,
+        velocityPxPerSec = velocityPxPerSec,
+        distanceThresholdPx = distanceThresholdPx,
+        minFlingDistancePx = dpF(HorizontalSwipeDecision.DEFAULT_MIN_FLING_DISTANCE_DP.toInt()),
+        flingVelocityPxPerSec = dpF(HorizontalSwipeDecision.DEFAULT_FLING_VELOCITY_DP_PER_SEC.toInt())
+    )
