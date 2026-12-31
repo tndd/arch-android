@@ -267,6 +267,21 @@ internal fun MainActivity.removeTabFromSpace(sp: SpaceData, tab: TabData): Brows
     return result
 }
 
+/** ダウンロードだけで終わった別ウィンドウのタブを閉じ、開いた元の画面へ戻る。 */
+internal fun MainActivity.closeDownloadPopup(popupId: Long, openerId: Long) {
+    val owner = state.spaces.firstOrNull { sp -> sp.tabs.any { it.id == popupId } } ?: return
+    val popup = owner.tabs.first { it.id == popupId }
+    if (state.activeDisplayTabId() == popupId) {
+        val favorite = state.findFavoriteByTabId(openerId)
+        if (favorite != null) {
+            selectFavorite(favorite)
+        } else {
+            findTabById(openerId)?.let { selectTab(it) }
+        }
+    }
+    removeTabFromSpace(owner, popup)
+}
+
 internal fun MainActivity.clearUnpinnedTabs() {
     val sp = space
     val removed = sp.removeBackgroundTabs()

@@ -88,6 +88,7 @@ internal class TabChromeClient(
         if (activity.isReaderModeShown()) activity.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         activity.hideCommandBar(syncPip = false)
+        manager.popupOpeners[newTab.id] = manager.ownerOf(view) ?: tabId
         val childWv = manager.acquire(newTab.id)
         activity.resetPullRefreshIndicatorImmediate()
         manager.switchVisibleWebView(childWv)

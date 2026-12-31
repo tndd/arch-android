@@ -38,6 +38,8 @@ internal class WebViewPoolManager(
 ) {
     val pool = LinkedHashMap<Long, WebView>(8, 0.75f, true)
     private val poolReadOnlyView = HashMap<Long, WebView>()
+    /** 別ウィンドウで開いたタブから、開いた元のタブへの対応。 */
+    val popupOpeners = mutableMapOf<Long, Long>()
     private val suppressHistoryTabs = mutableSetOf<Long>()
     private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
@@ -335,11 +337,7 @@ internal class WebViewPoolManager(
             syncDocumentStartDarkScript(tabId, this)
             syncDocumentStartYtAdScript(tabId, this)
             setDownloadListener { url, ua, cd, mime, _ ->
-                if (url.startsWith("blob:", ignoreCase = true)) {
-                    activity.startBlobDownload(this, url, cd, mime)
-                } else {
-                    activity.startDownload(url, ua, cd, mime)
-                }
+                handleDownload(this, ownerOf(this) ?: tabId, url, ua, cd, mime)
             }
             setOnLongClickListener { view ->
                 val wvTarget = view as WebView
@@ -494,7 +492,31 @@ internal class WebViewPoolManager(
         }
     }
 
+    private fun handleDownload(
+        source: WebView, tabId: Long, url: String, userAgent: String, contentDisposition: String, mimeType: String
+    ) {
+        fun start(webView: WebView) {
+            if (url.startsWith("blob:", ignoreCase = true)) {
+                activity.startBlobDownload(webView, url, contentDisposition, mimeType)
+            } else {
+                activity.startDownload(url, userAgent, contentDisposition, mimeType)
+            }
+        }
+        // ページを一度も表示していない別ウィンドウは、ダウンロード専用なので閉じる。
+        val openerId = popupOpeners.remove(tabId)
+        if (openerId == null || source.copyBackForwardList().size > 0) {
+            start(source)
+            return
+        }
+        // WebView 自身のコールバック内では破棄しない。
+        source.post {
+            activity.closeDownloadPopup(tabId, openerId)
+            start(pool[openerId] ?: activity.webView)
+        }
+    }
+
     fun destroy(tabId: Long) {
+        popupOpeners.remove(tabId)
         tabStateStore.remove(tabId)
         renderCrashTracker.remove(tabId)
         poolReadOnlyView.remove(tabId)
