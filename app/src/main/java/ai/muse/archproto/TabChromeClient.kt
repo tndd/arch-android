@@ -85,7 +85,7 @@ internal class TabChromeClient(
         if (!isUserGesture) return false
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
         val newTab = activity.state.openTab("about:blank", "新しいタブ", lastActiveTime = System.currentTimeMillis())
-        if (activity.isReaderModeShown()) activity.hideReaderMode()
+        if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         activity.hideCommandBar(syncPip = false)
         manager.popupOpeners[newTab.id] = manager.ownerOf(view) ?: tabId
@@ -167,7 +167,7 @@ internal class TabChromeClient(
 
     override fun onPermissionRequest(request: PermissionRequest) {
         activity.runOnUiThread {
-            activity.handleWebPermissionRequest(request)
+            activity.webPermissions.handleWebPermissionRequest(request)
         }
     }
 
@@ -176,15 +176,15 @@ internal class TabChromeClient(
         callback: GeolocationPermissions.Callback
     ) {
         activity.runOnUiThread {
-            activity.handleGeolocationPermissionRequest(origin, callback)
+            activity.webPermissions.handleGeolocationPermissionRequest(origin, callback)
         }
     }
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-        activity.enterFullscreenVideo(view, callback)
+        activity.fullscreenVideo.enterFullscreenVideo(view, callback)
     }
 
     override fun onHideCustomView() {
-        activity.exitFullscreenVideo()
+        activity.fullscreenVideo.exitFullscreenVideo()
     }
 }

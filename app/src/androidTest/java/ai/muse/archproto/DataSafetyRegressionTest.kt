@@ -100,7 +100,7 @@ class DataSafetyRegressionTest : UiJourneyTestBase() {
         var result: Pair<Boolean, Boolean>? = null
         main {
             activity.state.setSitePermission("example.com", SITE_PERM_LOCATION, true)
-            activity.handleGeolocationPermissionRequest("https://example.com", GeolocationPermissions.Callback { _, allow, retain ->
+            activity.webPermissions.handleGeolocationPermissionRequest("https://example.com", GeolocationPermissions.Callback { _, allow, retain ->
                 result = allow to retain
             })
             activity.onRequestPermissionsResult(

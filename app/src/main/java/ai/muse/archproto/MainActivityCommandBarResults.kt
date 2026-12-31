@@ -351,7 +351,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
             setCommandBarMode(CommandSearchMode.NORMAL)
         }
         when (item.url) {
-            "arch://action/reader" -> toggleReaderMode()
+            "arch://action/reader" -> readerMode.toggleReaderMode()
             "arch://action/desktop" -> {
                 val curUrl = state.activeDisplayUrl() ?: ""
                 val domain = normalizeZoomDomain(curUrl)

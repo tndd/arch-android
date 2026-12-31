@@ -16,8 +16,6 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.util.Rational
 import android.view.Gravity
@@ -167,24 +165,15 @@ class MainActivity : Activity() {
     internal val overlayPanels = mutableListOf<OverlayPanel>()
 
     internal var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
-    internal var fullscreenView: View? = null
-    internal var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     internal val fileChooserReqCode = 1001
-    internal val runtimePermissionQueue: RuntimePermissionQueue by lazy {
-        RuntimePermissionQueue(
-            isGranted = { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED },
-            launchSystemRequest = { perms ->
-                requestPermissions(perms, RUNTIME_PERMISSION_REQ_CODE)
-            }
-        )
-    }
-    internal val pendingBlobDownloads = LinkedHashMap<String, String>()
+    internal val webPermissions = WebPermissionController(this)
+    internal val downloads = DownloadController(this)
+    internal val fullscreenVideo = FullscreenVideoController(this)
+    internal val readerMode = ReaderModeController(this)
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
         get() = sheetPresenter?.overlay
-    internal var readerOverlay: View? = null
-    internal var readerWebView: WebView? = null
     internal var webErrorOverlay: View? = null
     internal var lastTopInset = 0
     internal var lastBottomInset = 0
@@ -241,7 +230,7 @@ class MainActivity : Activity() {
             PackageManager.PERMISSION_GRANTED
         ) return
         notifPermissionRequested = true
-        requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
+        webPermissions.requestRuntimePermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) { granted ->
             if (granted && isWebViewManagerInitialized()) {
                 webViewManager.pipMedia.repostMediaNotificationIfActive()
             }
@@ -287,7 +276,7 @@ class MainActivity : Activity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(w, h))
             .setActions(actions)
-        if (::webViewManager.isInitialized && fullscreenView == null) {
+        if (::webViewManager.isInitialized && !fullscreenVideo.isShown) {
             webViewManager.pipMedia.pipSourceRect()?.let { builder.setSourceRectHint(it) }
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -624,7 +613,7 @@ class MainActivity : Activity() {
         if (requestCode == RUNTIME_PERMISSION_REQ_CODE) {
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-            runtimePermissionQueue.onSystemResult(allGranted)
+            webPermissions.onSystemResult(allGranted)
         }
     }
 
@@ -670,10 +659,10 @@ class MainActivity : Activity() {
         stockToggleAnimator = null
         drag.favHeightAnimator?.cancel()
         drag.favHeightAnimator = null
-        exitFullscreenVideo()
+        fullscreenVideo.exitFullscreenVideo()
         sheetPresenter?.dismiss()
         snackbarPresenter?.dismiss()
-        hideReaderMode()
+        readerMode.hideReaderMode()
         if (::navGestureController.isInitialized) navGestureController.clearAll()
         if (::webViewManager.isInitialized) {
             webViewManager.destroyAll()
@@ -755,7 +744,7 @@ class MainActivity : Activity() {
             hideSettingsPage()
             hideHistoryPage()
             hideFindInPage()
-            hideReaderMode()
+            readerMode.hideReaderMode()
             hideWebErrorOverlay()
             navGestureController.cleanupImmediate()
             pageProgressBar.visibility = View.GONE
@@ -765,7 +754,7 @@ class MainActivity : Activity() {
             webViewManager.onPipModeChanged(
                 isInPip = true,
                 isChangingConfigurations = isChangingConfigurations,
-                hasFullscreenView = fullscreenView != null
+                hasFullscreenView = fullscreenVideo.isShown
             )
         } else {
             state.lastPausedAt = System.currentTimeMillis()
@@ -773,7 +762,7 @@ class MainActivity : Activity() {
             webViewManager.onPipModeChanged(
                 isInPip = false,
                 isChangingConfigurations = isChangingConfigurations,
-                hasFullscreenView = fullscreenView != null
+                hasFullscreenView = fullscreenVideo.isShown
             )
             pageProgressBar.visibility = View.VISIBLE
             topBarBackdrop.visibility = View.VISIBLE
@@ -800,24 +789,24 @@ class MainActivity : Activity() {
 
     private fun hasBlockingOverlayForNavGesture(): Boolean =
         crashReportShown ||
-            fullscreenView != null ||
+            fullscreenVideo.isShown ||
             activeSheetOverlay != null ||
             isSettingsPageShown() ||
             isHistoryPageShown() ||
             isFindInPageShown() ||
-            isReaderModeShown() ||
+            readerMode.isReaderModeShown() ||
             (sidebarOpen && !isTwoPaneActive) ||
             commandBarVisible
 
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false
         return when {
-            fullscreenView != null -> { exitFullscreenVideo(); true }
+            fullscreenVideo.isShown -> { fullscreenVideo.exitFullscreenVideo(); true }
             activeSheetOverlay != null -> { dismissActiveSheet(); true }
             isSettingsPageShown() -> { hideSettingsPage(); true }
             isHistoryPageShown() -> { hideHistoryPage(); true }
             isFindInPageShown() -> { hideFindInPage(); true }
-            isReaderModeShown() -> { hideReaderMode(); true }
+            readerMode.isReaderModeShown() -> { readerMode.hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
             isCommandBarOverPage() -> { hideCommandBar(); true }
             commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {

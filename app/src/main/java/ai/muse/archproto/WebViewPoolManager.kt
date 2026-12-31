@@ -60,17 +60,14 @@ internal class WebViewPoolManager(
         @JavascriptInterface
         fun onBlobData(token: String, dataUrl: String) {
             activity.runOnUiThread {
-                val suggested = activity.pendingBlobDownloads.remove(token) ?: return@runOnUiThread
-                activity.saveDataUrlToDownloads(dataUrl, suggestedFileName = suggested)
+                activity.downloads.onBlobData(token, dataUrl)
             }
         }
 
         @JavascriptInterface
         fun onBlobError(token: String) {
             activity.runOnUiThread {
-                if (activity.pendingBlobDownloads.remove(token) != null) {
-                    activity.showInfoSnackbar("ダウンロードを開始できませんでした")
-                }
+                activity.downloads.onBlobError(token)
             }
         }
     }
@@ -462,9 +459,9 @@ internal class WebViewPoolManager(
     ) {
         fun start(webView: WebView) {
             if (url.startsWith("blob:", ignoreCase = true)) {
-                activity.startBlobDownload(webView, url, contentDisposition, mimeType)
+                activity.downloads.startBlobDownload(webView, url, contentDisposition, mimeType)
             } else {
-                activity.startDownload(url, userAgent, contentDisposition, mimeType)
+                activity.downloads.startDownload(url, userAgent, contentDisposition, mimeType)
             }
         }
         // ページを一度も表示していない別ウィンドウは、ダウンロード専用なので閉じる。
@@ -596,7 +593,7 @@ internal class WebViewPoolManager(
         forceLoadIfUrlDiffers: Boolean = false
     ) {
         activity.hideWebErrorOverlay()
-        if (activity.isReaderModeShown()) activity.hideReaderMode()
+        if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
         if (activity.isFindInPageShown()) activity.hideFindInPage()
         if (activity.uiReady) activity.navGestureController.cleanupImmediate()
         activity.hideCommandBar(syncPip = false)
@@ -641,7 +638,7 @@ internal class WebViewPoolManager(
     fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
-            if (activity.isReaderModeShown()) activity.hideReaderMode()
+            if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()
             hideActiveWebView()

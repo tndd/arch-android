@@ -25,7 +25,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
         private set
 
     private fun currentTargetWebView(): android.webkit.WebView? =
-        activity.readerWebView ?: if (activity.isWebViewInitialized()) activity.webView else null
+        activity.readerMode.readerView ?: if (activity.isWebViewInitialized()) activity.webView else null
 
     init {
         bar = LinearLayout(activity).apply {
