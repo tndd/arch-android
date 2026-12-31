@@ -53,7 +53,7 @@ internal class TabNavigationClient(
             activity.applyTextZoomForWebView(view, targetUrl)
             activity.applyDesktopModeForWebView(view, targetUrl)
         }
-        return activity.handleExternalScheme(targetUrl)
+        return activity.handleExternalScheme(targetUrl, view)
     }
 
     override fun shouldInterceptRequest(

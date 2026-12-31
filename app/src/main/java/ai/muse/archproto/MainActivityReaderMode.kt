@@ -414,7 +414,7 @@ private fun MainActivity.showReaderOverlay(
                     openInActiveTab(targetUrl)
                     return true
                 }
-                return handleExternalScheme(targetUrl)
+                return handleExternalScheme(targetUrl, webView)
             }
 
             override fun shouldInterceptRequest(

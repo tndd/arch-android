@@ -13,6 +13,7 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.CookieManager
 import android.webkit.URLUtil
+import android.webkit.WebView
 import android.widget.Toast
 
 // ---- External intents, OS integration, downloads, clipboard, sharing & link context menu ----
@@ -132,7 +133,7 @@ internal fun MainActivity.shareUrl(url: String, title: String? = null) {
     }
 }
 
-internal fun MainActivity.handleExternalScheme(url: String): Boolean {
+internal fun MainActivity.handleExternalScheme(url: String, source: WebView): Boolean {
     val lower = url.lowercase()
     if (lower.startsWith("http://") || lower.startsWith("https://") ||
         lower.startsWith("about:") || lower.startsWith("data:") || lower.startsWith("javascript:")
@@ -155,8 +156,8 @@ internal fun MainActivity.handleExternalScheme(url: String): Boolean {
             startActivity(intent)
         } catch (_: Exception) {
             val fallback = intent.getStringExtra("browser_fallback_url")
-            if (MainActivity.isSafeFallbackUrl(fallback) && isWebViewInitialized()) {
-                webViewManager.loadUrlWithSecurityPolicy(webView, fallback!!)
+            if (MainActivity.isSafeFallbackUrl(fallback)) {
+                webViewManager.loadUrlWithSecurityPolicy(source, fallback!!)
             }
         }
         true
