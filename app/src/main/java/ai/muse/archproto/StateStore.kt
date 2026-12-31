@@ -28,7 +28,7 @@ internal class StateStore(
 
     private val nextWriteSeq = AtomicLong(0L)
     private var lastWrittenSeq: Long = 0L
-    private var lastWrittenHistoryVersion: Long = Long.MIN_VALUE
+    @Volatile private var lastWrittenHistoryVersion: Long = Long.MIN_VALUE
 
     var loadedFromDisk: Boolean = false
         private set
@@ -153,7 +153,7 @@ internal class StateStore(
         if (!historyFile.exists()) return
         try {
             val arr = JSONArray(historyFile.readText(Charsets.UTF_8))
-            if (arr.length() == 0 && state.history.isNotEmpty()) return
+            // 全消去の書き込み直後は、メインファイルに旧履歴が残っている場合がある。
             val loaded = mutableListOf<HistoryEntry>()
             val cap = minOf(arr.length(), MAX_HISTORY_ENTRIES)
             for (i in 0 until cap) {
@@ -166,7 +166,7 @@ internal class StateStore(
                     o.optLong("time", 0L)
                 )
             }
-            if (loaded.isNotEmpty() || state.history.isEmpty()) {
+            if (loaded.isNotEmpty() || arr.length() == 0) {
                 state.history.clear()
                 state.history.addAll(loaded)
             }

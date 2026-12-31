@@ -10,6 +10,37 @@ import org.junit.Test
 
 class StateRestoreTest {
     @Test
+    fun interruptedHistoryClear_doesNotRestoreCompactCopy() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.cacheDir, "history-clear").apply { mkdirs() }
+        val store = StateStore(dir)
+        try {
+            val state = BrowserState.defaults()
+            state.addHistory("Visit", "https://example.invalid/visit", 42L)
+            store.save(state, immediate = true)
+            val compact = File(dir, "arch-state.json")
+            val full = File(dir, "arch-history.json")
+            val oldCompact = compact.readText()
+            val oldFull = full.readText()
+            state.clearHistory()
+            store.save(state, immediate = true)
+            val emptyCompact = compact.readText()
+
+            // 全履歴の更新直後、メインファイルの置換前にプロセスが終了した状態。
+            compact.writeText(oldCompact)
+            assertTrue(store.load(false).history.isEmpty())
+            full.writeText("broken")
+            assertEquals(42L, store.load(false).history.single().time)
+            compact.writeText(emptyCompact)
+            full.writeText(oldFull)
+            assertTrue(store.load(false).history.isEmpty())
+        } finally {
+            store.flushAndShutdown(null)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun activityRestart_restoresSavedStateFromPrivateFile() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
