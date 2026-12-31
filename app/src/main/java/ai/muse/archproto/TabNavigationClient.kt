@@ -18,6 +18,14 @@ internal class TabNavigationClient(
     private val manager: WebViewPoolManager,
     private val tabId: Long
 ) : WebViewClient() {
+    private val visits = HistoryVisitTracker()
+
+    /** 閲覧履歴への唯一の記録口。タイトルが後から届いた場合は TabChromeClient が更新する。 */
+    private fun recordVisit(view: WebView, url: String) {
+        val title = view.title?.takeIf { it.isNotBlank() } ?: (Uri.parse(url).host ?: url)
+        activity.state.addHistory(title, url, System.currentTimeMillis())
+    }
+
     override fun shouldOverrideUrlLoading(
         view: WebView,
         request: WebResourceRequest
@@ -77,6 +85,7 @@ internal class TabNavigationClient(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        visits.onPageStarted()
         if (activity.state.activeDisplayTabId() == tabId) {
             activity.hideWebErrorOverlay()
         }
@@ -96,8 +105,13 @@ internal class TabNavigationClient(
         super.doUpdateVisitedHistory(view, url, isReload)
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
+        val backForward = view.copyBackForwardList()
+        val index = backForward.currentIndex
+        val previousUrl = if (index > 0) backForward.getItemAtIndex(index - 1)?.url else null
+        val visited = visits.onUrlCommitted(url, index, previousUrl)
         if (!isHistoryRecordableUrl(url)) return
-        var changed = false
+        if (visited) recordVisit(view, url)
+        var changed = visited
         val tab = activity.findTabById(tabId)
         if (tab != null) {
             if (tab.url != url) {
@@ -165,6 +179,7 @@ internal class TabNavigationClient(
         if (code == ERROR_UNSUPPORTED_SCHEME || code == -3) return
         val failingUrl = request.url?.toString() ?: return
         if (isNewTabUrl(failingUrl) || failingUrl.startsWith("about:")) return
+        visits.onPageFailed(failingUrl)
         manager.setTabLoading(tabId, false)
         if (activity.state.activeDisplayTabId() == tabId) {
             activity.showWebErrorOverlay(
@@ -188,6 +203,8 @@ internal class TabNavigationClient(
 
     override fun onPageFinished(view: WebView, url: String) {
         manager.setTabLoading(tabId, false)
+        // 抑制フラグは記録しないページでも消費し、次のページへ持ち越さない。
+        val visited = visits.onPageFinished(url, quiet = manager.consumeHistorySuppression(tabId))
         if (isNewTabUrl(url)) return
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
@@ -205,12 +222,7 @@ internal class TabNavigationClient(
                 if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
             }
         }
-        // 抑制フラグは記録しないページでも消費し、次のページへ持ち越さない。
-        if (!manager.consumeHistorySuppression(tabId) && isHistoryRecordableUrl(url)) {
-            val hTitle = view.title?.takeIf { it.isNotBlank() }
-                ?: (Uri.parse(url).host ?: url)
-            activity.state.addHistory(hTitle, url, System.currentTimeMillis())
-        }
+        if (visited) recordVisit(view, url)
         activity.saveState()
         if (activity.state.activeDisplayTabId() == tabId) {
             activity.refreshSidebarDynamic()

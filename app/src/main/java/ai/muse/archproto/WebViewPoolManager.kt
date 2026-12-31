@@ -633,6 +633,9 @@ internal class WebViewPoolManager(
         if (shouldLoad) {
             if (quietInitialLoad) suppressHistoryTabs += tabId
             loadUrlWithSecurityPolicy(target, url)
+        } else if (restoredFromBundle) {
+            // 復元に伴う再読み込みは新しい訪問ではない。
+            suppressHistoryTabs += tabId
         }
         syncActiveTabPipState(forceReportMedia = false)
     }
