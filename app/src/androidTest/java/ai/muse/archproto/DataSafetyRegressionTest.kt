@@ -73,6 +73,28 @@ class DataSafetyRegressionTest : UiJourneyTestBase() {
         assertTrue(File(dir, "arch-state.corrupt.json").exists())
     }
 
+    @Test fun dialogButtons_answerOnlyOnce() {
+        start()
+        main {
+            var answers = 0
+            activity.showDarkDialog("確認", android.view.View(activity), positiveLabel = "はい",
+                negativeLabel = "いいえ", onNegative = { answers++ }, onDismiss = { answers++ }, onPositive = { answers++ })
+            fun find(view: android.view.View, text: String): android.view.View? {
+                if (view is android.widget.TextView && view.text.toString() == text) return view
+                val group = view as? android.view.ViewGroup ?: return null
+                return (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it), text) }
+            }
+            val sheet = activity.activeSheetOverlay!!
+            val no = find(sheet, "いいえ")!!
+            val yes = find(sheet, "はい")!!
+            // 閉じるアニメーション中の押し直しを再現する。
+            no.performClick()
+            no.performClick()
+            yes.performClick()
+            assertEquals(1, answers)
+        }
+    }
+
     @Test fun deniedAndroidLocationPermission_isNotRememberedForSite() {
         start()
         var result: Pair<Boolean, Boolean>? = null

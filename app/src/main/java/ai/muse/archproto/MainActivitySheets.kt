@@ -263,6 +263,7 @@ internal fun MainActivity.showBottomSheet(content: View, onDismiss: (() -> Unit)
     sheetPresenter?.showBottomSheet(content, onDismiss)
 }
 
+/** ボタン・背景タップ・戻るのどれで閉じても、コールバックはいずれか1つが1回だけ呼ばれる。 */
 internal fun MainActivity.showDarkDialog(
     title: String,
     body: View,
@@ -298,6 +299,7 @@ internal fun MainActivity.showDarkDialog(
                 setTextColor(muted)
                 setPadding(dp(16), dp(10), dp(16), dp(10))
                 setOnClickListener {
+                    if (settled) return@setOnClickListener
                     settled = true
                     onNegative?.invoke()
                     dismissActiveSheet()
@@ -315,6 +317,7 @@ internal fun MainActivity.showDarkDialog(
                 setPadding(dp(18), dp(10), dp(18), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
                 setOnClickListener {
+                    if (settled) return@setOnClickListener
                     settled = true
                     val currentOverlay = activeSheetOverlay
                     onPositive?.invoke()

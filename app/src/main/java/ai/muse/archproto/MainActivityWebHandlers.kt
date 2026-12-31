@@ -244,29 +244,21 @@ internal fun MainActivity.handleWebPermissionRequest(request: PermissionRequest)
         textSize = 14.5f
         setTextColor(muted)
     }
-    var handled = false
     showDarkDialog(
         title = "サイトの権限要求",
         body = msg,
         positiveLabel = "許可",
         negativeLabel = "拒否",
         onNegative = {
-            if (!handled) {
-                handled = true
-                permKeys.forEach { state.setSitePermission(originHost, it, false) }
-                saveState()
-                try { request.deny() } catch (_: Exception) {}
-            }
+            permKeys.forEach { state.setSitePermission(originHost, it, false) }
+            saveState()
+            try { request.deny() } catch (_: Exception) {}
         },
         onDismiss = {
             // 背景タップ・戻る・PiP 時は今回限り拒否とし、永続拒否は保存しない。
-            if (!handled) {
-                handled = true
-                try { request.deny() } catch (_: Exception) {}
-            }
+            try { request.deny() } catch (_: Exception) {}
         },
         onPositive = {
-            handled = true
             permKeys.forEach { state.setSitePermission(originHost, it, true) }
             saveState()
             if (neededAndroidPerms.isEmpty()) {
@@ -322,28 +314,20 @@ internal fun MainActivity.handleGeolocationPermissionRequest(
         textSize = 14.5f
         setTextColor(muted)
     }
-    var handled = false
     showDarkDialog(
         title = "位置情報の要求",
         body = msg,
         positiveLabel = "許可",
         negativeLabel = "拒否",
         onNegative = {
-            if (!handled) {
-                handled = true
-                state.setSitePermission(host, SITE_PERM_LOCATION, false)
-                saveState()
-                callback.invoke(origin, false, false)
-            }
+            state.setSitePermission(host, SITE_PERM_LOCATION, false)
+            saveState()
+            callback.invoke(origin, false, false)
         },
         onDismiss = {
-            if (!handled) {
-                handled = true
-                callback.invoke(origin, false, false)
-            }
+            callback.invoke(origin, false, false)
         },
         onPositive = {
-            handled = true
             state.setSitePermission(host, SITE_PERM_LOCATION, true)
             saveState()
             grantLocationWithRuntimeCheck()
@@ -364,20 +348,15 @@ internal fun MainActivity.showJsAlertDialog(url: String?, message: String?, resu
         textSize = 14.5f
         setTextColor(textMain)
     }
-    var handled = false
     showDarkDialog(
         title = jsDialogHostTitle(url, "ページからのメッセージ"),
         body = body,
         positiveLabel = "OK",
         negativeLabel = null,
         onDismiss = {
-            if (!handled) {
-                handled = true
-                result.cancel()
-            }
+            result.cancel()
         },
         onPositive = {
-            handled = true
             result.confirm()
         }
     )
@@ -389,22 +368,15 @@ internal fun MainActivity.showJsConfirmDialog(url: String?, message: String?, re
         textSize = 14.5f
         setTextColor(textMain)
     }
-    var handled = false
-    val cancelOnce = {
-        if (!handled) {
-            handled = true
-            result.cancel()
-        }
-    }
+    val cancel = { result.cancel() }
     showDarkDialog(
         title = jsDialogHostTitle(url, "確認"),
         body = body,
         positiveLabel = "OK",
         negativeLabel = "キャンセル",
-        onNegative = cancelOnce,
-        onDismiss = cancelOnce,
+        onNegative = cancel,
+        onDismiss = cancel,
         onPositive = {
-            handled = true
             result.confirm()
         }
     )
@@ -429,22 +401,15 @@ internal fun MainActivity.showJsPromptDialog(
         }
         addView(input)
     }
-    var handled = false
-    val cancelOnce = {
-        if (!handled) {
-            handled = true
-            result.cancel()
-        }
-    }
+    val cancel = { result.cancel() }
     showDarkDialog(
         title = jsDialogHostTitle(url, "入力"),
         body = box,
         positiveLabel = "OK",
         negativeLabel = "キャンセル",
-        onNegative = cancelOnce,
-        onDismiss = cancelOnce,
+        onNegative = cancel,
+        onDismiss = cancel,
         onPositive = {
-            handled = true
             result.confirm(input.text.toString())
         }
     )
@@ -458,23 +423,16 @@ internal fun MainActivity.showJsBeforeUnloadDialog(url: String?, message: String
         textSize = 14.5f
         setTextColor(muted)
     }
-    var handled = false
-    val cancelOnce = {
-        if (!handled) {
-            handled = true
-            result.cancel()
-        }
-    }
+    val cancel = { result.cancel() }
     showDarkDialog(
         title = "${jsDialogHostTitle(url, "ページ")} から移動",
         body = body,
         positiveLabel = "移動する",
         negativeLabel = "留まる",
         danger = true,
-        onNegative = cancelOnce,
-        onDismiss = cancelOnce,
+        onNegative = cancel,
+        onDismiss = cancel,
         onPositive = {
-            handled = true
             result.confirm()
         }
     )
@@ -499,23 +457,16 @@ internal fun MainActivity.showSslErrorDialog(
         textSize = 13.5f
         setTextColor(muted)
     }
-    var handled = false
-    val cancelOnce = {
-        if (!handled) {
-            handled = true
-            handler.cancel()
-        }
-    }
+    val cancel = { handler.cancel() }
     showDarkDialog(
         title = "証明書の警告",
         body = body,
         positiveLabel = "危険を理解して続行",
         negativeLabel = "戻る（推奨）",
         danger = true,
-        onNegative = cancelOnce,
-        onDismiss = cancelOnce,
+        onNegative = cancel,
+        onDismiss = cancel,
         onPositive = {
-            handled = true
             onProceed()
         }
     )
@@ -646,22 +597,15 @@ internal fun MainActivity.showHttpAuthDialog(
         addView(userInput)
         addView(passInput)
     }
-    var handled = false
-    val cancelOnce = {
-        if (!handled) {
-            handled = true
-            handler.cancel()
-        }
-    }
+    val cancel = { handler.cancel() }
     showDarkDialog(
         title = "$host にログイン",
         body = box,
         positiveLabel = "ログイン",
         negativeLabel = "キャンセル",
-        onNegative = cancelOnce,
-        onDismiss = cancelOnce,
+        onNegative = cancel,
+        onDismiss = cancel,
         onPositive = {
-            handled = true
             handler.proceed(userInput.text.toString(), passInput.text.toString())
         }
     )
