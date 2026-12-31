@@ -565,22 +565,26 @@ internal class WebViewPoolManager(
     /** 現在表示中の WebView を隠して必要に応じ休止する。 */
     fun hideActiveWebView() {
         if (!activity.isWebViewInitialized()) return
-        val current = activity.webView
-        current.visibility = View.GONE
-        if (!shouldKeepPlaying(current)) {
-            current.onPause()
+        leaveWebView(activity.webView)
+    }
+
+    /**
+     * 表示中のタブから離れるときの唯一の経路。最終利用時刻を離れた時点に更新し、
+     * バックグラウンド再生の対象でなければ休止する。
+     */
+    fun leaveWebView(view: WebView) {
+        // 新規タブ画面の裏に残る非表示の WebView は、既に離れたタブなので時刻を更新しない。
+        if (view.visibility == View.VISIBLE) {
+            ownerOf(view)?.let { activity.findTabById(it) }?.lastActiveTime = System.currentTimeMillis()
         }
+        view.visibility = View.GONE
+        if (!shouldKeepPlaying(view)) view.onPause()
     }
 
     /** 表示する WebView を統一手順で切り替え、変形状態や休止状態を揃える。 */
     fun switchVisibleWebView(target: WebView, resetTransform: Boolean = true) {
         val prev = if (activity.isWebViewInitialized()) activity.webView else null
-        if (prev != null && prev !== target) {
-            prev.visibility = View.GONE
-            if (!shouldKeepPlaying(prev)) {
-                prev.onPause()
-            }
-        }
+        if (prev != null && prev !== target) leaveWebView(prev)
         activity.webView = target
         target.animate().cancel()
         (target as? ArchWebView)?.resetPipTransform()
@@ -613,11 +617,12 @@ internal class WebViewPoolManager(
         val target = acquire(tabId)
         var restoredFromBundle = false
         if (!alreadyPooled && !forceLoadIfUrlDiffers && !isNewTabUrl(url)) {
-            restoredFromBundle = tabStateStore.restore(tabId, target)
+            restoredFromBundle = tabStateStore.restore(tabId, target, url)
         }
         activity.resetPullRefreshIndicatorImmediate()
         switchVisibleWebView(target)
-        val activeUrl = if (forceLoadIfUrlDiffers) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
+        // 新しく用意した WebView は復元中のページではなく、これから開く URL の設定に合わせる。
+        val activeUrl = if (forceLoadIfUrlDiffers || !alreadyPooled) url else (target.url?.takeIf { it.isNotBlank() } ?: url)
         activity.applyTextZoomForWebView(target, activeUrl)
         activity.applyDesktopModeForWebView(target, activeUrl)
         val shouldLoad = if (forceLoadIfUrlDiffers) {

@@ -510,6 +510,8 @@ internal class PipMediaController(
             activeVideoWidth = 0
             activeVideoHeight = 0
             activity.updatePipParams()
+            // 旧ページのメディアは停止を通知せずに消える。次のページが再生を始めなければ終了する。
+            stopAfterTrackSwitchGrace()
         }
     }
 

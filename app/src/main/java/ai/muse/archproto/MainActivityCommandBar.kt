@@ -115,10 +115,7 @@ internal fun MainActivity.cancelDismissCommandBarToOrigin(origin: CommandBarOrig
         .withEndAction {
             originWv?.let {
                 it.translationX = 0f
-                it.visibility = View.GONE
-                if (!webViewManager.shouldKeepPlaying(it)) {
-                    it.onPause()
-                }
+                webViewManager.leaveWebView(it)
             }
             pageAnimBusy = false
         }

@@ -55,13 +55,21 @@ internal class TabWebStateStore(filesDir: File) {
         }
     }
 
-    fun restore(tabId: Long, webView: WebView): Boolean {
+    /**
+     * 戻る/進む履歴を復元する。保存後に別のページへ移動していた場合（描画プロセスの停止や
+     * 強制終了で保存できなかった場合）は、履歴を残したまま [expectedUrl] を開き直す。
+     */
+    fun restore(tabId: Long, webView: WebView, expectedUrl: String): Boolean {
         val bundle = synchronized(memory) { memory[tabId] } ?: readBundleFromDisk(tabId) ?: return false
         return try {
             val restored = webView.restoreState(bundle)
             val ok = restored != null && restored.size > 0
-            if (!ok) remove(tabId)
-            ok
+            if (!ok) {
+                remove(tabId)
+                return false
+            }
+            val restoredUrl = restored?.currentItem?.url.orEmpty()
+            normalizeComparableUrl(restoredUrl) == normalizeComparableUrl(expectedUrl)
         } catch (_: Exception) {
             remove(tabId)
             false
