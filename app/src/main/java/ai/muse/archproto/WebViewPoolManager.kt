@@ -391,6 +391,10 @@ internal class WebViewPoolManager(
     internal fun consumeHistorySuppression(tabId: Long) = suppressHistoryTabs.remove(tabId)
 
     internal fun recoverRenderer(tabId: Long, view: WebView) {
+        // 破棄済みの通知が後から届いても、作り直した WebView には触れない。
+        if (poolReadOnlyView[tabId] !== view) return
+        // 新規タブ画面などでは、表示対象でないタブの WebView が現在の参照のままになっている。
+        val wasCurrent = activity.isWebViewInitialized() && activity.webView === view
         pool.remove(tabId)
         poolReadOnlyView.remove(tabId)
         disposeWebView(tabId, view, clearNavSnapshots = false)
@@ -398,6 +402,10 @@ internal class WebViewPoolManager(
         val reloadUrl = if (activity.isStateInitialized()) {
             activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
         } else null
+        if (!isActive && wasCurrent) {
+            // 読み込みは次にこのタブを表示するときに行う。
+            activity.webView = acquire(tabId)
+        }
         if (isActive) {
             val fresh = acquire(tabId)
             if (!activity.commandBarVisible) {
