@@ -127,14 +127,13 @@ class MediaPlaybackService : Service() {
                         fetchArtworkAsync(newArtUrl)
                     }
                 }
-                val startedAsForeground = intent.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false)
                 if (currentPlaying) {
                     cancelScheduledDetach()
                     // 音声フォーカスは実際に音を出すWebViewに任せる。二重に要求すると再生が止まる。
                 } else {
                     scheduleDelayedDetach()
                 }
-                updateSessionAndNotification(forceStartForeground = startedAsForeground)
+                updateSessionAndNotification()
             }
             ACTION_PIP_AUDIO -> commandListener?.invoke("pipAudio")
             ACTION_PIP_CLOSE -> commandListener?.invoke("pipClose")
@@ -213,6 +212,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun stopSelfSafely() {
+        startRequested = false
         cancelScheduledDetach()
         isForegroundActive = false
         try {
@@ -236,7 +236,7 @@ class MediaPlaybackService : Service() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun updateSessionAndNotification(forceStartForeground: Boolean = false) {
+    private fun updateSessionAndNotification() {
         val session = mediaSession ?: return
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
@@ -321,7 +321,7 @@ class MediaPlaybackService : Service() {
         val notif = notifBuilder.build()
 
         try {
-            if (forceStartForeground || currentPlaying || !isForegroundActive) {
+            if (!isForegroundActive) {
                 if (Build.VERSION.SDK_INT >= 29) {
                     startForeground(
                         NOTIF_ID,
@@ -336,7 +336,7 @@ class MediaPlaybackService : Service() {
                 getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
             }
         } catch (_: Exception) {
-            if (forceStartForeground && !isForegroundActive) {
+            if (!isForegroundActive) {
                 stopSelfSafely()
                 return
             }
@@ -368,13 +368,16 @@ class MediaPlaybackService : Service() {
         private const val EXTRA_PLAYING = "playing"
         private const val EXTRA_POSITION_MS = "positionMs"
         private const val EXTRA_DURATION_MS = "durationMs"
-        private const val EXTRA_STARTED_FOREGROUND = "startedForeground"
 
         @Volatile
         var commandListener: ((String) -> Unit)? = null
 
         @Volatile
         private var serviceRunning: Boolean = false
+
+        /** startService 済みで onCreate がまだの間も、後続の一時停止を受け付けるための印。 */
+        @Volatile
+        private var startRequested: Boolean = false
 
         fun actionPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent =
             PendingIntent.getService(
@@ -392,7 +395,7 @@ class MediaPlaybackService : Service() {
             positionMs: Long,
             durationMs: Long
         ) {
-            if (!playing && !serviceRunning) return
+            if (!playing && !serviceRunning && !startRequested) return
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -403,22 +406,19 @@ class MediaPlaybackService : Service() {
                 putExtra(EXTRA_DURATION_MS, durationMs)
             }
             try {
-                if (playing && !serviceRunning) {
-                    intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (_: Exception) {
-                try {
-                    intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
-                    context.startForegroundService(intent)
-                } catch (_: Exception) {
-                }
+                // 動画切替で onStartCommand 前に停止しても昇格期限が残らないよう、
+                // 通常起動し、受信した最初の更新で直ちに startForeground する。
+                context.startService(intent)
+                startRequested = true
+            } catch (e: IllegalStateException) {
+                android.util.Log.w("MediaPlaybackService", "Service start restricted", e)
+            } catch (e: SecurityException) {
+                android.util.Log.w("MediaPlaybackService", "Service start denied", e)
             }
         }
 
         fun stop(context: Context) {
+            startRequested = false
             try {
                 context.stopService(Intent(context, MediaPlaybackService::class.java))
             } catch (_: Exception) {

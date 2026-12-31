@@ -1,37 +1,23 @@
 package ai.muse.archproto
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.net.Uri
-import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.webkit.CookieManager
-import android.webkit.GeolocationPermissions
-import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.PermissionRequest
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.SslErrorHandler
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -226,7 +212,7 @@ internal class WebViewPoolManager(
 
     fun toggleMediaForTab(tabId: Long) = pipMedia.toggleMediaForTab(tabId)
 
-    private fun setTabLoading(tabId: Long, loading: Boolean) {
+    internal fun setTabLoading(tabId: Long, loading: Boolean) {
         val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
         if (!changed) return
         // サイドバー操作・ドラッグ・スワイプ中のビューツリー破棄を避けるため、
@@ -390,8 +376,8 @@ internal class WebViewPoolManager(
                     else -> false
                 }
             }
-            webViewClient = buildWebViewClient(tabId)
-            webChromeClient = buildWebChromeClient(tabId)
+            webViewClient = TabNavigationClient(activity, this@WebViewPoolManager, tabId)
+            webChromeClient = TabChromeClient(activity, this@WebViewPoolManager, tabId)
         }
         activity.installPageGestures(wv)
         container.addView(wv, FrameLayout.LayoutParams(-1, -1))
@@ -400,253 +386,49 @@ internal class WebViewPoolManager(
         evictOld(keepId = tabId)
         return wv
     }
+    internal fun ownerOf(view: WebView?): Long? = poolReadOnlyView.entries.firstOrNull { it.value === view }?.key
 
-    private fun buildWebViewClient(tabId: Long): WebViewClient = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(
-            view: WebView,
-            request: WebResourceRequest
-        ): Boolean {
-            val targetUrl = request.url.toString()
-            if (request.isForMainFrame && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
-                if (activity.uiReady) {
-                    activity.navGestureController.captureCurrentPage(tabId, view)
-                }
-                if (HttpSecurityPolicy.isPublicCleartextHttp(targetUrl)) {
-                    val host = HttpSecurityPolicy.extractHost(targetUrl)
-                    if (host == null || host !in allowedHttpHosts) {
-                        activity.showCleartextHttpWarningDialog(
-                            httpUrl = targetUrl,
-                            onUpgradeHttps = { view.loadUrl(HttpSecurityPolicy.toHttpsUpgradeUrl(targetUrl)) },
-                            onProceedHttp = {
-                                if (host != null) allowedHttpHosts += host
-                                view.loadUrl(targetUrl)
-                            }
-                        )
-                        return true
-                    }
-                }
-                // メインフレーム送信前にドメイン別の倍率・PC版UAを反映し、初回リクエストから正しいUAで取得する。
-                activity.applyTextZoomForWebView(view, targetUrl)
-                activity.applyDesktopModeForWebView(view, targetUrl)
-            }
-            return activity.handleExternalScheme(targetUrl)
-        }
+    internal fun consumeHistorySuppression(tabId: Long) = suppressHistoryTabs.remove(tabId)
 
-        override fun shouldInterceptRequest(
-            view: WebView,
-            request: WebResourceRequest
-        ): WebResourceResponse? {
-            if (!request.isForMainFrame) {
-                val uri = request.url
-                val urlStr = uri.toString()
-                // 未許可の公開平文 HTTP サブリソースをアプリ層で遮断する（Issue #110）。
-                if (HttpSecurityPolicy.isPublicCleartextHttp(urlStr)) {
-                    val host = HttpSecurityPolicy.extractHost(urlStr)
-                    if (host == null || host !in allowedHttpHosts) {
-                        return WebResourceResponse(
-                            "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                        )
-                    }
-                }
-                if (activity.isStateInitialized() && activity.state.adBlock &&
-                    AdBlocker.shouldBlockRequest(urlStr, uri.host, uri.path)
-                ) {
-                    return WebResourceResponse(
-                        "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                    )
-                }
-            }
-            return (activity.application as? WebResourceProvider)?.intercept(tabId, request)
-        }
-
-        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            super.onPageStarted(view, url, favicon)
-            if (activity.state.activeDisplayTabId() == tabId) {
-                activity.hideWebErrorOverlay()
-            }
-            if (!isNewTabUrl(url) && !url.startsWith("about:")) {
-                setTabLoading(tabId, true)
-            }
-            pipMedia.onTabPageStarted(tabId, view)
-            if (activity.uiReady) {
-                activity.navGestureController.captureCurrentPage(tabId, view)
-            }
-            activity.applyTextZoomForWebView(view, url)
-            activity.applyDesktopModeForWebView(view, url)
-            injectScripts(view, url)
-        }
-
-        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            super.doUpdateVisitedHistory(view, url, isReload)
-            activity.applyTextZoomForWebView(view, url)
-            injectScripts(view, url)
-            if (isNewTabUrl(url) || url.isBlank() || url.startsWith("about:") || url.startsWith("data:")) return
-            var changed = false
-            val tab = activity.findTabById(tabId)
-            if (tab != null) {
-                if (tab.url != url) {
-                    tab.url = url
-                    changed = true
-                }
-                if (!view.title.isNullOrBlank() && tab.title != view.title) {
-                    tab.title = view.title!!
-                    changed = true
-                }
+    internal fun recoverRenderer(tabId: Long, view: WebView) {
+        pool.remove(tabId)
+        poolReadOnlyView.remove(tabId)
+        disposeWebView(tabId, view, clearNavSnapshots = false)
+        val isActive = activity.isStateInitialized() && activity.state.activeDisplayTabId() == tabId
+        val reloadUrl = if (activity.isStateInitialized()) {
+            activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
+        } else null
+        if (isActive) {
+            val fresh = acquire(tabId)
+            if (!activity.commandBarVisible) {
+                switchVisibleWebView(fresh)
             } else {
-                activity.state.findFavoriteByTabId(tabId)?.let { fav ->
-                    if (fav.currentUrl != url) {
-                        fav.currentUrl = url
-                        changed = true
-                    }
-                    if (!view.title.isNullOrBlank() && fav.currentTitle != view.title) {
-                        fav.currentTitle = view.title!!
-                        changed = true
-                    }
-                }
+                activity.webView = fresh
             }
-            if (changed) {
-                activity.saveState()
-                if (activity.state.activeDisplayTabId() == tabId) {
-                    activity.refreshSidebarDynamic()
-                    activity.probeWebSystemBarColors(view)
-                }
-            }
-        }
-
-        override fun onReceivedHttpAuthRequest(
-            view: WebView,
-            handler: HttpAuthHandler,
-            host: String,
-            realm: String?
-        ) {
-            activity.showHttpAuthDialog(handler, host, realm)
-        }
-
-        override fun onReceivedSslError(
-            view: WebView,
-            handler: SslErrorHandler,
-            error: SslError
-        ) {
-            val host = HttpSecurityPolicy.extractHost(error.url) ?: HttpSecurityPolicy.extractHost(view.url)
-            if (host != null && host in allowedSslHosts) {
-                handler.proceed()
-                return
-            }
-            activity.showSslErrorDialog(error, handler) {
-                if (host != null) allowedSslHosts += host
-                handler.proceed()
-            }
-        }
-
-        override fun onReceivedError(
-            view: WebView,
-            request: WebResourceRequest,
-            error: WebResourceError
-        ) {
-            if (!request.isForMainFrame) return
-            val code = error.errorCode
-            // Ignore navigation aborts / unsupported schemes handled by external apps.
-            if (code == ERROR_UNSUPPORTED_SCHEME || code == -3) return
-            val failingUrl = request.url?.toString() ?: return
-            if (isNewTabUrl(failingUrl) || failingUrl.startsWith("about:")) return
-            setTabLoading(tabId, false)
-            if (activity.state.activeDisplayTabId() == tabId) {
-                activity.showWebErrorOverlay(
-                    failingUrl = failingUrl,
-                    errorCode = code,
-                    description = error.description?.toString().orEmpty()
-                ) {
-                    activity.hideWebErrorOverlay()
-                    loadUrlWithSecurityPolicy(view, failingUrl)
-                }
-            }
-        }
-
-        override fun onRenderProcessGone(
-            view: WebView,
-            detail: RenderProcessGoneDetail
-        ): Boolean {
-            pool.remove(tabId)
-            poolReadOnlyView.remove(tabId)
-            disposeWebView(tabId, view, clearNavSnapshots = false)
-            val isActive = activity.isStateInitialized() && activity.state.activeDisplayTabId() == tabId
-            val reloadUrl = if (activity.isStateInitialized()) {
-                activity.findTabById(tabId)?.url ?: activity.state.findFavoriteByTabId(tabId)?.effectiveUrl
-            } else null
-            if (isActive) {
-                val fresh = acquire(tabId)
-                if (!activity.commandBarVisible) {
-                    switchVisibleWebView(fresh)
+            if (!reloadUrl.isNullOrBlank() && !isNewTabUrl(reloadUrl)) {
+                val now = System.currentTimeMillis()
+                val prev = renderCrashTracker[tabId]
+                val recentCount = if (prev != null && now - prev.first < 10_000L) prev.second + 1 else 1
+                renderCrashTracker[tabId] = now to recentCount
+                if (recentCount <= 2) {
+                    loadUrlWithSecurityPolicy(fresh, reloadUrl)
+                    activity.showInfoSnackbar("ページを復帰しました")
                 } else {
-                    activity.webView = fresh
-                }
-                if (!reloadUrl.isNullOrBlank() && !isNewTabUrl(reloadUrl)) {
-                    val now = System.currentTimeMillis()
-                    val prev = renderCrashTracker[tabId]
-                    val recentCount = if (prev != null && now - prev.first < 10_000L) prev.second + 1 else 1
-                    renderCrashTracker[tabId] = now to recentCount
-                    if (recentCount <= 2) {
+                    activity.showWebErrorOverlay(
+                        failingUrl = reloadUrl,
+                        errorCode = -1,
+                        description = "ページの描画プロセスが繰り返し停止しました"
+                    ) {
+                        renderCrashTracker.remove(tabId)
+                        activity.hideWebErrorOverlay()
                         loadUrlWithSecurityPolicy(fresh, reloadUrl)
-                        activity.showInfoSnackbar("ページを復帰しました")
-                    } else {
-                        activity.showWebErrorOverlay(
-                            failingUrl = reloadUrl,
-                            errorCode = -1,
-                            description = "ページの描画プロセスが繰り返し停止しました"
-                        ) {
-                            renderCrashTracker.remove(tabId)
-                            activity.hideWebErrorOverlay()
-                            loadUrlWithSecurityPolicy(fresh, reloadUrl)
-                        }
                     }
                 }
             }
-            return true
-        }
-
-        override fun onPageFinished(view: WebView, url: String) {
-            setTabLoading(tabId, false)
-            if (isNewTabUrl(url)) return
-            activity.applyTextZoomForWebView(view, url)
-            injectScripts(view, url)
-            val tab = activity.findTabById(tabId)
-            if (tab != null) {
-                if (tab.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
-                    activity.swipeGuardId = -1L
-                    activity.swipeGuardUrl = null
-                }
-                tab.url = url
-                if (!view.title.isNullOrBlank()) tab.title = view.title!!
-            } else {
-                activity.state.findFavoriteByTabId(tabId)?.let { fav ->
-                    fav.currentUrl = url
-                    if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
-                }
-            }
-            if (suppressHistoryTabs.remove(tabId) || activity.suppressNextHistory) {
-                activity.suppressNextHistory = false
-            } else {
-                val hTitle = view.title?.takeIf { it.isNotBlank() }
-                    ?: (Uri.parse(url).host ?: url)
-                activity.state.addHistory(hTitle, url, System.currentTimeMillis())
-            }
-            activity.saveState()
-            if (activity.state.activeDisplayTabId() == tabId) {
-                activity.refreshSidebarDynamic()
-                activity.probeWebSystemBarColors(view)
-            }
-            view.postDelayed({
-                if (!activity.isDestroyed &&
-                    activity.uiReady &&
-                    pool[tabId] === view
-                ) {
-                    activity.navGestureController.captureCurrentPage(tabId, view)
-                }
-            }, 260L)
         }
     }
 
-    private fun injectScripts(view: WebView, url: String) {
+    internal fun injectScripts(view: WebView, url: String) {
         if (activity.isStateInitialized() && !isNewTabUrl(url) && !url.startsWith("about:")) {
             val darkEnabled = activity.state.isDarkModeForUrl(url)
             if (darkEnabled) {
@@ -657,181 +439,9 @@ internal class WebViewPoolManager(
             view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
         }
         if (activity.state.backgroundPlayback) {
-            val tabId = poolReadOnlyView.entries.firstOrNull { it.value === view }?.key
+            val tabId = ownerOf(view)
             val token = tabId?.let { mediaBridgeTokens[it] } ?: ""
             view.evaluateJavascript(MediaBridge.buildScript(token), null)
-        }
-    }
-
-    private fun buildWebChromeClient(tabId: Long): WebChromeClient = object : WebChromeClient() {
-        override fun onProgressChanged(view: WebView, newProgress: Int) {
-            if (newProgress >= 100) setTabLoading(tabId, false)
-            if (activity.state.activeDisplayTabId() == tabId) {
-                activity.updatePageProgress(newProgress)
-            }
-        }
-
-        override fun onReceivedTitle(view: WebView, title: String?) {
-            if (!title.isNullOrBlank()) {
-                val tab = activity.findTabById(tabId)
-                if (tab != null) {
-                    tab.title = title
-                    activity.state.history.firstOrNull()?.let { h ->
-                        if (h.url == tab.url && h.title != title) {
-                            h.title = title
-                            activity.state.markHistoryModified()
-                        }
-                    }
-                } else {
-                    activity.state.findFavoriteByTabId(tabId)?.let { fav ->
-                        fav.currentTitle = title
-                        activity.state.history.firstOrNull()?.let { h ->
-                            if (h.url == fav.effectiveUrl && h.title != title) {
-                                h.title = title
-                                activity.state.markHistoryModified()
-                            }
-                        }
-                    }
-                }
-                activity.saveState()
-                if (!activity.sidebarOpen) {
-                    activity.sidebarDirty = true
-                } else if (activity.sidebarInteractionBusy) {
-                    activity.sidebarRefreshDeferred = true
-                } else if (activity.openSwipeView == null &&
-                    activity.state.activeDisplayTabId() == tabId
-                ) {
-                    activity.rebuildPinned()
-                    activity.rebuildTabList()
-                }
-            }
-        }
-
-        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-            val host = Uri.parse(view.url ?: "").host
-            if (host != null && icon != null) {
-                activity.faviconCache.put(host, icon)
-                if (!activity.sidebarOpen) {
-                    activity.sidebarDirty = true
-                } else if (activity.sidebarInteractionBusy) {
-                    activity.sidebarRefreshDeferred = true
-                } else if (activity.openSwipeView == null) {
-                    activity.rebuildFavorites()
-                    activity.rebuildPinned()
-                    activity.rebuildTabList()
-                }
-            }
-        }
-
-        override fun onCreateWindow(
-            view: WebView,
-            isDialog: Boolean,
-            isUserGesture: Boolean,
-            resultMsg: Message?
-        ): Boolean {
-            if (!isUserGesture) return false
-            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val newTab = activity.state.openTab("about:blank", "新しいタブ", lastActiveTime = System.currentTimeMillis())
-            if (activity.isReaderModeShown()) activity.hideReaderMode()
-            if (activity.isFindInPageShown()) activity.hideFindInPage()
-            activity.hideCommandBar(syncPip = false)
-            val childWv = acquire(newTab.id)
-            activity.resetPullRefreshIndicatorImmediate()
-            switchVisibleWebView(childWv)
-            transport.webView = childWv
-            resultMsg.sendToTarget()
-            activity.saveState()
-            activity.refreshSidebarDynamic()
-            syncActiveTabPipState(forceReportMedia = false)
-            return true
-        }
-
-        override fun onCloseWindow(window: WebView?) {
-            val targetId = poolReadOnlyView.entries.firstOrNull { it.value === window }?.key ?: tabId
-            val ownerSpace = activity.state.spaces.firstOrNull { sp -> sp.tabs.any { it.id == targetId } } ?: return
-            val tab = ownerSpace.tabs.firstOrNull { it.id == targetId } ?: return
-            activity.removeTabFromSpace(ownerSpace, tab)
-        }
-
-        override fun onJsAlert(
-            view: WebView?,
-            url: String?,
-            message: String?,
-            result: JsResult
-        ): Boolean {
-            activity.showJsAlertDialog(url, message, result)
-            return true
-        }
-
-        override fun onJsConfirm(
-            view: WebView?,
-            url: String?,
-            message: String?,
-            result: JsResult
-        ): Boolean {
-            activity.showJsConfirmDialog(url, message, result)
-            return true
-        }
-
-        override fun onJsPrompt(
-            view: WebView?,
-            url: String?,
-            message: String?,
-            defaultValue: String?,
-            result: JsPromptResult
-        ): Boolean {
-            activity.showJsPromptDialog(url, message, defaultValue, result)
-            return true
-        }
-
-        override fun onJsBeforeUnload(
-            view: WebView?,
-            url: String?,
-            message: String?,
-            result: JsResult
-        ): Boolean {
-            activity.showJsBeforeUnloadDialog(url, message, result)
-            return true
-        }
-
-        override fun onShowFileChooser(
-            webView: WebView,
-            filePathCallback: ValueCallback<Array<Uri>>,
-            fileChooserParams: FileChooserParams
-        ): Boolean {
-            activity.fileChooserCallback?.onReceiveValue(null)
-            activity.fileChooserCallback = filePathCallback
-            return try {
-                @Suppress("DEPRECATION")
-                activity.startActivityForResult(fileChooserParams.createIntent(), activity.fileChooserReqCode)
-                true
-            } catch (_: Exception) {
-                activity.fileChooserCallback = null
-                false
-            }
-        }
-
-        override fun onPermissionRequest(request: PermissionRequest) {
-            activity.runOnUiThread {
-                activity.handleWebPermissionRequest(request)
-            }
-        }
-
-        override fun onGeolocationPermissionsShowPrompt(
-            origin: String,
-            callback: GeolocationPermissions.Callback
-        ) {
-            activity.runOnUiThread {
-                activity.handleGeolocationPermissionRequest(origin, callback)
-            }
-        }
-
-        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-            activity.enterFullscreenVideo(view, callback)
-        }
-
-        override fun onHideCustomView() {
-            activity.exitFullscreenVideo()
         }
     }
 
