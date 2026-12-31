@@ -98,10 +98,6 @@ internal fun MainActivity.promptNewSpace() {
 
 // ---- Floating Undo Snackbar ------------------------------------------------
 
-internal fun MainActivity.dismissUndoSnackbar() {
-    snackbarPresenter?.dismiss()
-}
-
 internal fun MainActivity.showUndoSnackbar(
     message: String,
     actionLabel: String = "元に戻す",

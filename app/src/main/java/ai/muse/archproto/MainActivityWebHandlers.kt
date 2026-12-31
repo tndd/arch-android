@@ -32,90 +32,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
-// ---- WebView permissions, HTTP auth, blob downloads, error pages, immersive video ----
+// ---- WebView permissions, HTTP auth, blob downloads, immersive video ----
 
-internal object WebErrorPage {
-    fun escapeHtml(raw: String): String = raw
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;")
-
-    fun buildHtml(failingUrl: String, errorCode: Int, description: String): String {
-        val safeUrl = escapeHtml(failingUrl)
-        val safeDesc = escapeHtml(description.ifBlank { "ページを読み込めませんでした" })
-        val safeHost = escapeHtml(
-            try {
-                java.net.URI(failingUrl).host?.takeIf { it.isNotBlank() } ?: failingUrl
-            } catch (_: Exception) {
-                failingUrl
-            }
-        )
-        return """
-            <!DOCTYPE html>
-            <html lang="ja">
-            <head>
-              <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>接続できません</title>
-              <style>
-                * { box-sizing: border-box; }
-                body {
-                  margin: 0;
-                  min-height: 100vh;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  padding: 24px;
-                  background: linear-gradient(180deg, #1d2038 0%, #141629 100%);
-                  color: #eceef6;
-                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                }
-                .card {
-                  width: 100%;
-                  max-width: 420px;
-                  background: rgba(54, 60, 95, 0.42);
-                  border: 1px solid rgba(163, 168, 194, 0.22);
-                  border-radius: 18px;
-                  padding: 24px 22px;
-                }
-                h1 { margin: 0 0 8px; font-size: 19px; font-weight: 700; }
-                .host { margin: 0 0 12px; font-size: 13px; color: #a3a8c2; word-break: break-all; }
-                .detail {
-                  margin: 0 0 20px;
-                  font-size: 13px;
-                  color: #c7cce0;
-                  background: rgba(17, 19, 36, 0.55);
-                  border-radius: 10px;
-                  padding: 10px 12px;
-                  word-break: break-word;
-                }
-                button {
-                  width: 100%;
-                  border: none;
-                  border-radius: 12px;
-                  padding: 12px 16px;
-                  background: #5b8cff;
-                  color: #fff;
-                  font-size: 15px;
-                  font-weight: 600;
-                  cursor: pointer;
-                }
-              </style>
-            </head>
-            <body>
-              <div class="card">
-                <h1>ページを表示できません</h1>
-                <p class="host">$safeHost</p>
-                <div class="detail">$safeDesc (code: $errorCode)</div>
-                <button data-url="$safeUrl" onclick="location.href=this.dataset.url">再読み込み</button>
-              </div>
-            </body>
-            </html>
-        """.trimIndent()
-    }
-}
+internal fun escapeHtml(raw: String): String = raw
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
 
 internal fun sanitizeDownloadFileName(raw: String, fallbackExt: String): String {
     val cleaned = raw

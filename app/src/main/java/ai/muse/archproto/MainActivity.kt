@@ -625,12 +625,6 @@ class MainActivity : Activity() {
             val allGranted = grantResults.isNotEmpty() &&
                 grantResults.all { it == PackageManager.PERMISSION_GRANTED }
             runtimePermissionQueue.onSystemResult(allGranted)
-        } else if (requestCode == 1002) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted && ::webViewManager.isInitialized) {
-                webViewManager.repostMediaNotificationIfActive()
-            }
         }
     }
 

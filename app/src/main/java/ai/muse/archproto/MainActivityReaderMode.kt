@@ -198,9 +198,9 @@ internal object ReaderModeHtml {
         val linkColor = hexColor(palette.accentColor)
         val baseFontPx = (16f * (textZoomPercent.coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM) / 100f))
 
-        val safeTitle = WebErrorPage.escapeHtml(title.ifBlank { sourceHost })
-        val safeHost = WebErrorPage.escapeHtml(sourceHost)
-        val safeByline = WebErrorPage.escapeHtml(byline)
+        val safeTitle = escapeHtml(title.ifBlank { sourceHost })
+        val safeHost = escapeHtml(sourceHost)
+        val safeByline = escapeHtml(byline)
         val metaLine = listOfNotNull(
             safeHost.takeIf { it.isNotBlank() },
             safeByline.takeIf { it.isNotBlank() }
