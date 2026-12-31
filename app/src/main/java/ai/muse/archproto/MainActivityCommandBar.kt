@@ -115,10 +115,7 @@ internal fun MainActivity.cancelDismissCommandBarToOrigin(origin: CommandBarOrig
         .withEndAction {
             originWv?.let {
                 it.translationX = 0f
-                it.visibility = View.GONE
-                if (!webViewManager.shouldKeepPlaying(it)) {
-                    it.onPause()
-                }
+                webViewManager.leaveWebView(it)
             }
             pageAnimBusy = false
         }
@@ -560,6 +557,10 @@ internal fun MainActivity.showCommandBar(autoFocus: Boolean, initialText: String
     updatePipParams()
     syncSystemBarAppearance(animate = true)
 }
+
+/** 新規タブではなく、開いているページの上にアドレス編集として重なっているか。 */
+internal fun MainActivity.isCommandBarOverPage(): Boolean =
+    commandBarVisible && state.activeDisplayUrl()?.let { it.isNotBlank() && !isNewTabUrl(it) } == true
 
 internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
     if (!uiReady || !commandBarVisible) return

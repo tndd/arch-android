@@ -179,7 +179,6 @@ class MainActivity : Activity() {
         )
     }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
-    internal var pendingExportIncludeHistory: Boolean = true
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
@@ -225,6 +224,8 @@ class MainActivity : Activity() {
 
     private var startupCheckedInCreate = false
     private var pendingViewIntent = false
+    /** 再生成や「最近使ったアプリ」からの復帰では、起動時の Intent は処理済み。 */
+    private var launchIntentHandled = false
     private var notifPermissionRequested = false
     private var backInvokedCallback: Any? = null
     private var lastAutoEnterEnabled = false
@@ -373,6 +374,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        launchIntentHandled = savedInstanceState != null ||
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (Build.VERSION.SDK_INT >= 34) {
             val cb = object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(backEvent: android.window.BackEvent) {
@@ -555,9 +558,7 @@ class MainActivity : Activity() {
         runAutoCloseTabs()
         webViewManager.pruneTabStates(state.allValidTabIds())
         applyDarkMode()
-        val isExternalIntent = intent?.action == Intent.ACTION_VIEW ||
-            intent?.action == Intent.ACTION_SEND ||
-            intent?.action == Intent.ACTION_PROCESS_TEXT
+        val isExternalIntent = !launchIntentHandled && isExternalOpenIntent(intent)
         startupCheckedInCreate = true
         val hasPriorSession = stateStore.loadedFromDisk || state.lastPausedAt > 0L
         if (state.shouldOpenStartupNewTab(
@@ -573,20 +574,21 @@ class MainActivity : Activity() {
         } else {
             showTabWebView(initialTab, quietInitialLoad = true)
         }
-        handleIncomingIntent(intent)
+        if (isExternalIntent) handleIncomingIntent(intent)
         applyTwoPaneLayout()
         refreshSidebarDynamic()
     }
 
+    private fun isExternalOpenIntent(intent: Intent?): Boolean =
+        intent?.action == Intent.ACTION_VIEW ||
+            intent?.action == Intent.ACTION_SEND ||
+            intent?.action == Intent.ACTION_PROCESS_TEXT
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW ||
-            intent.action == Intent.ACTION_SEND ||
-            intent.action == Intent.ACTION_PROCESS_TEXT
-        ) {
-            pendingViewIntent = true
-        }
+        launchIntentHandled = false
+        if (isExternalOpenIntent(intent)) pendingViewIntent = true
         if (uiReady) handleIncomingIntent(intent)
     }
 
@@ -602,9 +604,9 @@ class MainActivity : Activity() {
                     cb.onReceiveValue(results)
                 }
             }
-            EXPORT_STATE_REQ_CODE -> {
+            EXPORT_STATE_REQ_CODE, EXPORT_STATE_WITHOUT_HISTORY_REQ_CODE -> {
                 if (resultCode == RESULT_OK) {
-                    data?.data?.let { exportStateToUri(it, includeHistory = pendingExportIncludeHistory) }
+                    data?.data?.let { exportStateToUri(it, includeHistory = requestCode == EXPORT_STATE_REQ_CODE) }
                 }
             }
             IMPORT_STATE_REQ_CODE -> {
@@ -823,6 +825,7 @@ class MainActivity : Activity() {
             isFindInPageShown() -> { hideFindInPage(); true }
             isReaderModeShown() -> { hideReaderMode(); true }
             sidebarOpen && !isTwoPaneActive -> { closeSidebar(); true }
+            isCommandBarOverPage() -> { hideCommandBar(); true }
             commandBarVisible && (commandBarInput.text.isNotEmpty() || commandBarMode != CommandSearchMode.NORMAL) -> {
                 commandBarInput.setText("")
                 setCommandBarMode(CommandSearchMode.NORMAL)
@@ -851,6 +854,7 @@ class MainActivity : Activity() {
         const val RUNTIME_PERMISSION_REQ_CODE = 1003
         const val EXPORT_STATE_REQ_CODE = 1004
         const val IMPORT_STATE_REQ_CODE = 1005
+        const val EXPORT_STATE_WITHOUT_HISTORY_REQ_CODE = 1006
 
         internal fun isSafeFallbackUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false

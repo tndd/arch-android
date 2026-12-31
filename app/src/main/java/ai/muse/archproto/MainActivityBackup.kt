@@ -8,7 +8,6 @@ import android.widget.TextView
 private const val MAX_IMPORT_BACKUP_BYTES = 32L * 1024L * 1024L
 
 internal fun MainActivity.launchExportStateBackup(includeHistory: Boolean = true) {
-    pendingExportIncludeHistory = includeHistory
     val dateStamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
     val suffix = if (includeHistory) "full" else "spaces"
     val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -18,7 +17,12 @@ internal fun MainActivity.launchExportStateBackup(includeHistory: Boolean = true
     }
     try {
         @Suppress("DEPRECATION")
-        startActivityForResult(intent, MainActivity.EXPORT_STATE_REQ_CODE)
+        startActivityForResult(
+            intent,
+            // 保存先の選択中に Activity が再生成されても選択内容を失わないよう、要求コードで区別する。
+            if (includeHistory) MainActivity.EXPORT_STATE_REQ_CODE
+            else MainActivity.EXPORT_STATE_WITHOUT_HISTORY_REQ_CODE
+        )
     } catch (_: Exception) {
         showInfoSnackbar("ファイル保存画面を開けませんでした")
     }

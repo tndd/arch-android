@@ -337,6 +337,14 @@ internal fun SettingsController.showDomainDarkModeManager() {
     }
 }
 
+/** 保存キーは `www.` とポートを除いたドメインなので、同じキーになる許可済みの origin をすべて消す。 */
+internal fun clearGeolocationPermissions(domain: String) {
+    val permissions = android.webkit.GeolocationPermissions.getInstance()
+    permissions.getOrigins { origins ->
+        origins?.filter { UrlPolicy.normalizeDomainKey(it) == domain }?.forEach(permissions::clear)
+    }
+}
+
 internal fun SettingsController.showSitePermissionsManager() {
     val flat = mutableListOf<Triple<String, String, Boolean>>()
     for ((domain, perms) in activity.state.sitePermissions.entries.sortedBy { it.key }) {
@@ -366,8 +374,7 @@ internal fun SettingsController.showSitePermissionsManager() {
             val (domain, key, _) = flat[which]
             activity.state.removeSitePermission(domain, key)
             if (key == SITE_PERM_LOCATION) {
-                android.webkit.GeolocationPermissions.getInstance().clear("https://$domain")
-                android.webkit.GeolocationPermissions.getInstance().clear("http://$domain")
+                clearGeolocationPermissions(domain)
             }
             activity.showInfoSnackbar("$domain の${permLabel(key)}権限を取り消しました")
         }
