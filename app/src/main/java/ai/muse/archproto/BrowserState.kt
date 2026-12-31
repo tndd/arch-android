@@ -212,6 +212,23 @@ class BrowserState(
         ensureInvariants()
     }
 
+    internal fun removeHistoryEntries(matches: (HistoryEntry) -> Boolean): List<HistoryEntry> {
+        val removed = history.filter(matches)
+        if (removed.isNotEmpty()) {
+            history.removeAll(removed.toSet())
+            markHistoryModified()
+        }
+        return removed
+    }
+
+    internal fun restoreHistoryEntries(removed: List<HistoryEntry>) {
+        if (removed.isEmpty()) return
+        history.addAll(removed)
+        history.sortByDescending { it.time }
+        if (history.size > MAX_HISTORY_ENTRIES) history.subList(MAX_HISTORY_ENTRIES, history.size).clear()
+        markHistoryModified()
+    }
+
     fun newId(): Long = idSeq++
 
     internal fun discardCommandBlank(targetId: Long): Long? {
