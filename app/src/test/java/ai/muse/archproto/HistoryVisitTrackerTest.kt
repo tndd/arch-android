@@ -27,6 +27,15 @@ class HistoryVisitTrackerTest {
         assertTrue(tracker.onUrlCommitted(b, 49, "$a?pos=1"))
     }
 
+    @Test fun failedPageCommittedAfterFinish_isSkipped() {
+        val tracker = loaded()
+        tracker.onPageStarted()
+        tracker.onPageFailed(b)
+        assertFalse(tracker.onPageFinished(b, quiet = false))
+        assertFalse(tracker.onUrlCommitted(b, 1, a))
+        assertTrue("以後のページ内の移動は記録する", tracker.onUrlCommitted("$b/next", 2, b))
+    }
+
     @Test fun failedAndQuietLoadsAreSkippedOnce() {
         val tracker = HistoryVisitTracker()
         tracker.onPageFailed(a)

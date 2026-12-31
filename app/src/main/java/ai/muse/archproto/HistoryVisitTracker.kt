@@ -9,12 +9,15 @@ package ai.muse.archproto
  */
 internal class HistoryVisitTracker {
     private var loading = false
+    /** 読み込み中のページ自身の URL が確定したか。失敗時は完了の通知より後に確定する。 */
+    private var documentCommitted = true
     private var failedUrl: String? = null
     private var lastIndex = -1
     private var lastUrl: String? = null
 
     fun onPageStarted() {
         loading = true
+        documentCommitted = false
     }
 
     fun onPageFailed(url: String) {
@@ -27,7 +30,9 @@ internal class HistoryVisitTracker {
         val moved = index != lastIndex || (url != lastUrl && previousUrl != null && previousUrl == lastUrl)
         lastIndex = index
         lastUrl = url
-        return moved && !loading && isHistoryRecordableUrl(url)
+        val sameDocument = documentCommitted && !loading
+        documentCommitted = true
+        return moved && sameDocument && isHistoryRecordableUrl(url)
     }
 
     /** 記録すべき読み込み完了なら true。[quiet] は利用者の移動ではない読み込み。 */
