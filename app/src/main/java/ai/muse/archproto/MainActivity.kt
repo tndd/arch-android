@@ -179,7 +179,6 @@ class MainActivity : Activity() {
         )
     }
     internal val pendingBlobDownloads = LinkedHashMap<String, String>()
-    internal var pendingExportIncludeHistory: Boolean = true
     internal var sheetPresenter: SheetPresenter? = null
     internal var snackbarPresenter: SnackbarPresenter? = null
     internal val activeSheetOverlay: FrameLayout?
@@ -602,9 +601,9 @@ class MainActivity : Activity() {
                     cb.onReceiveValue(results)
                 }
             }
-            EXPORT_STATE_REQ_CODE -> {
+            EXPORT_STATE_REQ_CODE, EXPORT_STATE_WITHOUT_HISTORY_REQ_CODE -> {
                 if (resultCode == RESULT_OK) {
-                    data?.data?.let { exportStateToUri(it, includeHistory = pendingExportIncludeHistory) }
+                    data?.data?.let { exportStateToUri(it, includeHistory = requestCode == EXPORT_STATE_REQ_CODE) }
                 }
             }
             IMPORT_STATE_REQ_CODE -> {
@@ -851,6 +850,7 @@ class MainActivity : Activity() {
         const val RUNTIME_PERMISSION_REQ_CODE = 1003
         const val EXPORT_STATE_REQ_CODE = 1004
         const val IMPORT_STATE_REQ_CODE = 1005
+        const val EXPORT_STATE_WITHOUT_HISTORY_REQ_CODE = 1006
 
         internal fun isSafeFallbackUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
