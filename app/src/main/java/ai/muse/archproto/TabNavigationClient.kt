@@ -205,9 +205,7 @@ internal class TabNavigationClient(
                 if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
             }
         }
-        if (manager.consumeHistorySuppression(tabId) || activity.suppressNextHistory) {
-            activity.suppressNextHistory = false
-        } else {
+        if (!manager.consumeHistorySuppression(tabId)) {
             val hTitle = view.title?.takeIf { it.isNotBlank() }
                 ?: (Uri.parse(url).host ?: url)
             activity.state.addHistory(hTitle, url, System.currentTimeMillis())

@@ -213,7 +213,6 @@ class MainActivity : Activity() {
     internal var pageAnimBusy = false
     internal var swipeGuardId = -1L
     internal var swipeGuardUrl: String? = null
-    internal var suppressNextHistory = false
     internal var navSnapshotView: ImageView? = null
     internal var pullRefreshGeneration = 0
     internal var spaceChevronView: ChevronIconView? = null
