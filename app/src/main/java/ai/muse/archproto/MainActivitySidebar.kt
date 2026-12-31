@@ -466,15 +466,11 @@ internal fun MainActivity.switchSpaceAnimated(target: SpaceData, direction: Int)
     spaceContentBox.animate().cancel()
     spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
         .withEndAction {
-            state.activeFavoriteTabId = -1L
-            state.currentSpaceId = target.id
-            val nextTab = target.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
-                target.tabs += it
-                target.activeTabId = it.id
+            state.selectSpace(target)?.let { nextTab ->
+                showTabWebView(nextTab, quietInitialLoad = true)
+                saveState()
+                refreshSidebarDynamic()
             }
-            showTabWebView(nextTab, quietInitialLoad = true)
-            saveState()
-            refreshSidebarDynamic()
             spaceContentBox.translationX = inX
             spaceContentBox.alpha = 0f
             spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(170).start()

@@ -265,7 +265,7 @@ class BrowserState(
         val favorite = FavoriteData(name, tab.url, tabId = tab.id)
         val pos = (insertIndex ?: favorites.size).coerceIn(0, favorites.size)
         favorites.add(pos, favorite)
-        if (removed.wasDisplayed) activeFavoriteTabId = favorite.tabId
+        if (removed.wasDisplayed) selectFavorite(favorite)
         return favorite
     }
 
@@ -312,8 +312,7 @@ class BrowserState(
         favorites.remove(fav)
         val shouldDisplay = wasActiveFav || activateInSpace
         if (shouldDisplay) {
-            activeFavoriteTabId = -1L
-            sp.activeTabId = targetTab.id
+            selectTab(sp, targetTab)
         } else if (sp.activeTab() == null) {
             sp.activeTabId = targetTab.id
         }

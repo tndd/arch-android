@@ -185,11 +185,7 @@ internal fun MainActivity.promptAddFavoriteFromEmptyTile() {
         ) { which ->
             if (which == 0 && curUrl != null) {
                 val host = Uri.parse(curUrl).host?.removePrefix("www.") ?: curUrl
-                state.favorites += FavoriteData(
-                    name = curTitle ?: host,
-                    url = curUrl,
-                    tabId = state.newId()
-                )
+                if (!state.addFavorite(curTitle ?: host, curUrl)) return@showDarkMenuDialog
                 saveState()
                 refreshSidebarDynamic()
                 showInfoSnackbar("お気に入りに追加しました")
@@ -215,11 +211,7 @@ private fun MainActivity.promptAddFavoriteByUrl() {
             return@showDarkCenterInputDialog
         }
         val host = Uri.parse(normalized).host?.removePrefix("www.") ?: normalized
-        state.favorites += FavoriteData(
-            name = host,
-            url = normalized,
-            tabId = state.newId()
-        )
+        state.addFavorite(host, normalized)
         saveState()
         refreshSidebarDynamic()
         showInfoSnackbar("お気に入りに追加しました")

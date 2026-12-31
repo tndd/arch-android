@@ -65,16 +65,13 @@ internal fun MainActivity.togglePin(tab: TabData, source: View) {
 }
 
 internal fun MainActivity.toggleFavorite(tab: TabData, source: View) {
-    val matching = state.favorites.filter { urlMatchesFavorite(tab.url, it.url) || it.url == tab.url }
+    val selectedId = state.activeFavoriteTabId
+    val matching = state.removeMatchingFavorites(tab.url)
     if (matching.isNotEmpty()) {
-        for (fav in matching) {
-            destroyTabWebView(fav.tabId)
-            if (state.activeFavoriteTabId == fav.tabId) {
-                state.activeFavoriteTabId = -1L
-                space.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
-            }
+        matching.forEach { destroyTabWebView(it.tabId) }
+        if (matching.any { it.tabId == selectedId }) {
+            showTabWebView(state.ensureSelectedTab(), quietInitialLoad = true)
         }
-        state.favorites.removeAll(matching.toSet())
     } else {
         val host = Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.url
         val name = tab.customTitle?.takeIf { it.isNotBlank() } ?: tab.title.ifBlank { host }
@@ -139,7 +136,7 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
         closeSidebar()
         return
     }
-    state.activeFavoriteTabId = fav.tabId
+    if (!state.selectFavorite(fav)) return
     showFavoriteWebView(fav, quietInitialLoad = false)
     saveState()
     refreshSidebarDynamic()
@@ -175,8 +172,7 @@ internal fun MainActivity.selectTab(tab: TabData) {
         closeSidebar()
         return
     }
-    state.activeFavoriteTabId = -1L
-    space.activeTabId = tab.id
+    if (!state.selectTab(space, tab)) return
     showTabWebView(tab, quietInitialLoad = true)
     saveState()
     refreshSidebarDynamic()
@@ -185,13 +181,7 @@ internal fun MainActivity.selectTab(tab: TabData) {
 }
 
 internal fun MainActivity.addTab(folderId: Long? = null) {
-    val folder = folderId?.let { id -> space.folders.firstOrNull { it.id == id } }
-    if (folder != null) folder.expanded = true
-    val folderPinned = folder?.pinned ?: false
-    val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE, pinned = folderPinned, folderId = folderId)
-    state.activeFavoriteTabId = -1L
-    space.tabs += tab
-    space.activeTabId = tab.id
+    val tab = state.openTab(folderId = folderId)
     showTabWebView(tab, quietInitialLoad = true)
     saveState()
     refreshSidebarDynamic()
@@ -219,10 +209,7 @@ internal fun MainActivity.openStartupNewTab() {
         commandBarOriginSpaceId = space.id
         commandBarOriginTabId = active.id
     }
-    state.activeFavoriteTabId = -1L
-    val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
-    space.tabs += tab
-    space.activeTabId = tab.id
+    val tab = state.openTab()
     showTabWebView(tab, quietInitialLoad = true)
     showCommandBar(autoFocus = true)
     saveState()
@@ -231,10 +218,7 @@ internal fun MainActivity.openStartupNewTab() {
 
 /** A favorite or a history / archive entry opened as a tab (v8). */
 internal fun MainActivity.addTabWithUrl(url: String, title: String) {
-    val tab = TabData(state.newId(), url, title)
-    state.activeFavoriteTabId = -1L
-    space.tabs += tab
-    space.activeTabId = tab.id
+    val tab = state.openTab(url, title)
     showTabWebView(tab, quietInitialLoad = false)
     saveState()
     refreshSidebarDynamic()
@@ -349,8 +333,7 @@ internal fun MainActivity.openInActiveTab(url: String) {
         closeSidebar()
         return
     }
-    state.activeFavoriteTabId = -1L
-    val tab = space.activeTab()
+    val tab = state.selectSpace(space)
     if (tab != null) {
         if (tab.id == swipeGuardId && url != swipeGuardUrl) {
             swipeGuardId = -1L

@@ -731,13 +731,7 @@ internal class WebViewPoolManager(
         ): Boolean {
             if (!isUserGesture) return false
             val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val newTab = TabData(
-                activity.state.newId(), "about:blank", "新しいタブ",
-                lastActiveTime = System.currentTimeMillis()
-            )
-            activity.state.activeFavoriteTabId = -1L
-            activity.space.tabs += newTab
-            activity.space.activeTabId = newTab.id
+            val newTab = activity.state.openTab("about:blank", "新しいタブ", lastActiveTime = System.currentTimeMillis())
             if (activity.isReaderModeShown()) activity.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.hideCommandBar(syncPip = false)

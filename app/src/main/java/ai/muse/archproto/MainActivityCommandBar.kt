@@ -76,6 +76,14 @@ internal fun MainActivity.commitDismissCommandBarToOrigin(origin: CommandBarOrig
     webViewPool[origin.tabId]?.animate()?.translationX(0f)?.setDuration(160)?.start()
     commandBarOverlay.animate().translationX(w).setDuration(160)
         .withEndAction {
+            val valid = when (origin) {
+                is CommandBarOrigin.SpaceTab -> origin.space in state.spaces && origin.tab in origin.space.tabs
+                is CommandBarOrigin.FavoriteTab -> origin.favorite in state.favorites
+            }
+            if (!valid) {
+                cancelDismissCommandBarToOrigin(null)
+                return@withEndAction
+            }
             discardCommandBlank(origin.tabId)
             commandBarOriginSpaceId = -1L
             commandBarOriginTabId = -1L
@@ -83,13 +91,11 @@ internal fun MainActivity.commitDismissCommandBarToOrigin(origin: CommandBarOrig
             hideCommandBar()
             when (origin) {
                 is CommandBarOrigin.SpaceTab -> {
-                    state.activeFavoriteTabId = -1L
-                    state.currentSpaceId = origin.space.id
-                    origin.space.activeTabId = origin.tab.id
+                    state.selectTab(origin.space, origin.tab)
                     showTabWebView(origin.tab, quietInitialLoad = true)
                 }
                 is CommandBarOrigin.FavoriteTab -> {
-                    state.activeFavoriteTabId = origin.favorite.tabId
+                    state.selectFavorite(origin.favorite)
                     showFavoriteWebView(origin.favorite, quietInitialLoad = true)
                 }
             }

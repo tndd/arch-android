@@ -209,13 +209,7 @@ internal fun MainActivity.startDownload(
 }
 
 internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
-    val tab = TabData(state.newId(), url, title)
-    val activeIdx = space.tabs.indexOfFirst { it.id == space.activeTabId }
-    if (activeIdx >= 0) {
-        space.tabs.add(activeIdx + 1, tab)
-    } else {
-        space.tabs += tab
-    }
+    val tab = state.openTab(url, title, background = true)
     saveState()
     refreshSidebarDynamic()
     showInfoSnackbar("バックグラウンドで開きました", actionLabel = "切り替え") {

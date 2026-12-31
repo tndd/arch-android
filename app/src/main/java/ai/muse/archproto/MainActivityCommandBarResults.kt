@@ -378,9 +378,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
             val targetTab = targetSpace?.tabs?.firstOrNull { it.id == item.tabId }
             if (targetSpace != null && targetTab != null) {
                 discardCommandBlank(targetTab.id)
-                state.activeFavoriteTabId = -1L
-                state.currentSpaceId = targetSpace.id
-                targetSpace.activeTabId = targetTab.id
+                state.selectTab(targetSpace, targetTab)
                 showTabWebView(targetTab, quietInitialLoad = true)
                 saveState()
                 refreshSidebarDynamic()
