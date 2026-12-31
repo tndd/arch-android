@@ -377,19 +377,8 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
             val targetSpace = state.spaces.firstOrNull { it.id == item.spaceId }
             val targetTab = targetSpace?.tabs?.firstOrNull { it.id == item.tabId }
             if (targetSpace != null && targetTab != null) {
-                val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != targetTab.id }
-                val originSpace = space
-                if (emptyNewTab != null) {
-                    originSpace.tabs.remove(emptyNewTab)
-                    destroyTabWebView(emptyNewTab.id)
-                }
-                state.activeFavoriteTabId = -1L
-                state.currentSpaceId = targetSpace.id
-                targetSpace.activeTabId = targetTab.id
-                if (swipeGuardId == emptyNewTab?.id) {
-                    swipeGuardId = -1L
-                    swipeGuardUrl = null
-                }
+                discardCommandBlank(targetTab.id)
+                state.selectTab(targetSpace, targetTab)
                 showTabWebView(targetTab, quietInitialLoad = true)
                 saveState()
                 refreshSidebarDynamic()

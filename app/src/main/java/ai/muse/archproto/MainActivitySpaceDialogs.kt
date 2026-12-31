@@ -63,13 +63,9 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
         setTextColor(muted)
     }
     showDarkDialog("スペースを削除", msg, positiveLabel = "削除", danger = true) {
-        val idx = state.spaces.indexOf(target)
-        if (idx >= 0 && state.spaces.size > 1) {
+        state.deleteCurrentSpace(target)?.let { next ->
             target.tabs.forEach { destroyTabWebView(it.id) }
-            state.spaces.removeAt(idx)
-            val next = state.spaces[minOf(idx, state.spaces.lastIndex)]
-            state.currentSpaceId = next.id
-            next.activeTab()?.let { showTabWebView(it, quietInitialLoad = true) }
+            showTabWebView(next, quietInitialLoad = true)
             if (isWebViewManagerInitialized()) webViewManager.pruneTabStates(state.allValidTabIds())
             saveState()
             refreshSidebarDynamic()
@@ -79,12 +75,7 @@ internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
 
 internal fun MainActivity.switchSpace(target: SpaceData) {
     if (target.id == state.currentSpaceId && state.activeFavoriteTabId == -1L) return
-    state.activeFavoriteTabId = -1L
-    state.currentSpaceId = target.id
-    val tab = target.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
-        target.tabs += it
-        target.activeTabId = it.id
-    }
+    val tab = state.selectSpace(target) ?: return
     showTabWebView(tab, quietInitialLoad = true)
     saveState()
     refreshSidebarDynamic()
@@ -101,12 +92,7 @@ internal fun MainActivity.promptNewSpace() {
         positiveLabel = "作成",
         colorChoices = SPACE_COLOR_CHOICES
     ) { name, color ->
-        val fresh = SpaceData(state.newId(), name, color)
-        val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
-        fresh.tabs += tab
-        fresh.activeTabId = tab.id
-        state.spaces += fresh
-        switchSpace(fresh)
+        switchSpace(state.createSpace(name, color))
     }
 }
 

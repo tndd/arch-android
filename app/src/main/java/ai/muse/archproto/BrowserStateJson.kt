@@ -363,12 +363,14 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             activeFavoriteTabId = root.optLong("activeFavoriteTabId", -1L),
             idSeq = root.optLong("idSeq", 1000L)
         )
-        // 空スペースには初期タブを補完する。
+        // 空スペースと、削除済みのタブを指す選択 ID を修復する。
         for (sp in state.spaces) {
             if (sp.tabs.isEmpty()) {
                 val fresh = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
                 sp.tabs += fresh
                 sp.activeTabId = fresh.id
+            } else if (sp.tabs.none { it.id == sp.activeTabId }) {
+                sp.activeTabId = sp.tabs.first().id
             }
         }
         state

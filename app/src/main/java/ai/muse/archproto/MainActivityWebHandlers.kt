@@ -924,10 +924,7 @@ internal fun MainActivity.applyImportedBrowserState(imported: BrowserState) {
     if (activeFav != null) {
         showFavoriteWebView(activeFav, quietInitialLoad = true)
     } else {
-        val tab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
-            space.tabs += it
-            space.activeTabId = it.id
-        }
+        val tab = state.ensureSelectedTab()
         showTabWebView(tab, quietInitialLoad = true)
     }
     applyTextZoom()

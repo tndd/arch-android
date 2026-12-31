@@ -426,21 +426,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             if (query.isNotEmpty()) {
                 actions += "検索結果をすべて削除" to {
                     val q = query.lowercase(Locale.ROOT)
-                    val removed = activity.state.history.filter {
+                    removeHistory({ "$it 件の履歴を削除しました" }) {
                         it.title.lowercase(Locale.ROOT).contains(q) || it.url.lowercase(Locale.ROOT).contains(q)
-                    }
-                    if (removed.isNotEmpty()) {
-                        activity.state.history.removeAll(removed.toSet())
-                        activity.state.markHistoryModified()
-                        activity.saveState()
-                        refresh()
-                        activity.showUndoSnackbar("${removed.size} 件の履歴を削除しました") {
-                            activity.state.history.addAll(0, removed)
-                            activity.state.history.sortByDescending { it.time }
-                            activity.state.markHistoryModified()
-                            activity.saveState()
-                            refresh()
-                        }
                     }
                 }
             }
@@ -451,34 +438,10 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
                 }.timeInMillis
-                val removed = activity.state.history.filter { it.time >= startOfDay }
-                if (removed.isNotEmpty()) {
-                    activity.state.history.removeAll(removed.toSet())
-                    activity.state.markHistoryModified()
-                    activity.saveState()
-                    refresh()
-                    activity.showUndoSnackbar("今日の履歴（${removed.size} 件）を消去しました") {
-                        activity.state.history.addAll(0, removed)
-                        activity.state.history.sortByDescending { it.time }
-                        activity.state.markHistoryModified()
-                        activity.saveState()
-                        refresh()
-                    }
-                }
+                removeHistory({ "今日の履歴（$it 件）を消去しました" }) { it.time >= startOfDay }
             }
             actions += "すべての履歴を消去" to {
-                val snapshot = activity.state.history.toList()
-                if (snapshot.isNotEmpty()) {
-                    activity.state.clearHistory()
-                    activity.saveState()
-                    refresh()
-                    activity.showUndoSnackbar("すべての履歴を消去しました") {
-                        activity.state.history.addAll(snapshot)
-                        activity.state.markHistoryModified()
-                        activity.saveState()
-                        refresh()
-                    }
-                }
+                removeHistory({ "すべての履歴を消去しました" }) { true }
             }
         } else {
             actions += "すべてのアーカイブを消去" to {
@@ -527,19 +490,27 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
     }
 
-    private fun deleteHistoryEntry(url: String, time: Long) {
-        val idx = activity.state.history.indexOfFirst { it.url == url && it.time == time }
-        if (idx < 0) return
-        val removed = activity.state.history.removeAt(idx)
-        activity.state.markHistoryModified()
+    private fun removeHistory(
+        message: (Int) -> String,
+        matches: (HistoryEntry) -> Boolean
+    ) {
+        val state = activity.state
+        val removed = state.removeHistoryEntries(matches)
+        if (removed.isEmpty()) return
         activity.saveState()
         refresh()
-        activity.showUndoSnackbar("履歴を削除しました") {
-            activity.state.history.add(idx.coerceIn(0, activity.state.history.size), removed)
-            activity.state.markHistoryModified()
-            activity.saveState()
-            refresh()
+        activity.showUndoSnackbar(message(removed.size)) {
+            if (activity.state === state) {
+                state.restoreHistoryEntries(removed)
+                activity.saveState()
+                refresh()
+            }
         }
+    }
+
+    private fun deleteHistoryEntry(url: String, time: Long) {
+        val entry = activity.state.history.firstOrNull { it.url == url && it.time == time } ?: return
+        removeHistory({ "履歴を削除しました" }) { it === entry }
     }
 
     private fun deleteArchiveEntry(url: String, time: Long) {

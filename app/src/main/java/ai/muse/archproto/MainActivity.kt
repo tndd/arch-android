@@ -515,10 +515,7 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         )
         val activeFav = state.activeFavorite()
-        val initialTab = space.activeTab() ?: TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE).also {
-            space.tabs += it
-            space.activeTabId = it.id
-        }
+        val initialTab = state.ensureSelectedTab()
         webView = acquireWebViewForTab(activeFav?.tabId ?: initialTab.id)
         webView.visibility = View.VISIBLE
 

@@ -173,10 +173,7 @@ private fun MainActivity.commitNewPage() {
             val activeFav = state.activeFavorite()
             val originSpaceId = space.id
             val originTabId = space.activeTab()?.id ?: -1L
-            val tab = TabData(state.newId(), NEW_TAB_URL, NEW_TAB_TITLE)
-            state.activeFavoriteTabId = -1L
-            space.tabs += tab
-            space.activeTabId = tab.id
+            val tab = state.openTab()
             if (activeFav != null) {
                 commandBarOriginFavoriteTabId = activeFav.tabId
                 commandBarOriginSpaceId = -1L

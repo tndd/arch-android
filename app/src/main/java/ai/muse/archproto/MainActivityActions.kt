@@ -103,12 +103,7 @@ internal fun MainActivity.runAutoCloseTabs() {
     val cutoff = System.currentTimeMillis() - hours.toLong() * 60L * 60L * 1000L
     var changed = false
     for (sp in state.spaces) {
-        val activeId = sp.activeTab()?.id
-        val stale = sp.tabs.filter {
-            !it.pinned && it.id != activeId && it.lastActiveTime > 0L && it.lastActiveTime < cutoff
-        }
-        for (t in stale) {
-            sp.tabs.remove(t)
+        for ((_, t) in sp.removeBackgroundTabs(before = cutoff)) {
             destroyTabWebView(t.id)
             changed = true
         }
@@ -209,13 +204,7 @@ internal fun MainActivity.startDownload(
 }
 
 internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
-    val tab = TabData(state.newId(), url, title)
-    val activeIdx = space.tabs.indexOfFirst { it.id == space.activeTabId }
-    if (activeIdx >= 0) {
-        space.tabs.add(activeIdx + 1, tab)
-    } else {
-        space.tabs += tab
-    }
+    val tab = state.openTab(url, title, background = true)
     saveState()
     refreshSidebarDynamic()
     showInfoSnackbar("バックグラウンドで開きました", actionLabel = "切り替え") {

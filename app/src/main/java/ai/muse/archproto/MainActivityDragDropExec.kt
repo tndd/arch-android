@@ -35,13 +35,18 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
     when {
         // 1. Folder drags
         folder != null && shelfFolderTargetIdx != null -> {
-            executeFolderSlotDrop(folder, newPinned = true, targetIdx = shelfFolderTargetIdx, sectionFolders = shelfFolderSnapshot)
+            finishReorder(space.moveFolder(folder, true, shelfFolderTargetIdx, shelfFolderSnapshot))
         }
         folder != null && flowFolderTargetIdx != null -> {
-            executeFolderSlotDrop(folder, newPinned = false, targetIdx = flowFolderTargetIdx, sectionFolders = flowFolderSnapshot)
+            finishReorder(space.moveFolder(folder, false, flowFolderTargetIdx, flowFolderSnapshot))
         }
         folder != null && zone != null -> {
-            executeFolderFallbackDrop(folder, zone)
+            when {
+                zone.kind == DropZoneKind.SHELF && !folder.pinned ->
+                    finishReorder(space.moveFolder(folder, true, Int.MAX_VALUE))
+                zone.kind == DropZoneKind.LIST && folder.pinned ->
+                    finishReorder(space.moveFolder(folder, false, 0))
+            }
         }
 
         // 2. Tab drags
@@ -49,40 +54,40 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
             executeTabToFav(tab, favTargetIdx)
         }
         tab != null && hoveredFolderObj != null && hoveredFolderInsertIdx != null -> {
-            executeTabToFolderAt(tab, hoveredFolderObj, hoveredFolderInsertIdx, hoveredFolderSnapshot)
+            finishReorder(space.moveTab(tab, hoveredFolderObj.pinned, hoveredFolderObj, hoveredFolderInsertIdx, hoveredFolderSnapshot))
         }
         tab != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
-            executeTabToFolderAt(tab, zone.folder, zoneFolderSnapshot.size, zoneFolderSnapshot)
+            finishReorder(space.moveTab(tab, zone.folder.pinned, zone.folder, zoneFolderSnapshot.size, zoneFolderSnapshot))
         }
         tab != null && shelfTargetIdx != null -> {
-            executeTabToUnfiledShelf(tab, shelfTargetIdx, shelfSnapshot)
+            finishReorder(space.moveTab(tab, true, null, shelfTargetIdx, shelfSnapshot))
         }
         tab != null && flowTargetIdx != null -> {
-            executeTabToUnfiledFlow(tab, flowTargetIdx, flowSnapshot)
+            finishReorder(space.moveTab(tab, false, null, flowTargetIdx, flowSnapshot))
         }
         tab != null && zone?.kind == DropZoneKind.SHELF -> {
-            executeTabToUnfiledShelf(tab, shelfSnapshot.size, shelfSnapshot)
+            finishReorder(space.moveTab(tab, true, null, shelfSnapshot.size, shelfSnapshot))
         }
         tab != null && zone?.kind == DropZoneKind.LIST -> {
-            executeTabToUnfiledFlow(tab, flowSnapshot.size, flowSnapshot)
+            finishReorder(space.moveTab(tab, false, null, flowSnapshot.size, flowSnapshot))
         }
 
         // 3. Favorite tile drags
         fav != null && zone?.kind == DropZoneKind.FOLDER && zone.folder != null -> {
-            executeTileToFolder(fav, zone.folder)
+            placeFavorite(fav, zone.folder)
         }
         fav != null && shelfTargetIdx != null -> {
-            executeTileToShelf(fav, shelfTargetIdx)
+            placeFavorite(fav, insertIndex = shelfTargetIdx)
         }
         fav != null && zone?.kind == DropZoneKind.SHELF -> {
-            executeTileToShelf(fav, shelfTargetIdx)
+            placeFavorite(fav, insertIndex = shelfTargetIdx)
         }
         fav != null && favTargetIdx != null && moved -> {
-            executeTileReorder(fav, favTargetIdx)
+            finishReorder(state.reorderFavorite(fav, favTargetIdx))
         }
         fav != null && zone?.kind == DropZoneKind.TILE && zone.favItem != null -> {
             val anchorIdx = state.favorites.indexOf(zone.favItem)
-            if (anchorIdx >= 0) executeTileReorder(fav, anchorIdx)
+            if (anchorIdx >= 0) finishReorder(state.reorderFavorite(fav, anchorIdx))
         }
         fav != null && zone != null -> {
             executeTileToFlow(fav, flowTargetIdx)
@@ -102,197 +107,8 @@ private fun MainActivity.executeTabToFav(tab: TabData, favTargetIdx: Int?) {
     refreshSidebarDynamic()
 }
 
-private fun MainActivity.executeTabToFolderAt(
-    tab: TabData,
-    folder: FolderData,
-    targetIdx: Int,
-    folderSnapshot: List<TabData>
-) {
-    val sp = space
-    val wasPinned = tab.pinned
-    val wasFolderId = tab.folderId
-    if (folder.pinned) {
-        tab.pinTo(folder.id)
-    } else {
-        tab.unpin(folder.id)
-    }
-
-    val remaining = folderSnapshot.filter { it.id != tab.id }.toMutableList()
-    val pos = targetIdx.coerceIn(0, remaining.size)
-    remaining.add(pos, tab)
-
-    // Keep any offscreen/hidden tabs in the same folder right after the visible slice.
-    val placedIds = remaining.mapTo(HashSet()) { it.id }
-    val extraInFolder = sp.tabs.filter {
-        it.folderId == folder.id && it.pinned == folder.pinned && it.id !in placedIds
-    }
-    val reorderedFolderTabs = remaining + extraInFolder
-    val folderTabIds = reorderedFolderTabs.mapTo(HashSet()) { it.id }
-
-    // Replace in-place at the first index where this folder's tabs appear (or append if empty).
-    val firstIdx = sp.tabs.indexOfFirst { it.id in folderTabIds }
-    val others = sp.tabs.filter { it.id !in folderTabIds }.toMutableList()
-    val insertAt = if (firstIdx >= 0) firstIdx.coerceIn(0, others.size) else others.size
-    others.addAll(insertAt, reorderedFolderTabs)
-
-    val unchanged = wasPinned == folder.pinned &&
-        wasFolderId == folder.id &&
-        others.map { it.id } == sp.tabs.map { it.id }
-    if (!unchanged) {
-        sp.tabs.clear()
-        sp.tabs.addAll(others)
-        saveState()
-    }
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeTabToUnfiledShelf(
-    tab: TabData,
-    targetIdx: Int,
-    shelfSnapshot: List<TabData>
-) {
-    val sp = space
-    val wasPinned = tab.pinned
-    val wasFolderId = tab.folderId
-    tab.pinTo(null)
-
-    val remainingUnfiled = shelfSnapshot.filter { it.id != tab.id }.toMutableList()
-    val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
-    remainingUnfiled.add(pos, tab)
-
-    val unfiledIds = remainingUnfiled.mapTo(HashSet()) { it.id }
-    val pinnedFolderTabs = sp.tabs.filter { it.pinned && it.folderId != null && it.id != tab.id }
-    val otherUnfiledPinned = sp.tabs.filter { it.pinned && it.folderId == null && it.id !in unfiledIds }
-    val unpinnedTabs = sp.tabs.filter { !it.pinned && it.id != tab.id }
-
-    val newTabs = mutableListOf<TabData>()
-    newTabs += pinnedFolderTabs
-    newTabs += remainingUnfiled
-    newTabs += otherUnfiledPinned
-    newTabs += unpinnedTabs
-
-    val unchanged = wasPinned && wasFolderId == null && newTabs.map { it.id } == sp.tabs.map { it.id }
-    if (!unchanged) {
-        sp.tabs.clear()
-        sp.tabs.addAll(newTabs)
-        saveState()
-    }
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeTabToUnfiledFlow(
-    tab: TabData,
-    targetIdx: Int,
-    flowSnapshot: List<TabData>
-) {
-    val sp = space
-    val wasPinned = tab.pinned
-    val wasFolderId = tab.folderId
-    tab.unpin(null)
-
-    val remainingUnfiled = flowSnapshot.filter { it.id != tab.id }.toMutableList()
-    val pos = targetIdx.coerceIn(0, remainingUnfiled.size)
-    remainingUnfiled.add(pos, tab)
-
-    val unfiledIds = remainingUnfiled.mapTo(HashSet()) { it.id }
-    val pinnedTabs = sp.tabs.filter { it.pinned && it.id != tab.id }
-    val flowFolderTabs = sp.tabs.filter { !it.pinned && it.folderId != null && it.id != tab.id }
-    val otherUnfiledFlow = sp.tabs.filter { !it.pinned && it.folderId == null && it.id !in unfiledIds }
-
-    val newTabs = mutableListOf<TabData>()
-    newTabs += pinnedTabs
-    newTabs += flowFolderTabs
-    newTabs += remainingUnfiled
-    newTabs += otherUnfiledFlow
-
-    val unchanged = !wasPinned && wasFolderId == null && newTabs.map { it.id } == sp.tabs.map { it.id }
-    if (!unchanged) {
-        sp.tabs.clear()
-        sp.tabs.addAll(newTabs)
-        saveState()
-    }
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeFolderSlotDrop(
-    folder: FolderData,
-    newPinned: Boolean,
-    targetIdx: Int,
-    sectionFolders: List<FolderData>
-) {
-    val sp = space
-    val fromPinned = folder.pinned
-    folder.pinned = newPinned
-    sp.tabs.forEach {
-        if (it.folderId == folder.id) {
-            if (newPinned) it.pinTo(folder.id) else it.unpin(folder.id)
-        }
-    }
-
-    val remainingFolders = sectionFolders
-        .filter { it.id != folder.id }
-        .toMutableList()
-    val insertOrderIdx = targetIdx.coerceIn(0, remainingFolders.size)
-    remainingFolders.add(insertOrderIdx, folder)
-
-    val otherSection = sp.folders.filter { it.id != folder.id && it.pinned != newPinned }
-    val newAllFolders = mutableListOf<FolderData>()
-    if (newPinned) {
-        newAllFolders += remainingFolders
-        newAllFolders += otherSection
-    } else {
-        newAllFolders += otherSection
-        newAllFolders += remainingFolders
-    }
-    // Preserve any folders not visible in the viewport snapshot.
-    val placedIds = newAllFolders.mapTo(HashSet()) { it.id }
-    newAllFolders += sp.folders.filter { it.id !in placedIds }
-
-    val unchanged = fromPinned == newPinned && newAllFolders.map { it.id } == sp.folders.map { it.id }
-    if (!unchanged) {
-        sp.folders.clear()
-        sp.folders.addAll(newAllFolders)
-        saveState()
-    }
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeFolderFallbackDrop(folder: FolderData, zone: DropZone) {
-    val sp = space
-    when (zone.kind) {
-        DropZoneKind.SHELF -> {
-            if (!folder.pinned) {
-                folder.pinned = true
-                sp.tabs.forEach { if (it.folderId == folder.id) it.pinTo(folder.id) }
-                sp.folders.remove(folder)
-                sp.folders += folder
-                saveState()
-                refreshSidebarDynamic()
-            }
-        }
-        DropZoneKind.LIST -> {
-            if (folder.pinned) {
-                folder.pinned = false
-                sp.tabs.forEach { if (it.folderId == folder.id) it.unpin(folder.id) }
-                sp.folders.remove(folder)
-                val firstFlowIdx = sp.folders.indexOfFirst { !it.pinned }
-                if (firstFlowIdx < 0) sp.folders += folder else sp.folders.add(firstFlowIdx, folder)
-                saveState()
-                refreshSidebarDynamic()
-            }
-        }
-        else -> Unit
-    }
-}
-
-private fun MainActivity.executeTileReorder(fav: FavoriteData, targetIndex: Int) {
-    val from = state.favorites.indexOf(fav)
-    if (from < 0) return
-    val dest = targetIndex.coerceIn(0, state.favorites.lastIndex)
-    if (from == dest) return
-    state.favorites.removeAt(from)
-    state.favorites.add(dest, fav)
-    saveState()
+private fun MainActivity.finishReorder(changed: Boolean) {
+    if (changed) saveState()
     refreshSidebarDynamic()
 }
 
@@ -301,19 +117,9 @@ private fun MainActivity.executeTileToFlow(fav: FavoriteData, flowTargetIdx: Int
         fav = fav,
         pinned = false,
         folderId = null,
+        insertIndex = flowTargetIdx,
         activateInSpace = true
     ) ?: return
-    if (flowTargetIdx != null) {
-        val sp = space
-        val pinnedTabs = sp.tabs.filter { it.pinned }
-        val flowFolderTabs = sp.tabs.filter { !it.pinned && it.folderId != null }
-        val unfiledFlow = sp.tabs.filter { !it.pinned && it.folderId == null && it.id != result.tab.id }.toMutableList()
-        unfiledFlow.add(flowTargetIdx.coerceIn(0, unfiledFlow.size), result.tab)
-        sp.tabs.clear()
-        sp.tabs.addAll(pinnedTabs)
-        sp.tabs.addAll(flowFolderTabs)
-        sp.tabs.addAll(unfiledFlow)
-    }
     result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
     showTabWebView(result.tab, quietInitialLoad = false)
     saveState()
@@ -322,26 +128,11 @@ private fun MainActivity.executeTileToFlow(fav: FavoriteData, flowTargetIdx: Int
     animatePageFade()
 }
 
-private fun MainActivity.executeTileToFolder(fav: FavoriteData, folder: FolderData) {
+private fun MainActivity.placeFavorite(fav: FavoriteData, folder: FolderData? = null, insertIndex: Int? = null) {
     val result = state.moveFavoriteToTab(
         fav = fav,
-        pinned = folder.pinned,
-        folderId = folder.id
-    ) ?: return
-    result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
-    if (result.shouldDisplayTab) {
-        showTabWebView(result.tab, quietInitialLoad = true)
-    }
-    saveState()
-    syncActiveTabPipState(forceReportMedia = false)
-    refreshSidebarDynamic()
-}
-
-private fun MainActivity.executeTileToShelf(fav: FavoriteData, insertIndex: Int? = null) {
-    val result = state.moveFavoriteToTab(
-        fav = fav,
-        pinned = true,
-        folderId = null,
+        pinned = folder?.pinned ?: true,
+        folderId = folder?.id,
         insertIndex = insertIndex
     ) ?: return
     result.obsoleteWebViewTabId?.let { destroyTabWebView(it) }
