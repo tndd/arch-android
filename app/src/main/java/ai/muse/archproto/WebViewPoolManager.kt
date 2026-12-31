@@ -291,7 +291,8 @@ internal class WebViewPoolManager(
         pipMedia.syncActiveTabPipState(forceReportMedia = true)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // WrongConstant は、androidx.webkit の注釈が WEB_AUTHENTICATION を許可値に含めないための誤検知。
+    @SuppressLint("SetJavaScriptEnabled", "WrongConstant")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
         val bridgeToken = mediaBridgeTokens.getOrPut(tabId) { UUID.randomUUID().toString() }
