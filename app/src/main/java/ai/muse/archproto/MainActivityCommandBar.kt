@@ -76,16 +76,7 @@ internal fun MainActivity.commitDismissCommandBarToOrigin(origin: CommandBarOrig
     webViewPool[origin.tabId]?.animate()?.translationX(0f)?.setDuration(160)?.start()
     commandBarOverlay.animate().translationX(w).setDuration(160)
         .withEndAction {
-            val emptyNewTab = space.activeTab()?.takeIf { isNewTabUrl(it.url) && it.id != origin.tabId }
-            val currentSpace = space
-            if (emptyNewTab != null) {
-                currentSpace.tabs.remove(emptyNewTab)
-                destroyTabWebView(emptyNewTab.id)
-                if (swipeGuardId == emptyNewTab.id) {
-                    swipeGuardId = -1L
-                    swipeGuardUrl = null
-                }
-            }
+            discardCommandBlank(origin.tabId)
             commandBarOriginSpaceId = -1L
             commandBarOriginTabId = -1L
             commandBarOriginFavoriteTabId = -1L
@@ -603,4 +594,13 @@ internal fun MainActivity.hideCommandBar(syncPip: Boolean = true) {
     syncSystemBarAppearance(animate = true)
     if (!syncPip) return
     syncActiveTabPipState(forceReportMedia = false)
+}
+
+internal fun MainActivity.discardCommandBlank(targetId: Long) {
+    val removedId = state.discardCommandBlank(targetId) ?: return
+    destroyTabWebView(removedId)
+    if (swipeGuardId == removedId) {
+        swipeGuardId = -1L
+        swipeGuardUrl = null
+    }
 }

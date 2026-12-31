@@ -214,6 +214,14 @@ class BrowserState(
 
     fun newId(): Long = idSeq++
 
+    internal fun discardCommandBlank(targetId: Long): Long? {
+        if (activeFavorite() != null) return null
+        val source = currentSpace()
+        val tab = source.activeTab() ?: return null
+        if (source.tabs.size <= 1 || tab.id == targetId || tab.pinned || !isNewTabUrl(tab.url)) return null
+        return removeTabFromSpace(source, tab)?.let { tab.id }
+    }
+
     internal data class RemoveTabResult(
         val originalIndex: Int,
         val wasActiveInSpace: Boolean,
