@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -178,6 +181,18 @@ internal fun MainActivity.startDownload(
     }
     if (url.startsWith("blob:", ignoreCase = true) && isWebViewInitialized()) {
         startBlobDownload(webView, url, contentDisposition, mimeType)
+        return
+    }
+    // Android 9 以前は、共有の Downloads への保存に権限が必要。
+    val storage = Manifest.permission.WRITE_EXTERNAL_STORAGE
+    if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(storage) != PackageManager.PERMISSION_GRANTED) {
+        requestRuntimePermissions(arrayOf(storage)) { granted ->
+            if (granted) {
+                startDownload(url, userAgent, contentDisposition, mimeType)
+            } else {
+                showInfoSnackbar("保存の権限がないためダウンロードできません")
+            }
+        }
         return
     }
     try {
