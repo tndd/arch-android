@@ -20,7 +20,6 @@ internal class CommandBarController(private val activity: MainActivity) : Overla
     lateinit var inputRow: LinearLayout
     lateinit var searchIcon: SearchIconView
     lateinit var modeChip: TextView
-    lateinit var hintRow: TextView
     lateinit var input: EditText
     lateinit var clearBtn: TextView
     lateinit var resultsBox: LinearLayout
@@ -81,9 +80,6 @@ internal var MainActivity.commandBarSearchIcon: SearchIconView
 internal var MainActivity.commandBarModeChip: TextView
     get() = commandBar.modeChip
     set(v) { commandBar.modeChip = v }
-internal var MainActivity.commandBarHintRow: TextView
-    get() = commandBar.hintRow
-    set(v) { commandBar.hintRow = v }
 internal var MainActivity.commandBarInput: EditText
     get() = commandBar.input
     set(v) { commandBar.input = v }

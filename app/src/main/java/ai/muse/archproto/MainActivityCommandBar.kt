@@ -423,16 +423,6 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         layoutParams = LinearLayout.LayoutParams(-1, dp(1))
     })
 
-    // Subtle discovery hint bar for empty-space mode switching
-    val hintRow = TextView(this).apply {
-        text = "空白1回で「履歴」・2回で「モード選択」"
-        textSize = 11.5f
-        setTextColor(muted)
-        setPadding(dp(16), dp(7), dp(16), dp(7))
-    }
-    commandBarHintRow = hintRow
-    card.addView(hintRow, LinearLayout.LayoutParams(-1, -2))
-
     // Scrollable suggestion list
     val resultsBox = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -525,21 +515,6 @@ internal fun MainActivity.updateCommandBarModeChrome() {
     }
     val hasText = commandBarInput.text?.isNotEmpty() == true
     commandBarClearBtn.visibility = if (hasText || mode != CommandSearchMode.NORMAL) View.VISIBLE else View.GONE
-    commandBarHintRow.visibility = when {
-        mode == CommandSearchMode.NORMAL && !hasText -> {
-            commandBarHintRow.text = "空白1回で「履歴」・2回で「モード選択」"
-            View.VISIBLE
-        }
-        mode == CommandSearchMode.HISTORY && !hasText -> {
-            commandBarHintRow.text = "もう一度「空白」でアーカイブ・ストック等の選択へ（⌫で解除）"
-            View.VISIBLE
-        }
-        mode == CommandSearchMode.PICKER && !hasText -> {
-            commandBarHintRow.text = "検索対象を選択してください（⌫で解除）"
-            View.VISIBLE
-        }
-        else -> View.GONE
-    }
 }
 
 internal fun MainActivity.applyCommandBarTheme() {
@@ -554,9 +529,7 @@ internal fun MainActivity.applyCommandBarTheme() {
     commandBarInput.setTextColor(palette.textMain)
     commandBarInput.setHintTextColor(palette.textMuted)
     commandBarClearBtn.setTextColor(palette.textMuted)
-    commandBarHintRow.setTextColor(palette.textMuted)
     commandBarSearchIcon.tintColor = palette.accentColor
-    commandBarHintRow.setBackgroundColor(ThemePaletteFactory.withAlpha(palette.accentColor, 0x14))
     updateCommandBarModeChrome()
 }
 
