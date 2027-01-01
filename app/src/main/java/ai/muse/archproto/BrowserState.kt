@@ -180,7 +180,7 @@ class BrowserState(
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,
     var autoCloseHours: Int = 24,
-    var startupNewTabMinutes: Int = 15,
+    var startupNewTabMinutes: Int = DEFAULT_STARTUP_NEW_TAB_MINUTES,
     var lastPausedAt: Long = 0L,
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
@@ -592,29 +592,24 @@ class BrowserState(
      * - [isViewIntent] == true      : never intercept external URL opens
      * - [startupNewTabMinutes] < 0  : disabled (always resume previous page)
      * - [startupNewTabMinutes] == 0 : always open a new-tab search screen
-     * - [startupNewTabMinutes] > 0  : open a new-tab search screen on a cold
-     *   start after a previous session ([isColdStart] && [hasPriorSession]),
-     *   or on a warm resume once at least that many minutes have elapsed
-     *   since [lastPausedAt].
+     * - [startupNewTabMinutes] > 0  : open a new-tab search screen only once
+     *   more than that many minutes have elapsed since [lastPausedAt], both on
+     *   a cold start and on a warm resume.
      */
-    fun shouldOpenStartupNewTab(
-        now: Long,
-        isViewIntent: Boolean = false,
-        isColdStart: Boolean = false,
-        hasPriorSession: Boolean = lastPausedAt > 0L
-    ): Boolean {
+    fun shouldOpenStartupNewTab(now: Long, isViewIntent: Boolean = false): Boolean {
         if (isViewIntent) return false
         val minutes = startupNewTabMinutes
         if (minutes < 0) return false
         if (minutes == 0) return true
-        if (isColdStart && hasPriorSession) return true
         if (lastPausedAt <= 0L) return false
-        return (now - lastPausedAt) >= minutes.toLong() * 60_000L
+        return (now - lastPausedAt) > minutes.toLong() * 60_000L
     }
 
     fun toJson(): JSONObject = serializeBrowserState(this)
 
     companion object {
+        const val DEFAULT_STARTUP_NEW_TAB_MINUTES = 15 * 60
+
         private fun defaultFavorites(): MutableList<FavoriteData> = mutableListOf(
             FavoriteData("YouTube", "https://www.youtube.com/"),
             FavoriteData("Gmail", "https://mail.google.com/"),

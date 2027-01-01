@@ -37,35 +37,36 @@ class BrowserStateTest {
     }
 
     @Test
-    fun startupNewTab_warmAndColdStartRules() {
+    fun startupNewTab_resumesPreviousPageWithinThreshold() {
         val state = BrowserState.defaults()
         val t0 = 1_700_000_000_000L
-        state.startupNewTabMinutes = 15
+        val limit = 15 * 60 * 60_000L
+        assertEquals(15 * 60, state.startupNewTabMinutes)
 
-        // First-ever launch (no prior session, lastPausedAt == 0): open seed/initial page.
-        assertFalse(state.shouldOpenStartupNewTab(t0, isColdStart = true, hasPriorSession = false))
+        // First-ever launch (lastPausedAt == 0): open seed/initial page.
+        assertFalse(state.shouldOpenStartupNewTab(t0))
 
-        // App killed and relaunched after prior session -> always open new tab.
-        state.lastPausedAt = t0 - 5_000L
-        assertTrue(state.shouldOpenStartupNewTab(t0, isColdStart = true, hasPriorSession = true))
+        // Up to and including 15 hours -> resume previous page.
+        state.lastPausedAt = t0
+        assertFalse(state.shouldOpenStartupNewTab(t0 + 5_000L))
+        assertFalse(state.shouldOpenStartupNewTab(t0 + limit))
 
-        // Warm resume within 15 minutes -> resume previous page.
-        assertFalse(state.shouldOpenStartupNewTab(t0, isColdStart = false))
+        // Past 15 hours -> open new tab, but never hijack an external ACTION_VIEW.
+        assertTrue(state.shouldOpenStartupNewTab(t0 + limit + 1))
+        assertFalse(state.shouldOpenStartupNewTab(t0 + limit + 1, isViewIntent = true))
 
-        // Warm resume at/past 15 minutes -> open new tab.
-        assertTrue(state.shouldOpenStartupNewTab(t0 + 15 * 60_000L, isColdStart = false))
-
-        // External ACTION_VIEW intent never hijacked by startup new tab.
-        assertFalse(state.shouldOpenStartupNewTab(t0 + 30 * 60_000L, isViewIntent = true, isColdStart = true, hasPriorSession = true))
-
-        // Disabled (-1): never open new tab even on cold start.
+        // Disabled (-1) / always (0).
         state.startupNewTabMinutes = -1
-        assertFalse(state.shouldOpenStartupNewTab(t0 + 60 * 60_000L, isColdStart = true, hasPriorSession = true))
-
-        // Always (0): always open new tab (except ACTION_VIEW).
+        assertFalse(state.shouldOpenStartupNewTab(t0 + limit + 1))
         state.startupNewTabMinutes = 0
-        assertTrue(state.shouldOpenStartupNewTab(t0, isColdStart = false))
-        assertFalse(state.shouldOpenStartupNewTab(t0, isViewIntent = true, isColdStart = true, hasPriorSession = true))
+        assertTrue(state.shouldOpenStartupNewTab(t0))
+        assertFalse(state.shouldOpenStartupNewTab(t0, isViewIntent = true))
+    }
+
+    @Test
+    fun startupNewTab_retiredFifteenMinutesMovesToDefault() {
+        val old = BrowserState.defaults().apply { startupNewTabMinutes = 15 }
+        assertEquals(15 * 60, BrowserState.fromJson(old.toJson())!!.startupNewTabMinutes)
     }
 
     private fun fullFixture(): BrowserState {
