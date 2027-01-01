@@ -1,5 +1,6 @@
 package ai.muse.archproto
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -165,12 +166,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setOnClickListener { openCommandBarForCurrentUrl() }
     }
     addressRow.addView(addressPillText)
-    addressReloadStopBtn = TextView(this).apply {
-        text = "↻"
+    addressReloadStopBtn = AddressReloadIconView(this, muted).apply {
         contentDescription = "再読み込み"
-        textSize = 16f
-        setTextColor(muted)
-        gravity = Gravity.CENTER
         background = rippleBorderless(10)
         layoutParams = LinearLayout.LayoutParams(dp(32), dp(34))
         setOnClickListener {
@@ -274,7 +271,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         textSize = 13f
         includeFontPadding = false
         setTextColor(muted)
+        gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(10), 0, 0, 0)
+        compoundDrawablePadding = dp(4)
+        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_feather_duster, 0, 0, 0)
+        compoundDrawableTintList = ColorStateList.valueOf(muted)
         setOnClickListener { clearUnpinnedTabs() }
     }
     divider.addView(sidebarClearBtn)
@@ -389,11 +390,12 @@ internal fun MainActivity.applySpaceThemeBackground() {
         addressLockIcon.tintColor = palette.textMuted
         addressPillText.setTextColor(palette.textMain)
         addressPillText.setHintTextColor(palette.textMuted)
-        addressReloadStopBtn.setTextColor(palette.textMuted)
+        addressReloadStopBtn.tintColor = palette.textMuted
         addressSliderIcon.knobColor = palette.tileBg
         addressSliderIcon.lineColor = ThemePaletteFactory.withAlpha(palette.textMuted, 0xC8)
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)
         sidebarClearBtn.setTextColor(palette.textMuted)
+        sidebarClearBtn.compoundDrawableTintList = ColorStateList.valueOf(palette.textMuted)
         sidebarNewTabPlus.setTextColor(palette.textMuted)
         sidebarNewTabLabel.setTextColor(palette.textMuted)
         sidebarArchiveIcon.tintColor = palette.textMuted

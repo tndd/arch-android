@@ -254,6 +254,14 @@ class GestureJourneyTest : UiJourneyTestBase() {
         resetAndLaunch()
         openSidebar()
         awaitObject("site controls") { device.findObject(By.desc("サイト設定")) }.click()
+        // シートはせり上がって表示されるため、動いている途中の位置をタップしない。
+        var lastGear: Rect? = null
+        awaitCondition("detailed settings button settled", pollMs = 500) {
+            val bounds = device.findObject(By.desc("すべての設定"))?.visibleBounds
+            val settled = bounds != null && !bounds.isEmpty && bounds == lastGear
+            lastGear = bounds
+            settled
+        }
         awaitObject("detailed settings") { device.findObject(By.desc("すべての設定")) }.click()
         awaitObject("settings header") { device.findObject(By.text("設定")) }
         val installedPackage = ctx.packageManager.getPackageInfo(PKG, 0)
