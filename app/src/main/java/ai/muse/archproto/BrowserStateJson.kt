@@ -348,7 +348,9 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),
             autoCloseHours = closeHours,
-            startupNewTabMinutes = root.optInt("startupNewTabMinutes", 15).coerceAtLeast(-1),
+            startupNewTabMinutes = root.optInt("startupNewTabMinutes", BrowserState.DEFAULT_STARTUP_NEW_TAB_MINUTES)
+                // 廃止した「15分」(旧既定値)は現在の既定値へ移す。
+                .let { if (it == 15) BrowserState.DEFAULT_STARTUP_NEW_TAB_MINUTES else it.coerceAtLeast(-1) },
             lastPausedAt = root.optLong("lastPausedAt", 0L).coerceAtLeast(0L),
             textZoom = defaultZoom,
             domainTextZooms = domainZooms,

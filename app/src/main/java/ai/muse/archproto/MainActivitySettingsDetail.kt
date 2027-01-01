@@ -150,8 +150,8 @@ internal fun SettingsController.refreshDetailedSettings() {
     detailBody.addView(sectionLabel("タブと起動"))
     val startupNewTabRow = segmentedOptionRow(
         title = "起動時の新しいタブ",
-        subtitle = "超過後またはアプリ終了後の再起動で検索画面を開く",
-        options = listOf(0 to "毎回", 15 to "15分", 60 to "1時間", -1 to "オフ"),
+        subtitle = "前回の利用からこの時間を超えたら検索画面を開く",
+        options = listOf(0 to "毎回", 60 to "1時間", BrowserState.DEFAULT_STARTUP_NEW_TAB_MINUTES to "15時間", -1 to "オフ"),
         selectedValue = activity.state.startupNewTabMinutes
     ) { minutes ->
         activity.state.startupNewTabMinutes = minutes

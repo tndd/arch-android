@@ -550,14 +550,7 @@ class MainActivity : Activity() {
         applyDarkMode()
         val isExternalIntent = !launchIntentHandled && isExternalOpenIntent(intent)
         startupCheckedInCreate = true
-        val hasPriorSession = stateStore.loadedFromDisk || state.lastPausedAt > 0L
-        if (state.shouldOpenStartupNewTab(
-                now = System.currentTimeMillis(),
-                isViewIntent = isExternalIntent,
-                isColdStart = true,
-                hasPriorSession = hasPriorSession
-            )
-        ) {
+        if (state.shouldOpenStartupNewTab(System.currentTimeMillis(), isViewIntent = isExternalIntent)) {
             openStartupNewTab()
         } else if (activeFav != null) {
             showFavoriteWebView(activeFav, quietInitialLoad = true)
