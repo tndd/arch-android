@@ -106,10 +106,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 app/src/main/
 ├── AndroidManifest.xml
 ├── java/ai/muse/archproto/
-│   ├── MainActivity.kt      # UI, WebView, and gesture handling
-│   ├── BrowserState.kt      # Tab, Space, Favorite, and history state management
-│   ├── CommandSearch.kt     # Command bar search and suggestion engine
-│   └── FaviconCache.kt      # Favicon fetching and caching
+│   ├── MainActivity.kt                       # Startup, lifecycle, and back handling
+│   ├── MainActivity*.kt                      # Per-screen UI and interaction (sidebar, command bar, settings, history, drag)
+│   ├── UiParts.kt / ThemePalette.kt          # Shared UI parts, dimensions, and colors
+│   ├── BrowserState*.kt / StateStore.kt      # Tab, Space, Favorite, and history state and persistence
+│   ├── CommandSearch.kt                      # Command bar search and suggestion engine
+│   ├── WebViewPoolManager.kt / Tab*Client.kt # WebView management and page callbacks
+│   ├── AdBlocker.kt / WebDarkModeEngine.kt   # Ad blocking and web page darkening
+│   ├── Media*.kt / PipMediaController.kt     # Background media playback and picture-in-picture
+│   └── FaviconCache.kt                       # Favicon fetching and caching
 └── res/
     ├── drawable/            # Adaptive Icon background
     ├── mipmap-anydpi-v26/   # Adaptive Icon XML definitions

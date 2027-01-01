@@ -44,6 +44,17 @@ class CommandSearchTest {
     }
 
     @Test
+    fun query_putsOpenTabsBeforeSuggestionsButAfterSearch() {
+        val state = BrowserState.seedForTest()
+        state.addHistory("zigzag history", "https://example.invalid/zigzag", 1L)
+        val kinds = CommandSearch.query(state, "zigzag", suggestions = listOf("zigzag とは")).map { it.kind }
+        assertEquals(
+            listOf(CommandItemKind.SEARCH, CommandItemKind.TAB, CommandItemKind.SUGGESTION, CommandItemKind.HISTORY),
+            kinds
+        )
+    }
+
+    @Test
     fun quickSearchPrefixes_resolveHintsAndTargetUrls() {
         val state = BrowserState.seedForTest()
 

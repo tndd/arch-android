@@ -106,10 +106,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 app/src/main/
 ├── AndroidManifest.xml
 ├── java/ai/muse/archproto/
-│   ├── MainActivity.kt      # UI、WebView 与手势交互逻辑
-│   ├── BrowserState.kt      # 标签页、空间、收藏夹与历史状态管理
-│   ├── CommandSearch.kt     # 命令栏搜索与建议引擎
-│   └── FaviconCache.kt      # 站点图标获取与缓存
+│   ├── MainActivity.kt                       # 启动、生命周期与返回操作
+│   ├── MainActivity*.kt                      # 各界面的显示与交互（侧边栏、命令栏、设置、历史、拖拽等）
+│   ├── UiParts.kt / ThemePalette.kt          # 通用组件、尺寸与配色
+│   ├── BrowserState*.kt / StateStore.kt      # 标签页、空间、收藏夹与历史的状态和保存
+│   ├── CommandSearch.kt                      # 命令栏搜索与建议引擎
+│   ├── WebViewPoolManager.kt / Tab*Client.kt # WebView 管理与页面回调
+│   ├── AdBlocker.kt / WebDarkModeEngine.kt   # 广告拦截与网页深色化
+│   ├── Media*.kt / PipMediaController.kt     # 音视频后台播放与画中画
+│   └── FaviconCache.kt                       # 站点图标获取与缓存
 └── res/
     ├── drawable/            # Adaptive Icon 背景
     ├── mipmap-anydpi-v26/   # Adaptive Icon XML 定义
