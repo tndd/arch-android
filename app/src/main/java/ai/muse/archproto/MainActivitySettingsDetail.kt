@@ -28,12 +28,12 @@ internal fun SettingsController.refreshDetailedSettings() {
     }
     defaultZoomTexts.addView(TextView(activity).apply {
         text = "基本の画面倍率"
-        textSize = 15f
+        textSize = TextSize.ITEM
         setTextColor(activity.textMain)
     })
     defaultZoomTexts.addView(TextView(activity).apply {
         text = "サイト別設定がないページに適用"
-        textSize = 12f
+        textSize = TextSize.SMALL
         setTextColor(activity.muted)
         setPadding(0, activity.dp(2), 0, 0)
     })
@@ -126,12 +126,7 @@ internal fun SettingsController.refreshDetailedSettings() {
     detailBody.addView(sectionLabel("プライバシーとメディア"))
     val sitePermCount = activity.state.sitePermissions.values.sumOf { it.size }
     detailBody.addView(cardGroup(
-        toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock) { on ->
-            activity.state.adBlock = on
-            activity.saveState()
-            if (activity.isWebViewManagerInitialized()) activity.webViewManager.applyAdBlockSetting()
-            if (activity.isWebViewInitialized()) activity.webView.reload()
-        },
+        toggleRow("広告ブロック", "広告・トラッカーを遮断（YouTube対応）", activity.state.adBlock, ::setAdBlock),
         toggleRow("バックグラウンド再生", "画面外でも動画・音楽の再生と通知プレイヤー・小窓(PiP)を維持", activity.state.backgroundPlayback) { on ->
             activity.state.backgroundPlayback = on
             activity.saveState()
@@ -222,11 +217,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             activity.launchImportStateBackup()
         },
         navRow("閲覧データ・Cookie を消去", danger = true) {
-            val msg = TextView(activity).apply {
-                text = "Cookie・キャッシュ・履歴・タブの復元データをすべて消去しますか？"
-                textSize = 14.5f
-                setTextColor(activity.muted)
-            }
+            val msg = activity.dialogMessage("Cookie・キャッシュ・履歴・タブの復元データをすべて消去しますか？")
             activity.showDarkDialog("閲覧データを消去", msg, positiveLabel = "消去", danger = true) {
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
@@ -255,7 +246,7 @@ internal fun SettingsController.refreshDetailedSettings() {
         .format(Date(installedPackage.lastUpdateTime))
     detailBody.addView(TextView(activity).apply {
         text = "arch ${installedPackage.versionName ?: "不明"}\n端末での更新: $updatedAt"
-        textSize = 12f
+        textSize = TextSize.SMALL
         setTextColor(activity.muted)
         gravity = Gravity.CENTER
         setTextIsSelectable(true)

@@ -22,11 +22,7 @@ private fun jsDialogHostTitle(url: String?, fallback: String): String {
 }
 
 internal fun MainActivity.showJsAlertDialog(url: String?, message: String?, result: JsResult) {
-    val body = TextView(this).apply {
-        text = message.orEmpty()
-        textSize = 14.5f
-        setTextColor(textMain)
-    }
+    val body = dialogMessage(message.orEmpty(), textMain)
     showDarkDialog(
         title = jsDialogHostTitle(url, "ページからのメッセージ"),
         body = body,
@@ -42,11 +38,7 @@ internal fun MainActivity.showJsAlertDialog(url: String?, message: String?, resu
 }
 
 internal fun MainActivity.showJsConfirmDialog(url: String?, message: String?, result: JsResult) {
-    val body = TextView(this).apply {
-        text = message.orEmpty()
-        textSize = 14.5f
-        setTextColor(textMain)
-    }
+    val body = dialogMessage(message.orEmpty(), textMain)
     val cancel = { result.cancel() }
     showDarkDialog(
         title = jsDialogHostTitle(url, "確認"),
@@ -73,7 +65,7 @@ internal fun MainActivity.showJsPromptDialog(
         if (!message.isNullOrBlank()) {
             addView(TextView(this@showJsPromptDialog).apply {
                 text = message
-                textSize = 14f
+                textSize = TextSize.BODY
                 setTextColor(muted)
                 setPadding(0, 0, 0, dp(10))
             })
@@ -99,7 +91,7 @@ internal fun MainActivity.showJsBeforeUnloadDialog(url: String?, message: String
     val textMsg = message?.takeIf { it.isNotBlank() } ?: "このページから移動してもよろしいですか？入力内容が失われる場合があります。"
     val body = TextView(this).apply {
         text = textMsg
-        textSize = 14.5f
+        textSize = TextSize.BODY
         setTextColor(muted)
     }
     val cancel = { result.cancel() }
@@ -133,7 +125,7 @@ internal fun MainActivity.showSslErrorDialog(
     val issuer = error.certificate?.issuedBy?.dName?.takeIf { it.isNotBlank() } ?: "不明"
     val body = TextView(this).apply {
         text = "$host への接続は安全ではありません。\n\n理由: $reason\n発行者: $issuer"
-        textSize = 13.5f
+        textSize = TextSize.LABEL
         setTextColor(muted)
     }
     val cancel = { handler.cancel() }
@@ -161,13 +153,13 @@ internal fun MainActivity.showCleartextHttpWarningDialog(
         orientation = LinearLayout.VERTICAL
         addView(TextView(this@showCleartextHttpWarningDialog).apply {
             text = "「$host」は暗号化されていない HTTP 接続です。まずは安全な HTTPS での接続をおすすめします。"
-            textSize = 14f
+            textSize = TextSize.BODY
             setTextColor(muted)
             setPadding(0, 0, 0, dp(14))
         })
         addView(TextView(this@showCleartextHttpWarningDialog).apply {
             text = "HTTP のまま開く（非推奨）"
-            textSize = 13.5f
+            textSize = TextSize.LABEL
             setTextColor(Color.rgb(0xFF, 0x6B, 0x73))
             gravity = Gravity.CENTER
             background = rippleRounded(Color.argb(0x24, 0xD9, 0x43, 0x4E), 10)
@@ -225,13 +217,13 @@ internal fun MainActivity.showWebErrorOverlay(
     })
     card.addView(TextView(this).apply {
         text = host
-        textSize = 13f
+        textSize = TextSize.LABEL
         setTextColor(muted)
         setPadding(0, dp(6), 0, dp(12))
     })
     card.addView(TextView(this).apply {
         text = "${description.ifBlank { "ネットワークエラー" }} (code: $errorCode)"
-        textSize = 12.5f
+        textSize = TextSize.SMALL
         setTextColor(muted)
         background = rounded(palette.commandBarCard, 10)
         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -239,7 +231,7 @@ internal fun MainActivity.showWebErrorOverlay(
     })
     card.addView(TextView(this).apply {
         text = "再読み込み"
-        textSize = 15f
+        textSize = TextSize.ITEM
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
         gravity = Gravity.CENTER
@@ -272,7 +264,7 @@ internal fun MainActivity.showHttpAuthDialog(
         if (!realm.isNullOrBlank()) {
             addView(TextView(this@showHttpAuthDialog).apply {
                 text = realm
-                textSize = 13f
+                textSize = TextSize.LABEL
                 setTextColor(muted)
                 setPadding(0, 0, 0, dp(10))
             })

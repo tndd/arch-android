@@ -76,9 +76,8 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             setPadding(activity.dp(10), activity.dp(10), activity.dp(18), activity.dp(10))
         }
         val backBtn = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(activity.dp(40), activity.dp(40)).apply {
-                rightMargin = activity.dp(6)
-            }
+            contentDescription = "戻る"
+            layoutParams = LinearLayout.LayoutParams(activity.dp(TOUCH_TARGET_DP), activity.dp(TOUCH_TARGET_DP))
             setOnClickListener { hideDetailedSettings() }
         }
         detailBackIcon = BackArrowIconView(activity, activity.textMain)
@@ -89,7 +88,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         header.addView(backBtn)
         detailTitleView = TextView(activity).apply {
             text = "設定"
-            textSize = 20f
+            textSize = TextSize.PAGE_TITLE
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(activity.textMain)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -271,7 +270,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
 
     internal fun sectionLabel(text: String): TextView = TextView(activity).apply {
         this.text = text
-        textSize = 12f
+        textSize = TextSize.SMALL
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(ThemePaletteFactory.withAlpha(activity.muted, 0xCC))
         setPadding(activity.dp(6), activity.dp(16), activity.dp(6), activity.dp(7))
@@ -317,17 +316,23 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         texts.addView(TextView(activity).apply {
             text = title
-            textSize = 15f
+            textSize = TextSize.ITEM
             setTextColor(activity.textMain)
         })
         texts.addView(TextView(activity).apply {
             text = subtitle
-            textSize = 12f
+            textSize = TextSize.SMALL
             setTextColor(activity.muted)
             setPadding(0, activity.dp(2), 0, 0)
         })
         row.addView(texts)
-        row.addView(ArcToggleView(activity, palette.accentColor, checked, activity::hapticTick, onChange))
+        val toggle = ArcToggleView(activity, palette.accentColor, palette.switchOffTrack, checked, activity::hapticTick, onChange)
+        toggle.contentDescription = title
+        row.addView(toggle)
+        // スイッチだけでなく行全体で切り替えられるようにする。
+        row.background = activity.rippleBorderless(12)
+        row.minimumHeight = activity.dp(TOUCH_TARGET_DP)
+        row.setOnClickListener { toggle.performClick() }
         return row
     }
 
@@ -343,6 +348,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             gravity = Gravity.CENTER_VERTICAL
             background = activity.rippleBorderless(12)
             setPadding(activity.dp(14), activity.dp(13), activity.dp(14), activity.dp(13))
+            minimumHeight = activity.dp(TOUCH_TARGET_DP)
             setOnClickListener { onClick() }
         }
         if (leadingIcon != null) {
@@ -352,14 +358,14 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         row.addView(TextView(activity).apply {
             text = title
-            textSize = 15f
-            setTextColor(if (danger) Color.rgb(0xFF, 0x6B, 0x73) else activity.textMain)
+            textSize = TextSize.ITEM
+            setTextColor(if (danger) activity.themePalette.dangerText else activity.textMain)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         if (valueText != null) {
             row.addView(TextView(activity).apply {
                 text = valueText
-                textSize = 13.5f
+                textSize = TextSize.LABEL
                 setTextColor(activity.muted)
                 setPadding(activity.dp(6), 0, activity.dp(6), 0)
             })
@@ -386,12 +392,12 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         row.addView(TextView(activity).apply {
             text = title
-            textSize = 15f
+            textSize = TextSize.ITEM
             setTextColor(activity.textMain)
         })
         row.addView(TextView(activity).apply {
             text = subtitle
-            textSize = 12f
+            textSize = TextSize.SMALL
             setTextColor(activity.muted)
             setPadding(0, activity.dp(2), 0, activity.dp(10))
         })
@@ -404,12 +410,12 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             val selected = selectedValue == value
             segContainer.addView(TextView(activity).apply {
                 text = label
-                textSize = 12.5f
+                textSize = TextSize.SMALL
                 typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (selected) activity.textMain else activity.muted)
                 gravity = Gravity.CENTER
                 background = if (selected) activity.rounded(palette.tileSelectedBg, 8) else null
-                setPadding(0, activity.dp(7), 0, activity.dp(7))
+                minHeight = activity.dp(TOUCH_TARGET_DP - 6)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener {
                     onSelect(value)
@@ -446,10 +452,11 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         }
         pill.addView(TextView(activity).apply {
             text = "−"
+            contentDescription = "倍率を下げる"
             textSize = 16f
             setTextColor(if (currentZoom > MIN_TEXT_ZOOM) activity.textMain else activity.muted)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(32), activity.dp(30))
+            layoutParams = LinearLayout.LayoutParams(activity.dp(40), activity.dp(TOUCH_TARGET_DP - 6))
             setOnClickListener {
                 onDecrease()
                 activity.hapticTick(this)
@@ -457,11 +464,11 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         })
         pill.addView(TextView(activity).apply {
             text = "$currentZoom%"
-            textSize = 13f
+            textSize = TextSize.LABEL
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (highlighted) palette.accentColor else activity.textMain)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(50), activity.dp(30))
+            layoutParams = LinearLayout.LayoutParams(activity.dp(50), activity.dp(TOUCH_TARGET_DP - 6))
             if (onResetTap != null) {
                 setOnClickListener {
                     onResetTap()
@@ -471,10 +478,11 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         })
         pill.addView(TextView(activity).apply {
             text = "+"
+            contentDescription = "倍率を上げる"
             textSize = 16f
             setTextColor(if (currentZoom < MAX_TEXT_ZOOM) activity.textMain else activity.muted)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(32), activity.dp(30))
+            layoutParams = LinearLayout.LayoutParams(activity.dp(40), activity.dp(TOUCH_TARGET_DP - 6))
             setOnClickListener {
                 onIncrease()
                 activity.hapticTick(this)

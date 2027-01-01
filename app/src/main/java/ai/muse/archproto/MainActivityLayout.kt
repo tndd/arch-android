@@ -31,14 +31,14 @@ internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -
     page.addView(TextView(this).apply {
         text = "前回のクラッシュレポート"
         setTextColor(textMain)
-        textSize = 17f
+        textSize = TextSize.TITLE
         setTypeface(typeface, Typeface.BOLD)
     })
     val scroll = ScrollView(this)
     scroll.addView(TextView(this).apply {
         text = report
         setTextColor(muted)
-        textSize = 11f
+        textSize = TextSize.CAPTION
         typeface = Typeface.MONOSPACE
         setTextIsSelectable(true)
     })
@@ -46,7 +46,7 @@ internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -
     page.addView(TextView(this).apply {
         text = "このまま起動する"
         setTextColor(Color.WHITE)
-        textSize = 15f
+        textSize = TextSize.ITEM
         gravity = Gravity.CENTER
         background = rounded(palette.accentColor, 22)
         setPadding(0, dp(12), 0, dp(12))

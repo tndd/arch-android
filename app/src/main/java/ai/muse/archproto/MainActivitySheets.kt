@@ -86,40 +86,12 @@ internal fun MainActivity.showDarkCenterInputDialog(
         }
     }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    box.addView(TextView(this).apply {
-        text = title
-        textSize = 17f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(textMain)
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, 0, 0, dp(14))
-    })
+    box.addView(dialogTitle(title))
     box.addView(input)
-    val btnRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.END
-        setPadding(0, dp(18), 0, 0)
-    }
-    btnRow.addView(TextView(this).apply {
-        text = negativeLabel
-        textSize = 14.5f
-        setTextColor(muted)
-        background = rippleRounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
-        setPadding(dp(16), dp(10), dp(16), dp(10))
-        setOnClickListener { dismissActiveSheet() }
-    })
-    btnRow.addView(TextView(this).apply {
-        text = positiveLabel
-        textSize = 14.5f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(Color.WHITE)
-        background = rippleRounded(themePalette.accentColor, 11)
-        setPadding(dp(20), dp(10), dp(20), dp(10))
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) }
-        setOnClickListener { submit() }
-    })
-    box.addView(btnRow)
+    box.addView(dialogButtonRow(listOf(
+        dialogButton(negativeLabel, DialogButtonStyle.SECONDARY) { dismissActiveSheet() },
+        dialogButton(positiveLabel, DialogButtonStyle.PRIMARY) { submit() }
+    )))
     showCenterPopup(box)
     showKeyboard(input)
 }
@@ -159,22 +131,14 @@ internal fun MainActivity.showFolderConfigDialog(
     }
 
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    box.addView(TextView(this).apply {
-        text = title
-        textSize = 17f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(textMain)
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, 0, 0, dp(14))
-    })
+    box.addView(dialogTitle(title))
     box.addView(input)
 
     // Horizontal row of circular color swatches with a checkmark on the active one.
     val swatchRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(14), 0, 0)
+        setPadding(0, dp(6), 0, 0)
     }
     val swatchChecks = mutableListOf<Pair<Int, TextView>>()
     fun updateSwatches() {
@@ -186,24 +150,23 @@ internal fun MainActivity.showFolderConfigDialog(
         val isDarkText = Color.luminance(color) > 0.24f
         val checkView = TextView(this).apply {
             text = if (color == selectedColor) "✓" else ""
-            textSize = 14f
+            textSize = TextSize.BODY
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (isDarkText) Color.rgb(0x1B, 0x1D, 0x24) else Color.WHITE)
             gravity = Gravity.CENTER
         }
+        checkView.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
         val swatch = FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(color)
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-                if (idx > 0) leftMargin = dp(8)
-            }
+            contentDescription = "色 ${idx + 1}"
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(TOUCH_TARGET_DP))
             setOnClickListener {
                 selectedColor = color
                 updateSwatches()
             }
-            addView(checkView, FrameLayout.LayoutParams(-1, -1))
+            addView(checkView, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
         }
         swatchChecks += color to checkView
         swatchRow.addView(swatch)
@@ -214,47 +177,19 @@ internal fun MainActivity.showFolderConfigDialog(
     }
     box.addView(swatchScroll)
 
-    val btnRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(18), 0, 0)
-    }
-    if (onDelete != null) {
-        btnRow.addView(TextView(this).apply {
-            text = "削除"
-            textSize = 14.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0xFF, 0x6B, 0x73))
-            background = rounded(Color.argb(0x28, 0xD9, 0x43, 0x4E), 11)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
+    val padding = if (onDelete != null) 14 else 18
+    box.addView(dialogButtonRow(
+        buttons = listOf(
+            dialogButton(negativeLabel, DialogButtonStyle.SECONDARY, padding) { dismissActiveSheet() },
+            dialogButton(positiveLabel, DialogButtonStyle.PRIMARY, padding) { submit() }
+        ),
+        leading = onDelete?.let { delete ->
+            dialogButton("削除", DialogButtonStyle.DANGER_TEXT, padding) {
                 dismissActiveSheet()
-                onDelete()
+                delete()
             }
-        })
-    }
-    btnRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-    val cancelPadH = if (onDelete != null) dp(12) else dp(16)
-    val positivePadH = if (onDelete != null) dp(16) else dp(20)
-    btnRow.addView(TextView(this).apply {
-        text = negativeLabel
-        textSize = 14.5f
-        setTextColor(muted)
-        background = rounded(ThemePaletteFactory.withAlpha(themePalette.tileBg, 0x58), 11)
-        setPadding(cancelPadH, dp(10), cancelPadH, dp(10))
-        setOnClickListener { dismissActiveSheet() }
-    })
-    btnRow.addView(TextView(this).apply {
-        text = positiveLabel
-        textSize = 14.5f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(Color.WHITE)
-        background = rounded(themePalette.accentColor, 11)
-        setPadding(positivePadH, dp(10), positivePadH, dp(10))
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
-        setOnClickListener { submit() }
-    })
-    box.addView(btnRow)
+        }
+    ))
     showCenterPopup(box)
     showKeyboard(input)
 }
@@ -276,59 +211,30 @@ internal fun MainActivity.showDarkDialog(
 ) {
     var settled = false
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    box.addView(TextView(this).apply {
-        text = title
-        textSize = 17f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(textMain)
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, 0, 0, dp(14))
-    })
+    box.addView(dialogTitle(title))
     box.addView(body)
-    if (positiveLabel != null || negativeLabel != null) {
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(18), 0, 0)
-        }
-        if (negativeLabel != null) {
-            btnRow.addView(TextView(this).apply {
-                text = negativeLabel
-                textSize = 14.5f
-                setTextColor(muted)
-                setPadding(dp(16), dp(10), dp(16), dp(10))
-                setOnClickListener {
-                    if (settled) return@setOnClickListener
-                    settled = true
-                    onNegative?.invoke()
+    val buttons = listOfNotNull(
+        negativeLabel?.let { label ->
+            dialogButton(label, DialogButtonStyle.SECONDARY) {
+                if (settled) return@dialogButton
+                settled = true
+                onNegative?.invoke()
+                dismissActiveSheet()
+            }
+        },
+        positiveLabel?.let { label ->
+            dialogButton(label, if (danger) DialogButtonStyle.DANGER else DialogButtonStyle.PRIMARY) {
+                if (settled) return@dialogButton
+                settled = true
+                val currentOverlay = activeSheetOverlay
+                onPositive?.invoke()
+                if (activeSheetOverlay === currentOverlay) {
                     dismissActiveSheet()
                 }
-            })
+            }
         }
-        if (positiveLabel != null) {
-            val bgCol = if (danger) Color.rgb(0xD9, 0x43, 0x4E) else themePalette.accentColor
-            btnRow.addView(TextView(this).apply {
-                text = positiveLabel
-                textSize = 14.5f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-                background = rounded(bgCol, 11)
-                setPadding(dp(18), dp(10), dp(18), dp(10))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) }
-                setOnClickListener {
-                    if (settled) return@setOnClickListener
-                    settled = true
-                    val currentOverlay = activeSheetOverlay
-                    onPositive?.invoke()
-                    if (activeSheetOverlay === currentOverlay) {
-                        dismissActiveSheet()
-                    }
-                }
-            })
-        }
-        box.addView(btnRow)
-    }
+    )
+    if (buttons.isNotEmpty()) box.addView(dialogButtonRow(buttons))
     showBottomSheet(box) {
         if (!settled) {
             settled = true
@@ -341,7 +247,7 @@ internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>,
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     box.addView(TextView(this).apply {
         text = title
-        textSize = 15f
+        textSize = TextSize.ITEM
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(muted)
         maxLines = 1
@@ -366,8 +272,8 @@ internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>,
         }
         group.addView(TextView(this).apply {
             text = label
-            textSize = 15.5f
-            setTextColor(if (isDanger) Color.rgb(0xFF, 0x6B, 0x73) else textMain)
+            textSize = TextSize.ITEM
+            setTextColor(if (isDanger) themePalette.dangerText else textMain)
             background = rippleBorderless(12)
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
@@ -386,7 +292,7 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         setSelection(initial.length)
         hint = hintText
         isSingleLine = true
-        textSize = 15f
+        textSize = TextSize.ITEM
         setTextColor(textMain)
         setHintTextColor(muted)
         background = rounded(themePalette.tileBg, 11)

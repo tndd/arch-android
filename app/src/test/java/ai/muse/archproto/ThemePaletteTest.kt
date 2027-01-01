@@ -113,4 +113,22 @@ class ThemePaletteTest {
             )
         }
     }
+
+    @Test
+    fun badgesAndDangerText_areReadableInBothThemes() {
+        val tints = spaceColors + listOf(0xFF2EC4B6, 0xFFE09F3E, 0xFFE85D3F, 0xFF8B7CFF).map { it.toInt() }
+        for (light in listOf(true, false)) for (c in spaceColors) {
+            val p = ThemePaletteFactory.fromSpaceColor(c, light)
+            for (tint in tints) {
+                val badge = ThemePaletteFactory.badgeColors(p.commandBarCard, tint, light)
+                assertTrue(
+                    "badge ${Integer.toHexString(tint)} light=$light",
+                    ThemePaletteFactory.contrastRatio(badge.text, badge.background) >= 4.5
+                )
+            }
+            assertTrue("danger light=$light", ThemePaletteFactory.contrastRatio(p.dangerText, p.sheetBg) >= 4.5)
+            // オフのスイッチは地と見分けられ、白いつまみも見える。
+            assertTrue("track light=$light", ThemePaletteFactory.contrastRatio(0xFFFFFFFF.toInt(), p.switchOffTrack) >= 3.0)
+        }
+    }
 }

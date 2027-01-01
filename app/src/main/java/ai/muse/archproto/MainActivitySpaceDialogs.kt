@@ -57,11 +57,7 @@ internal fun MainActivity.showSpaceManageMenu() {
 
 internal fun MainActivity.confirmDeleteCurrentSpace(target: SpaceData) {
     if (state.spaces.size <= 1) return
-    val msg = TextView(this).apply {
-        text = "「${target.name}」と中のタブを削除しますか？"
-        textSize = 14.5f
-        setTextColor(muted)
-    }
+    val msg = dialogMessage("「${target.name}」と中のタブを削除しますか？")
     showDarkDialog("スペースを削除", msg, positiveLabel = "削除", danger = true) {
         state.deleteCurrentSpace(target)?.let { next ->
             target.tabs.forEach { destroyTabWebView(it.id) }

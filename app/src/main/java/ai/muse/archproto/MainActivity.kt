@@ -469,7 +469,7 @@ class MainActivity : Activity() {
         pageStopPill = TextView(this).apply {
             text = "✕ 停止"
             contentDescription = "読み込みを停止"
-            textSize = 11.5f
+            textSize = TextSize.SMALL
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(textMain)
             background = rippleRounded(

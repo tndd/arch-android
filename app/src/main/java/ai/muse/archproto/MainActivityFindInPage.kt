@@ -48,7 +48,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 
         findInput = EditText(activity).apply {
             hint = "ページ内を検索..."
-            textSize = 14.5f
+            textSize = TextSize.BODY
             setTextColor(activity.textMain)
             setHintTextColor(activity.muted)
             isSingleLine = true
@@ -79,7 +79,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
 
         findCountText = TextView(activity).apply {
             text = ""
-            textSize = 12f
+            textSize = TextSize.SMALL
             setTextColor(activity.muted)
             setPadding(activity.dp(4), 0, activity.dp(4), 0)
         }
@@ -88,7 +88,7 @@ internal class FindInPageController(private val activity: MainActivity) : Overla
         fun actionBtn(label: String, desc: String, onClick: () -> Unit): TextView = TextView(activity).apply {
             text = label
             contentDescription = desc
-            textSize = 13f
+            textSize = TextSize.LABEL
             setTextColor(activity.textMain)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(activity.dp(34), activity.dp(34))
