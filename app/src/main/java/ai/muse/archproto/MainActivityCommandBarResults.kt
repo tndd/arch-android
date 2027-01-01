@@ -358,7 +358,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
                 if (domain != null) {
                     state.toggleDomainDesktopMode(curUrl)
                 } else {
-                    state.desktopMode = !state.desktopMode
+                    state.setDefaultDesktopMode(!state.desktopMode)
                 }
                 saveState()
                 applyDesktopMode()
