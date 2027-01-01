@@ -241,7 +241,18 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
-    spaceContentBox.addView(spaceHeaderBox)
+    // 空のストックは高さがないため、ドラッグ中だけ見出しの位置に受け皿を重ねる。
+    // 行を増やさないので、下の一覧の位置はドラッグ開始の前後でずれない。
+    stockDropTray = TextView(this).apply {
+        text = "ここに離してストックへ"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        visibility = View.INVISIBLE
+    }
+    spaceContentBox.addView(FrameLayout(this).apply {
+        addView(spaceHeaderBox, FrameLayout.LayoutParams(-1, -2))
+        addView(stockDropTray, FrameLayout.LayoutParams(-1, -1))
+    })
 
     // Pinned rows (rebuilt from state)
     pinnedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

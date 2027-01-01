@@ -42,7 +42,40 @@ private fun MainActivity.folderInsertTargetAt(rawX: Float, adjY: Float): Pair<Fo
     return null
 }
 
+internal fun MainActivity.showStockDropTrayIfEmpty() {
+    if (!uiReady || space.tabs.any { it.pinned } || space.folders.any { it.pinned }) return
+    styleStockDropTray(hovered = false)
+    stockDropTray.visibility = View.VISIBLE
+    spaceHeaderBox.alpha = 0f
+}
+
+internal fun MainActivity.hideStockDropTray() {
+    if (!uiReady) return
+    stockDropTray.visibility = View.INVISIBLE
+    spaceHeaderBox.alpha = 1f
+}
+
+internal fun MainActivity.styleStockDropTray(hovered: Boolean) {
+    val palette = themePalette
+    stockDropTray.setTextColor(if (hovered) textMain else muted)
+    stockDropTray.background = rounded(
+        if (hovered) palette.tileSelectedBg else palette.tileBg,
+        10,
+        palette.accentColor,
+        if (hovered) 2 else 1
+    )
+}
+
+/** 受け皿の判定範囲。見出しの上端から区切り線まで(画面座標)。表示していなければ null。 */
+private fun MainActivity.stockDropTrayRect(): Rect? {
+    if (!uiReady || stockDropTray.visibility != View.VISIBLE) return null
+    val r = screenRect(spaceHeaderBox)
+    r.bottom = screenRect(sidebarDividerLine).top
+    return r
+}
+
 internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
+    stockDropTrayRect()?.let { return it.apply { offset(0, -favExpansionOffsetY()) } }
     if (!uiReady || !pinnedBox.isAttachedToWindow || pinnedBox.visibility != View.VISIBLE) {
         return null
     }
@@ -57,18 +90,20 @@ internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
         Int.MAX_VALUE
     }
     var bottom = r.bottom
-    if (drag.shelfSlotRects.isEmpty()) {
-        bottom = if (!drag.shelfHasFolders) {
-            minOf(top + tabRowH, maxBottom)
-        } else {
-            // Give a small escape strip below pinned folders so a pinned-folder tab
-            // can be pulled out into unfiled Stock without dropping straight into Flow.
-            minOf(top + dp(24), maxBottom)
-        }
+    if (drag.shelfSlotRects.isEmpty() && drag.shelfHasFolders) {
+        // Give a small escape strip below pinned folders so a pinned-folder tab
+        // can be pulled out into unfiled Stock without dropping straight into Flow.
+        bottom = minOf(top + dp(24), maxBottom)
     }
     if (bottom <= top) return null
     return Rect(r.left, top, r.right, bottom)
 }
+
+/** フォルダのドラッグで使うストック全体の範囲(画面座標)。空なら受け皿の範囲。 */
+internal fun MainActivity.shelfFolderDropRect(): Rect? = stockDropTrayRect()
+    ?: if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
+        screenRect(pinnedBox)
+    } else null
 
 private fun MainActivity.shelfInsertIndexAt(rawX: Float, adjY: Float): Int? {
     val r = shelfUnfiledDropRect() ?: return null
@@ -136,11 +171,7 @@ private fun MainActivity.folderSectionInsertIndexAt(
 
 internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
     if (drag.dragFolder != null) {
-        val shelfRect = if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
-            screenRect(pinnedBox).apply {
-                if (height() == 0) bottom = top + tabRowH
-            }
-        } else null
+        val shelfRect = shelfFolderDropRect()
         val flowRect = if (uiReady && tabScrollWrap.isAttachedToWindow) {
             screenRect(tabScrollWrap)
         } else null
