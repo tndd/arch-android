@@ -172,7 +172,7 @@ private fun MainActivity.folderSectionInsertIndexAt(
     return blocks.size
 }
 
-internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
+internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float, adjY: Float) {
     if (drag.dragFolder != null) {
         val shelfRect = shelfFolderDropRect()
         val flowRect = if (uiReady && tabRecycler.isAttachedToWindow) {
@@ -219,7 +219,6 @@ internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) 
         applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
     }
 
-    val adjY = rawY - favExpansionOffsetY()
     val folderHit = if (nextFav == null && drag.dragTab != null) {
         folderInsertTargetAt(rawX, adjY)
     } else null

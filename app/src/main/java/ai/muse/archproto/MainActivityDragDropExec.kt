@@ -7,7 +7,12 @@ import kotlin.math.abs
 // ---- Drop execution for tabs, folders & favorite tiles ---------------------
 
 internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, startRawY: Float) {
-    val zone = zoneAt(rawX, rawY)
+    if (!tabRecycler.containsPointer(rawX, rawY)) {
+        cancelDrag()
+        return
+    }
+    dragMove(rawX, rawY)
+    val zone = drag.dragZone
     val tab = drag.dragTab
     val fav = drag.dragFav
     val folder = drag.dragFolder

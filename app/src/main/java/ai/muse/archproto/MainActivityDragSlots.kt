@@ -188,7 +188,7 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
     var from: Int? = null
-    if (uiReady) {
+    if (uiReady && favBox.isAttachedToWindow) {
         for (i in 0 until favBox.childCount) {
             val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
             for (j in 0 until rowBox.childCount) {
