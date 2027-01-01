@@ -238,7 +238,7 @@ internal fun MainActivity.updatePageProgress(progress: Int) {
     val p = progress.coerceIn(0, 100)
     val loading = p in 1..99 && !commandBarVisible
     activePageLoading = loading
-    addressReloadStopBtn.text = if (loading) "✕" else "↻"
+    addressReloadStopBtn.stopping = loading
     addressReloadStopBtn.contentDescription = if (loading) "読み込みを停止" else "再読み込み"
     pageProgressBar.animate().cancel()
     if (p < 100) {
