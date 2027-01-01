@@ -40,16 +40,11 @@ import org.junit.Test
  *
  * Waiting is always "poll until the state/screen says so", never a
  * fixed sleep long enough to hope. Every test starts from the seed
- * state, arranged from OUTSIDE the app: the CI driver runs each test
- * method as its own `am instrument` invocation and issues
- * `pm clear` on the app package between runs, while no test process
- * is alive. The clear cannot be done from inside a test — the
- * instrumentation runs in the app's own process, so clearing our own
- * package force-stops the test itself ("Process crashed"). The
- * AndroidX Test Orchestrator was tried for the same job and, under
- * this AGP/UTP combination, never got as far as listing the tests
- * (its services APK was never installed and its shell executor
- * aborted), so the driver-level split is the mechanism that works.
+ * state: resetAppState() (@Before) closes the screens the previous test
+ * left and removes the saved state, so the order of tests does not matter.
+ * The CI driver additionally runs each test method as its own
+ * `am instrument` invocation with `pm clear` in between, which also
+ * resets what the helper does not touch (WebView data, permissions).
  *
  * What this layer proves: each gesture is accepted, moves what it
  * should, and lands the state where the spec says. What it cannot
@@ -110,9 +105,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
     // ---- Launch / sidebar plumbing -----------------------------------------
 
     private fun resetAndLaunch() {
-        // No data clearing here: the CI driver cleared the app's data
-        // (pm clear) before this test's instrument run started, so
-        // the launch below is a genuine first launch onto the seed.
+        // No data clearing here: resetAppState() (@Before) removed the saved
+        // state, so the launch below is a first launch onto the seed.
         val ctx = instrumentation.targetContext
         val intent = ctx.packageManager.getLaunchIntentForPackage(PKG)!!
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
