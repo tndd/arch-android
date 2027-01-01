@@ -45,7 +45,14 @@ class DataSafetyRegressionTest : UiJourneyTestBase() {
                     "style=\"position:fixed;inset:0\">download</a>'", null
             )
         }
-        SystemClock.sleep(500)
+        // 固定時間の待ちでは低速な端末で描画が間に合わないため、書き換えた内容が描画されるまで待つ。
+        val drawn = java.util.concurrent.CountDownLatch(1)
+        main {
+            source.postVisualStateCallback(0, object : android.webkit.WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = drawn.countDown()
+            })
+        }
+        assertTrue("書き換えたページの描画", drawn.await(15, java.util.concurrent.TimeUnit.SECONDS))
         // 新しいウィンドウは利用者の操作がないと開かない。
         val center = main {
             val xy = IntArray(2)
