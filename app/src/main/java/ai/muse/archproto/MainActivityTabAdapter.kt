@@ -198,15 +198,9 @@ internal fun MainActivity.createFolderRowView(): LinearLayout {
         saveState()
         rebuildTabList()
     }
-    row.setOnLongClickListener {
-        val f = (row.tag as? FolderRowHolder)?.folder ?: return@setOnLongClickListener false
-        showFolderMenu(f)
-        true
-    }
     installFolderDrag(
         row,
-        resolveFolder = { (row.tag as? FolderRowHolder)?.folder },
-        claimParentOnDown = true
+        resolveFolder = { (row.tag as? FolderRowHolder)?.folder }
     )
     return row
 }
@@ -356,8 +350,7 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         },
         onPin = { holder()?.tab?.let { togglePin(it, wrap) } },
         onFav = { holder()?.tab?.let { toggleFavorite(it, wrap) } },
-        resolveTab = { holder()?.tab },
-        claimParentOnDown = true
+        resolveTab = { holder()?.tab }
     )
     // Left-edge colored vertical bar shown when this tab is inside an expanded folder.
     wrap.addView(View(this).apply {

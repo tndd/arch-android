@@ -149,11 +149,7 @@ private fun MainActivity.createPinnedFolderRowView(folder: FolderData): LinearLa
         saveState()
         refreshSidebarDynamic()
     }
-    row.setOnLongClickListener {
-        showFolderMenu(folder)
-        true
-    }
-    installFolderDrag(row, resolveFolder = { folder }, claimParentOnDown = false)
+    installFolderDrag(row, resolveFolder = { folder })
     return row
 }
 
@@ -282,8 +278,7 @@ private fun MainActivity.tabRow(
         },
         onPin = { togglePin(tab, wrap) },
         onFav = { toggleFavorite(tab, wrap) },
-        resolveTab = { tab },
-        claimParentOnDown = false
+        resolveTab = { tab }
     )
     wrap.tag = tab
     if (folderColor != null) {

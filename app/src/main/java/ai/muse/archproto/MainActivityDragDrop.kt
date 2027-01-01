@@ -90,6 +90,25 @@ internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
     return (1f - dist / dpF(40)).coerceIn(0f, 1f)
 }
 
+// ---- Long press to pick up ---------------------------------------------------
+
+/**
+ * 長押しが成立した行やタイルを「持ち上げた」状態にする。長押しの前の指は親のスクロールへ渡り、
+ * 成立後は親に奪わせず、そのまま動かすとドラッグになる。
+ */
+internal fun MainActivity.liftForDrag(view: View) {
+    hapticTick(view)
+    view.parent?.requestDisallowInterceptTouchEvent(true)
+    view.animate().scaleX(LIFT_SCALE).scaleY(LIFT_SCALE).setDuration(90).start()
+}
+
+internal fun settleLifted(view: View) {
+    if (view.scaleX == 1f && view.scaleY == 1f) return
+    view.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
+}
+
+private const val LIFT_SCALE = 1.03f
+
 // ---- Drag lifecycle: Tabs --------------------------------------------------
 
 internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float, downRawY: Float) {
@@ -97,7 +116,6 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     val swipeArea = face.parent as? View ?: return
     val wrap = swipeArea.parent as? View ?: swipeArea
     drag.ghostDragActive = true
-    hapticTick(wrap)
     wrap.parent?.requestDisallowInterceptTouchEvent(true)
     wrap.scaleX = 1f; wrap.scaleY = 1f
     val rootLoc = IntArray(2)
@@ -155,7 +173,6 @@ private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
 
 internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRawX: Float, downRawY: Float) {
     drag.ghostDragActive = true
-    hapticTick(row)
     row.parent?.requestDisallowInterceptTouchEvent(true)
     val rootLoc = IntArray(2)
     root.getLocationOnScreen(rootLoc)
@@ -200,53 +217,84 @@ private fun MainActivity.buildFolderZones(): List<DropZone> {
     return zones
 }
 
-internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> FolderData?, claimParentOnDown: Boolean) {
+internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> FolderData?) {
     var downRawX = 0f
     var downRawY = 0f
+    var touching = false
+    var armed = false
     var dragging = false
+
+    row.setOnLongClickListener {
+        val folder = resolveFolder() ?: return@setOnLongClickListener false
+        if (activeSheetOverlay != null || dragInProgress) return@setOnLongClickListener false
+        if (touching) {
+            armed = true
+            liftForDrag(row)
+        } else {
+            // アクセシビリティ操作の長押しには指の移動が続かないため、すぐメニューを出す。
+            showFolderMenu(folder)
+        }
+        true
+    }
 
     row.setOnTouchListener { v, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX
                 downRawY = ev.rawY
+                touching = true
+                armed = false
                 dragging = false
-                if (claimParentOnDown) {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
                 false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
-                val dx = ev.rawX - downRawX
-                val dy = ev.rawY - downRawY
+                val moved = abs(ev.rawX - downRawX) > dpF(6) || abs(ev.rawY - downRawY) > dpF(6)
                 when {
                     dragging -> {
                         dragMove(ev.rawX, ev.rawY)
                         true
                     }
-                    abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                    armed && moved -> {
                         val folder = resolveFolder() ?: return@setOnTouchListener false
                         dragging = true
-                        v.cancelLongPress()
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        armed = false
+                        v.isPressed = false
+                        v.animate().cancel()
+                        v.scaleX = 1f; v.scaleY = 1f
                         beginFolderDrag(v, folder, downRawX, downRawY)
                         dragMove(ev.rawX, ev.rawY)
                         true
                     }
-                    else -> false
+                    else -> {
+                        if (moved) v.cancelLongPress()
+                        false
+                    }
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (dragging) {
-                    dragging = false
-                    endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                    true
-                } else false
+                touching = false
+                when {
+                    dragging -> {
+                        dragging = false
+                        endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                        true
+                    }
+                    armed -> {
+                        armed = false
+                        settleLifted(v)
+                        resolveFolder()?.let { showFolderMenu(it) }
+                        false
+                    }
+                    else -> false
+                }
             }
             MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                armed = false
+                settleLifted(v)
                 if (dragging) {
                     dragging = false
                     cancelDrag()
@@ -262,7 +310,6 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
 
 private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: Float, downRawY: Float) {
     drag.ghostDragActive = true
-    hapticTick(tile)
     tile.parent?.requestDisallowInterceptTouchEvent(true)
     tile.scaleX = 1f; tile.scaleY = 1f
     val rootLoc = IntArray(2)
@@ -317,67 +364,63 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
     var downRawY = 0f
     var armed = false
     var dragging = false
-    var dragFromPress = false
+
+    tile.setOnLongClickListener {
+        if (activeSheetOverlay != null || dragInProgress) return@setOnLongClickListener false
+        armed = true
+        liftForDrag(tile)
+        true
+    }
 
     tile.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
-                armed = false; dragging = false; dragFromPress = false
+                armed = false; dragging = false
                 false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
-                val dx = ev.rawX - downRawX
-                val dy = ev.rawY - downRawY
+                val moved = abs(ev.rawX - downRawX) > dpF(6) || abs(ev.rawY - downRawY) > dpF(6)
                 when {
                     dragging -> {
                         dragMove(ev.rawX, ev.rawY)
                         true
                     }
-                    abs(dx) > dpF(6) || abs(dy) > dpF(6) -> {
+                    armed && moved -> {
                         dragging = true
-                        dragFromPress = armed
-                        tile.cancelLongPress()
+                        armed = false
+                        tile.isPressed = false
+                        tile.animate().cancel()
+                        tile.scaleX = 1f; tile.scaleY = 1f
                         beginFavDrag(tile, fav, downRawX, downRawY)
                         dragMove(ev.rawX, ev.rawY)
                         true
                     }
-                    else -> false
+                    else -> {
+                        if (moved) tile.cancelLongPress()
+                        false
+                    }
                 }
             }
             MotionEvent.ACTION_UP -> {
-                when {
-                    dragging -> {
-                        dragging = false; armed = false
-                        val movedFar = abs(ev.rawX - downRawX) > dpF(12) ||
-                            abs(ev.rawY - downRawY) > dpF(12)
-                        if (!dragFromPress && !movedFar &&
-                            zoneAt(ev.rawX, ev.rawY) == null
-                        ) {
-                            cancelDrag()
-                        } else {
-                            endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
-                        }
-                        true
-                    }
-                    armed -> {
-                        armed = false
-                        tile.scaleX = 1f; tile.scaleY = 1f
-                        true
-                    }
-                    else -> false
-                }
+                armed = false
+                settleLifted(tile)
+                if (dragging) {
+                    dragging = false
+                    endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
+                    true
+                } else false
             }
             MotionEvent.ACTION_CANCEL -> {
-                tile.scaleX = 1f; tile.scaleY = 1f
+                armed = false
+                settleLifted(tile)
                 if (dragging) {
                     dragging = false
                     cancelDrag()
                 }
-                armed = false
                 false
             }
             else -> false

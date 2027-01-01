@@ -38,7 +38,7 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
   - Quickly jump to open tabs grouped by Space, enter URLs, or browse search suggestions
   - Swipe left-to-right on the command bar to smoothly return to the previous tab
 - **Intuitive Drag-and-Drop & Swipe Actions**
-  - Reorder tabs smoothly with `RecyclerView` + `ItemTouchHelper`
+  - Long-press a tab, folder, or favorite, then move it to reorder; moving right away scrolls the list. Release a long-pressed folder without moving to edit it
   - Drag items between the tab list, Favorites grid, and Stock shelf
   - Swipe rows to pin, rename, or archive tabs
 - **History Navigation**
