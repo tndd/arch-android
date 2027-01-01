@@ -298,6 +298,12 @@ internal class WebViewPoolManager(
             syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
             syncDocumentStartDarkScript(tabId, this)
             syncDocumentStartAdScript(tabId, this)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(this, PageSwipeClaim.SCRIPT, setOf("*"))
+                } catch (_: Exception) {
+                }
+            }
             setDownloadListener { url, ua, cd, mime, _ ->
                 handleDownload(this, ownerOf(this) ?: tabId, url, ua, cd, mime)
             }
@@ -409,6 +415,8 @@ internal class WebViewPoolManager(
             if (AdBlocker.isYouTubeHost(host)) view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
             if (AdBlocker.isGoogleHost(host)) view.evaluateJavascript(AdBlocker.googleSearchAdHideScript, null)
         }
+        // 読み込み開始時の注入に対応しない WebView 向け。二重には登録されない。
+        view.evaluateJavascript(PageSwipeClaim.SCRIPT, null)
         if (activity.state.backgroundPlayback) {
             val tabId = ownerOf(view)
             val token = tabId?.let { mediaBridgeTokens[it] } ?: ""

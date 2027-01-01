@@ -40,6 +40,7 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
 - **Intuitive Drag-and-Drop & Swipe Actions**
   - Long-press a tab, folder, or favorite, then move it to reorder; moving right away scrolls the list. Release a long-pressed folder without moving to edit it
   - Drag items between the tab list, Favorites grid, and Stock shelf
+  - Where a page uses horizontal swipes (image viewers, carousels), the page wins; swipes that start at a screen edge always control the app
   - Swipe rows to pin, rename, or archive tabs
 - **History Navigation**
   - Swipe the address pill to open and close the history view
