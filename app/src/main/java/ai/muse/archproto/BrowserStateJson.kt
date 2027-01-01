@@ -23,6 +23,7 @@ internal fun serializeBrowserState(
     root.put("appThemeMode", state.appThemeMode)
     root.put("backgroundPlayback", state.backgroundPlayback)
     root.put("rightEdgeForwardGesture", state.rightEdgeForwardGesture)
+    root.put("twoPaneSidebar", state.twoPaneSidebar)
     root.put("autoCloseHours", state.autoCloseHours)
     root.put("startupNewTabMinutes", state.startupNewTabMinutes)
     root.put("lastPausedAt", state.lastPausedAt)
@@ -359,6 +360,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             sitePermissions = sitePermissions,
             searchEngine = root.optString("searchEngine", "google"),
             desktopMode = defaultDesktop,
+            twoPaneSidebar = root.optBoolean("twoPaneSidebar", false),
             favorites = favorites,
             history = history,
             archive = archive,

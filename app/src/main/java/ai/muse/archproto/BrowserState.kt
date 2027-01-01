@@ -189,6 +189,7 @@ class BrowserState(
     val sitePermissions: MutableMap<String, MutableMap<String, Boolean>> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
+    var twoPaneSidebar: Boolean = false,
     val favorites: MutableList<FavoriteData> = mutableListOf(),
     val history: MutableList<HistoryEntry> = mutableListOf(),
     val archive: MutableList<ArchiveEntry> = mutableListOf(),

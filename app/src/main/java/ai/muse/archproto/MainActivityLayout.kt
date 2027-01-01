@@ -296,16 +296,17 @@ internal fun MainActivity.toggleTwoPaneSidebar() {
     }
     applyTwoPaneLayout()
     hapticTick(sidebarPinBtn)
+    saveState()
     refreshSidebarDynamic()
 }
 
 internal fun MainActivity.applyTwoPaneLayout() {
     if (!uiReady || isInPictureInPictureMode) return
     val eligible = canUseTwoPane()
-    if (!eligible && sidebarPinnedTwoPane) {
-        sidebarPinnedTwoPane = false
-    }
     val active = isTwoPaneActive
+    // 折りたたんで狭くなったときは、開きっぱなしのサイドバーでページを隠さない。
+    if (twoPaneApplied && !eligible) sidebarOpen = false
+    twoPaneApplied = active
     sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
     sidebarPinBtn.background = if (active) {
         rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)

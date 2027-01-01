@@ -191,7 +191,12 @@ class MainActivity : Activity() {
     internal val drag = DragDropState()
     internal var sidebarWidth = 0
     internal var sidebarOpen = false
-    internal var sidebarPinnedTwoPane = false
+    /** 2ペイン固定の希望。画面が狭い間は [isTwoPaneActive] が false になるだけで、希望は残す。 */
+    internal var sidebarPinnedTwoPane: Boolean
+        get() = isStateInitialized() && state.twoPaneSidebar
+        set(value) { state.twoPaneSidebar = value }
+    /** 直前の配置が2ペインだったか。折りたたんだ瞬間の検出に使う。 */
+    internal var twoPaneApplied = false
     internal var sidebarDirty = false
     internal fun canUseTwoPane(): Boolean =
         resources.displayMetrics.widthPixels >= dp(TWO_PANE_MIN_WIDTH_DP)

@@ -115,7 +115,7 @@ class BrowserStateTest {
             startupNewTabMinutes = 60, lastPausedAt = 1_700_000_123_456L,
             textZoom = 120, domainTextZooms = mutableMapOf("research.example" to 140),
             domainDesktopModes = mutableMapOf("personal.example" to false),
-            searchEngine = "kagi", desktopMode = true,
+            searchEngine = "kagi", desktopMode = true, twoPaneSidebar = true,
             favorites = mutableListOf(
                 FavoriteData("Library", "https://library.example/", 902L,
                     "https://library.example/entry/7", "Entry 7"),
@@ -179,6 +179,7 @@ class BrowserStateTest {
         assertEquals(mapOf("personal.example" to false), restored.domainDesktopModes)
         assertEquals("kagi", restored.searchEngine)
         assertTrue(restored.desktopMode)
+        assertTrue(restored.twoPaneSidebar)
         assertEquals(10L, restored.currentSpaceId)
         assertEquals(302L, restored.currentSpace().activeTab()?.id)
         assertEquals(902L, restored.activeFavoriteTabId)
