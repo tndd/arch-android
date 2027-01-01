@@ -176,9 +176,10 @@ class MainActivity : Activity() {
     internal val activeSheetOverlay: FrameLayout?
         get() = sheetPresenter?.overlay
     internal var webErrorOverlay: View? = null
-    internal var lastTopInset = 0
-    internal var lastBottomInset = 0
-    internal var lastImeInset = 0
+    internal var insets = ScreenInsets()
+    internal val lastTopInset: Int get() = insets.top
+    internal val lastBottomInset: Int get() = insets.bottom
+    internal val lastImeInset: Int get() = insets.ime
     internal var openSwipeView: View? = null
 
     // Arc-style Command Bar controller (shown for arch://newtab tabs)
@@ -749,7 +750,7 @@ class MainActivity : Activity() {
             pageProgressBar.visibility = View.GONE
             topBarBackdrop.visibility = View.GONE
             bottomBarBackdrop.visibility = View.GONE
-            webContainer.setPadding(0, 0, 0, 0)
+            applyPageInsets()
             webViewManager.onPipModeChanged(
                 isInPip = true,
                 isChangingConfigurations = isChangingConfigurations,
@@ -766,7 +767,7 @@ class MainActivity : Activity() {
             pageProgressBar.visibility = View.VISIBLE
             topBarBackdrop.visibility = View.VISIBLE
             bottomBarBackdrop.visibility = View.VISIBLE
-            webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            applyPageInsets()
             syncSystemBarAppearance(animate = false)
             webView.requestLayout()
             applyTwoPaneLayout()

@@ -81,30 +81,11 @@ internal fun MainActivity.setupEdgeToEdge() {
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
     }
     root.setOnApplyWindowInsetsListener { _, insets ->
-        val topInset: Int
-        val bottomInset: Int
-        val imeInset: Int
-        if (Build.VERSION.SDK_INT >= 30) {
-            val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            val ime = insets.getInsets(WindowInsets.Type.ime())
-            topInset = bars.top
-            bottomInset = bars.bottom
-            imeInset = ime.bottom
-        } else {
-            @Suppress("DEPRECATION")
-            topInset = insets.systemWindowInsetTop
-            @Suppress("DEPRECATION")
-            bottomInset = insets.systemWindowInsetBottom
-            imeInset = 0
-        }
-        lastTopInset = topInset
-        lastBottomInset = bottomInset
-        lastImeInset = imeInset
-        if (isInPictureInPictureMode) {
-            webContainer.setPadding(0, 0, 0, 0)
-        } else {
-            webContainer.setPadding(0, topInset, 0, bottomInset)
-        }
+        val current = ScreenInsets.from(insets)
+        this.insets = current
+        val topInset = current.top
+        val bottomInset = current.bottom
+        applyPageInsets()
         (topBarBackdrop.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.height != topInset) {
                 lp.height = topInset
@@ -124,10 +105,12 @@ internal fun MainActivity.setupEdgeToEdge() {
             }
         }
         sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
-        overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
+        overlayPanels.forEach { it.applyInsets(topInset, bottomInset, current.ime) }
         syncSystemBarAppearance(animate = false)
         insets
     }
+    // キーボードを出したまま、ページ内とアプリの入力欄を行き来した場合も余白を合わせ直す。
+    root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> if (uiReady) applyPageInsets() }
     if (Build.VERSION.SDK_INT >= 30) {
         root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(
             DISPATCH_MODE_CONTINUE_ON_SUBTREE
@@ -136,14 +119,27 @@ internal fun MainActivity.setupEdgeToEdge() {
                 insets: WindowInsets,
                 runningAnimations: MutableList<WindowInsetsAnimation>
             ): WindowInsets {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                val ime = insets.getInsets(WindowInsets.Type.ime())
-                lastImeInset = ime.bottom
-                overlayPanels.forEach { it.applyInsets(bars.top, bars.bottom, ime.bottom) }
+                val current = ScreenInsets.from(insets)
+                this@setupEdgeToEdge.insets = current
+                overlayPanels.forEach { it.applyInsets(current.top, current.bottom, current.ime) }
                 return insets
             }
         })
     }
+}
+
+/** ページと画面全体の余白を [MainActivity.insets] に合わせる唯一の場所。 */
+internal fun MainActivity.applyPageInsets() {
+    if (isInPictureInPictureMode) {
+        root.setPadding(0, 0, 0, 0)
+        webContainer.setPadding(0, 0, 0, 0)
+        return
+    }
+    // 横向きのナビゲーションバーなど、左右の余白は全パネル共通なので root で避ける。
+    root.setPadding(insets.left, 0, insets.right, 0)
+    // ページ内の入力欄を使っているときだけ、キーボードの分だけページを縮める。
+    val typingInPage = isWebViewInitialized() && webView.hasFocus()
+    webContainer.setPadding(0, insets.top, 0, insets.pageBottom(typingInPage))
 }
 
 internal fun MainActivity.probeWebSystemBarColors(target: WebView) {
