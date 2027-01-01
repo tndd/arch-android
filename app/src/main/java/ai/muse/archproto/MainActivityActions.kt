@@ -170,12 +170,20 @@ internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
     }
 }
 
-internal fun MainActivity.showLinkContextMenu(url: String, isImage: Boolean, imageUrl: String? = null) {
+internal fun MainActivity.showLinkContextMenu(
+    sourceTabId: Long,
+    url: String,
+    isImage: Boolean,
+    imageUrl: String? = null
+) {
     hapticTick(webView)
     val display = Uri.parse(url).host?.ifBlank { null } ?: url
     val actions = mutableListOf<Pair<String, () -> Unit>>()
     if (url.startsWith("http://") || url.startsWith("https://")) {
         actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
+        state.folderOfTab(sourceTabId)?.let { folder ->
+            actions += "フォルダで開く" to { addTabWithUrl(url, display, folder.id) }
+        }
         actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
     }
     val dlImage = imageUrl ?: if (isImage) url else null

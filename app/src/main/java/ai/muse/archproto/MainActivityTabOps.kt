@@ -205,8 +205,8 @@ internal fun MainActivity.openStartupNewTab() {
 }
 
 /** A favorite or a history / archive entry opened as a tab (v8). */
-internal fun MainActivity.addTabWithUrl(url: String, title: String) {
-    val tab = state.openTab(url, title)
+internal fun MainActivity.addTabWithUrl(url: String, title: String, folderId: Long? = null) {
+    val tab = state.openTab(url, title, folderId)
     showTabWebView(tab, quietInitialLoad = false)
     saveState()
     refreshSidebarDynamic()
