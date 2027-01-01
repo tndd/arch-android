@@ -163,6 +163,15 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
         open(PAGE_A)
     }
 
+    @Test fun switchingToNewTab_removesLoadErrorScreen() {
+        start()
+        main { activity.webView.loadUrl("https://${OfflineApplication.UNREACHABLE_HOST}/") }
+        awaitCondition("エラー表示") { main { activity.webErrorOverlay != null } }
+        main { activity.addTab() }
+        awaitCondition("検索画面") { main { activity.commandBarOverlay.isShown } }
+        main { assertNull("新規タブにエラー画面を残さない", activity.webErrorOverlay) }
+    }
+
     @Test fun intentFallback_opensInSourceTab() {
         start()
         val source = main { activity.webView }
