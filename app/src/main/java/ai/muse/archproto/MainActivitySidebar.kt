@@ -2,6 +2,7 @@ package ai.muse.archproto
 
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.TextUtils
@@ -321,6 +322,10 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         clipChildren = false
         addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
+        // 行の横の動きは切らずに、上下の見出しや下部のアイコンへのはみ出しだけを切る。
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.clipBounds = Rect(-v.width, 0, v.width * 2, v.height)
+        }
     }
     spaceContentBox.addView(tabScrollWrap)
     bar.addView(spaceContentBox)
