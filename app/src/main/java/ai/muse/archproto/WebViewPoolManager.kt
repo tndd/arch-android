@@ -41,7 +41,8 @@ internal class WebViewPoolManager(
     /** 別ウィンドウで開いたタブから、開いた元のタブへの対応。 */
     val popupOpeners = mutableMapOf<Long, Long>()
     private val suppressHistoryTabs = mutableSetOf<Long>()
-    private val loadingTabIds = mutableSetOf<Long>()
+    /** 読み込み中のタブと進捗（0〜99）。読み込み中でないタブは持たない。 */
+    private val loadProgress = mutableMapOf<Long, Int>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val darkDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val ytAdDocStartScripts = mutableMapOf<Long, ScriptHandler>()
@@ -199,14 +200,18 @@ internal class WebViewPoolManager(
         view.loadUrl(url)
     }
 
-    fun isTabLoading(tabId: Long): Boolean = tabId in loadingTabIds
+    fun isTabLoading(tabId: Long): Boolean = tabId in loadProgress
 
     internal fun setTabLoading(tabId: Long, loading: Boolean) {
-        val changed = if (loading) loadingTabIds.add(tabId) else loadingTabIds.remove(tabId)
-        if (!changed) return
-        // サイドバー操作・ドラッグ・スワイプ中のビューツリー破棄を避けるため、
-        // 読み込み完了・開始のインジケータ反映は安全に次回更新へ寄せる。
-        activity.sidebarDirty = true
+        if (loading == isTabLoading(tabId)) return
+        if (loading) loadProgress[tabId] = 0 else loadProgress.remove(tabId)
+        activity.refreshTabRow(tabId)
+    }
+
+    internal fun onTabProgress(tabId: Long, progress: Int) {
+        if (progress >= 100) setTabLoading(tabId, false)
+        else if (isTabLoading(tabId)) loadProgress[tabId] = progress
+        if (activity.state.activeDisplayTabId() == tabId) activity.updatePageProgress(progress)
     }
 
     fun setPipVideoPresentation(enabled: Boolean, restoringAfterStop: Boolean = false) =
@@ -437,7 +442,7 @@ internal class WebViewPoolManager(
         }
         mediaBridgeTokens.remove(tabId)
         suppressHistoryTabs.remove(tabId)
-        loadingTabIds.remove(tabId)
+        loadProgress.remove(tabId)
         container.removeView(wv)
         try { wv.onPause() } catch (_: Exception) {}
         try { wv.destroy() } catch (_: Exception) {}
@@ -495,7 +500,7 @@ internal class WebViewPoolManager(
             try { ytAdDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             mediaBridgeTokens.remove(tabId)
             suppressHistoryTabs.remove(tabId)
-            loadingTabIds.remove(tabId)
+            loadProgress.remove(tabId)
             if (pipMedia.activeMediaTabId == tabId) {
                 pipMedia.stopBackgroundMedia()
             }
@@ -544,7 +549,7 @@ internal class WebViewPoolManager(
         mediaBridgeTokens.clear()
         renderCrashTracker.clear()
         suppressHistoryTabs.clear()
-        loadingTabIds.clear()
+        loadProgress.clear()
     }
 
     /** 現在表示中の WebView を隠して必要に応じ休止する。 */
@@ -579,6 +584,7 @@ internal class WebViewPoolManager(
             target.translationX = 0f
             target.alpha = 1f
         }
+        activity.showTabProgress(ownerOf(target)?.let(loadProgress::get))
         activity.probeWebSystemBarColors(target)
     }
 

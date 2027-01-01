@@ -342,6 +342,17 @@ internal fun MainActivity.rebuildPinned() {
     pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
 }
 
+/** [tabId] の行だけが変わったときの更新。操作中の行を作り直さないよう、必要なら後回しにする。 */
+internal fun MainActivity.refreshTabRow(tabId: Long) {
+    when {
+        !uiReady -> Unit
+        !sidebarOpen -> sidebarDirty = true
+        sidebarInteractionBusy -> sidebarRefreshDeferred = true
+        openSwipeView != null -> sidebarDirty = true
+        else -> space.tabs.firstOrNull { it.id == tabId }?.let { if (it.pinned) rebuildPinned() else rebuildTabList() }
+    }
+}
+
 /** The tab list's data is the adapter's flattened item list
  *  (v10): folder headers with their visible children, then the
  *  unfiled tabs, then the create-folder footer. Rebuilding means

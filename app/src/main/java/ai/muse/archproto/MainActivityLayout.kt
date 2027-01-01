@@ -233,6 +233,23 @@ private fun MainActivity.applySystemBarIconContrast(lightStatusBar: Boolean, lig
     }
 }
 
+/** 表示するタブが変わったとき、進捗バーと停止ボタンをそのタブの状態に合わせる。 */
+internal fun MainActivity.showTabProgress(progress: Int?) {
+    if (!uiReady) return
+    if (progress != null) {
+        updatePageProgress(progress)
+        return
+    }
+    activePageLoading = false
+    addressReloadStopBtn.stopping = false
+    addressReloadStopBtn.contentDescription = "再読み込み"
+    pageProgressBar.animate().cancel()
+    pageProgressBar.alpha = 0f
+    pageProgressBar.scaleX = 0f
+    pageStopPill.animate().cancel()
+    pageStopPill.visibility = View.GONE
+}
+
 internal fun MainActivity.updatePageProgress(progress: Int) {
     if (!uiReady) return
     val p = progress.coerceIn(0, 100)
