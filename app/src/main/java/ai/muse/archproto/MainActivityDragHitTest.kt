@@ -42,8 +42,11 @@ private fun MainActivity.folderInsertTargetAt(rawX: Float, adjY: Float): Pair<Fo
     return null
 }
 
-internal fun MainActivity.showStockDropTrayIfEmpty() {
-    if (!uiReady || space.tabs.any { it.pinned } || space.folders.any { it.pinned }) return
+/** ストックに落とす先の行がない(空、または閉じている)ときだけ受け皿を出す。 */
+internal fun MainActivity.showStockDropTrayIfNeeded() {
+    if (!uiReady) return
+    val isEmpty = space.tabs.none { it.pinned } && space.folders.none { it.pinned }
+    if (stockExpanded && !isEmpty) return
     styleStockDropTray(hovered = false)
     stockDropTray.visibility = View.VISIBLE
     spaceHeaderBox.alpha = 0f
@@ -99,7 +102,7 @@ internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
     return Rect(r.left, top, r.right, bottom)
 }
 
-/** フォルダのドラッグで使うストック全体の範囲(画面座標)。空なら受け皿の範囲。 */
+/** フォルダのドラッグで使うストック全体の範囲(画面座標)。受け皿があればその範囲。 */
 internal fun MainActivity.shelfFolderDropRect(): Rect? = stockDropTrayRect()
     ?: if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
         screenRect(pinnedBox)

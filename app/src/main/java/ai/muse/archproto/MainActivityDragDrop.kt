@@ -114,7 +114,7 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     captureShelfSlots(if (tab.pinned && tab.folderId == null) tab else null)
     captureFlowSlots(if (!tab.pinned && tab.folderId == null) tab else null)
     captureTabFolderSlots(tab)
-    showStockDropTrayIfEmpty()
+    showStockDropTrayIfNeeded()
 
     val ghost = buildMorphGhostForTab(tab, rowW)
     drag.dragGhost = ghost
@@ -177,7 +177,7 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(w, h))
     captureFolderDragSlots(folder)
-    showStockDropTrayIfEmpty()
+    showStockDropTrayIfNeeded()
     drag.dragSource = row
     drag.dragTab = null
     drag.dragFav = null
@@ -278,7 +278,7 @@ private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: F
     captureFavSlots(fav)
     captureShelfSlots(null)
     captureFlowSlots(null)
-    showStockDropTrayIfEmpty()
+    showStockDropTrayIfNeeded()
     positionDragGhost(downRawX, downRawY)
     tile.alpha = 0.0f
     drag.dragSource = tile

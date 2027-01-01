@@ -995,7 +995,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
     fun emptyStock_folderDrag_showsTray_and_stocksFolder() {
         launchOfflineSidebarFixture(emptyStock = true, flowFolder = "Work")
         // 閉じたストックへ落としても、移した先が見えるように開くことまで確認する。
-        awaitObject("collapse Stock") { device.findObject(By.desc("ストックを閉じる")) }.click()
+        collapseStock()
         val target = stockTrayPoint()
         val header = awaitObject("flow folder header") { device.findObject(By.text("Work")) }.visibleBounds
 
@@ -1006,6 +1006,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
                 tabsOf(s).single { it.getString("url") == URL_MOON }.optBoolean("pinned", false)
         }
         assertTrayGone()
+        awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
         awaitObject("stocked folder visible") { device.findObject(By.text("Work")) }
     }
 
@@ -1022,6 +1023,31 @@ class GestureJourneyTest : UiJourneyTestBase() {
                 tabsOf(s).any { it.getString("url") == URL_GEMINI && it.optBoolean("pinned", false) }
         }
         assertTrayGone()
+    }
+
+    // 閉じたストックには落とす先の行がないので、項目があっても受け皿を出す。
+    @Test
+    fun collapsedStock_tabDrag_showsTray_and_appendsToStock() {
+        launchOfflineSidebarFixture()
+        collapseStock()
+        val target = stockTrayPoint()
+        val before = awaitState("flow rows") { true }
+        val stocked = tabsOf(before).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
+        val movedUrl = unpinnedUrls(before)[1]
+
+        dragToStockTray(rowCenter(1), target, holdBeforeMoveMs = 900)
+
+        val expected = stocked + movedUrl
+        awaitState("tab appended to collapsed Stock") { s ->
+            tabsOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("url") } == expected
+        }
+        assertTrayGone()
+        awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
+    }
+
+    private fun collapseStock() {
+        awaitObject("collapse Stock") { device.findObject(By.desc("ストックを閉じる")) }.click()
+        awaitObject("Stock collapsed") { device.findObject(By.desc("ストックを開く")) }
     }
 
     /** 見出し行の高さ。スペースメニューのボタンが同じ行にある。 */

@@ -31,13 +31,23 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
     val flowFolderSnapshot = drag.flowFolderBlocks.map { it.folder }
 
     val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
+    val onTray = zone?.kind == DropZoneKind.SHELF && stockDropTray.visibility == View.VISIBLE
     // 受け皿に離した項目が、閉じたストックに入って見えなくならないようにする。
-    if (zone?.kind == DropZoneKind.SHELF && stockDropTray.visibility == View.VISIBLE) {
-        stockExpanded = true
-    }
+    if (onTray) stockExpanded = true
     cleanupDragViews()
 
     when {
+        // 0. 受け皿: 行の位置がないので、ストックの末尾に入れる。
+        onTray && folder != null -> {
+            finishReorder(space.moveFolder(folder, true, Int.MAX_VALUE))
+        }
+        onTray && tab != null -> {
+            finishReorder(space.moveTab(tab, true, null, Int.MAX_VALUE))
+        }
+        onTray && fav != null -> {
+            placeFavorite(fav, insertIndex = Int.MAX_VALUE)
+        }
+
         // 1. Folder drags
         folder != null && shelfFolderTargetIdx != null -> {
             finishReorder(space.moveFolder(folder, true, shelfFolderTargetIdx, shelfFolderSnapshot))
