@@ -9,7 +9,7 @@ LOG_DIR="${1:-/tmp/gt}"
 PKG="ai.muse.archproto"
 RUNNER="${PKG}.test/ai.muse.archproto.OfflineRunner"
 mkdir -p "$LOG_DIR"
-rm -f "$LOG_DIR"/t[0-9]*.log "$LOG_DIR"/t[0-9]*.xml
+rm -f "$LOG_DIR"/t[0-9]*.{log,xml,png,logcat.txt,state.json}
 
 # AndroidJUnitRunner enumerates the actual APK, including aliased annotations.
 # A missing or new ID requires an explicit inventory review, never silent omission.
@@ -37,13 +37,26 @@ except subprocess.TimeoutExpired:
 ' "$@"
 }
 
+# テスト内の ResultListener が失敗した時点で保存したファイルを回収する。
+# プロセスが落ちた場合などは保存されないので false を返す。
+pull_from_app() {
+  local name="$1" dest="$2"
+  diagnostic shell run-as "$PKG" test -f "files/$name" >/dev/null 2>&1 || return 1
+  diagnostic exec-out run-as "$PKG" cat "files/$name" > "$dest" 2>/dev/null || return 1
+  diagnostic shell run-as "$PKG" rm "files/$name" >/dev/null 2>&1 || true
+}
+
+# *.after.* はテスト終了後の端末の状態。失敗時点のファイルが無いときだけ残す。
 capture_failure() {
   local prefix="$1"
-  diagnostic exec-out screencap -p > "$prefix.png" 2>/dev/null || true
   diagnostic logcat -d > "$prefix.logcat.txt" 2>&1 || true
   diagnostic shell run-as "$PKG" cat files/arch-state.json > "$prefix.state.json" 2>/dev/null || true
-  if diagnostic shell uiautomator dump /sdcard/arch-ci-window.xml >/dev/null 2>&1; then
-    diagnostic pull /sdcard/arch-ci-window.xml "$prefix.ui.xml" >/dev/null 2>&1 || true
+  if ! pull_from_app failure.png "$prefix.png"; then
+    diagnostic exec-out screencap -p > "$prefix.after.png" 2>/dev/null || true
+  fi
+  if ! pull_from_app failure.ui.xml "$prefix.ui.xml" &&
+     diagnostic shell uiautomator dump /sdcard/arch-ci-window.xml >/dev/null 2>&1; then
+    diagnostic pull /sdcard/arch-ci-window.xml "$prefix.after.ui.xml" >/dev/null 2>&1 || true
   fi
 }
 

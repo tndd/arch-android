@@ -53,8 +53,8 @@ class MediaPlaybackServiceTest {
             MediaPlaybackService.stop(activity)
             awaitPlayback(null)
         } finally {
+            // Activity はここで閉じない。閉じると失敗時の画面が残らない(後始末はランナーが行う)。
             MediaPlaybackService.stop(activity)
-            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 
@@ -81,8 +81,8 @@ class MediaPlaybackServiceTest {
             while (toggleLabel() != "再生" && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
             org.junit.Assert.assertEquals("一時停止の更新が通知に反映されていません", "再生", toggleLabel())
         } finally {
+            // Activity はここで閉じない。閉じると失敗時の画面が残らない(後始末はランナーが行う)。
             MediaPlaybackService.stop(activity)
-            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 }
