@@ -351,7 +351,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 private fun touchesSwipeableHistoryRow(rv: RecyclerView, e: MotionEvent): Boolean {
                     if (mode != HistoryTabMode.HISTORY) return false
                     val child = rv.findChildViewUnder(e.x, e.y) as? android.view.ViewGroup ?: return false
-                    return child.childCount >= 2 && (child.getChildAt(1) as? HistorySwipeRow)?.swipeEnabled == true
+                    return child.childCount >= 2 && (child.getChildAt(1) as? HistorySwipeRow)?.archiveEnabled == true
                 }
 
                 private fun containsScrollableHorizontalView(view: View, rawX: Float, rawY: Float): Boolean {

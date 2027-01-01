@@ -663,7 +663,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
             awaitObject("archive action") { device.findObject(By.desc("アーカイブ")) }.click()
             awaitObject("archived badge on history row") { device.findObject(By.desc("アーカイブ済み")) }
             awaitObject("history kept after archive") { device.findObject(By.text(fixtureTitle)) }
-            // #108: 右側 ✕ ボタンで削除し、Undo で復元する。
+            // #141: 右スワイプで削除ボタンを出して削除し、Undo で復元する。
+            device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
             awaitObject("delete history button") { device.findObject(By.desc("履歴を削除")) }.click()
             awaitObject("undo removal") { device.findObject(By.text("元に戻す")) }.click()
             awaitObject("restored history") { device.findObject(By.text(fixtureTitle)) }

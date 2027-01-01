@@ -294,14 +294,6 @@ internal class HistoryAdapter(
                 rightMargin = activity.dp(7)
             }
         }
-        val timeText = TextView(activity).apply {
-            textSize = 11.5f
-            typeface = Typeface.MONOSPACE
-            setTextColor(activity.muted)
-            gravity = Gravity.CENTER_VERTICAL
-            setSingleLine()
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = activity.dp(9) }
-        }
         val fav = FaviconBadgeView(activity, sizeDp = 24, outerCornerDp = 6, innerCornerDp = 4).apply {
             layoutParams = LinearLayout.LayoutParams(activity.dp(24), activity.dp(24)).apply {
                 rightMargin = activity.dp(10)
@@ -320,12 +312,24 @@ internal class HistoryAdapter(
         val hostText = TextView(activity).apply {
             textSize = 11.5f
             setTextColor(activity.muted)
-            maxLines = 1
+            setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
+        }
+        val timeText = TextView(activity).apply {
+            textSize = 11.5f
+            setTextColor(activity.muted)
+            setSingleLine()
+        }
+        // 時刻は URL の後ろに置く。長い URL だけが縮み、時刻は切れない。
+        val meta = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
             setPadding(0, activity.dp(2), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            addView(hostText, LinearLayout.LayoutParams(-2, -2, 1f))
+            addView(timeText, LinearLayout.LayoutParams(-2, -2))
         }
         texts.addView(titleText)
-        texts.addView(hostText)
+        texts.addView(meta)
 
         val restoreBtn = TextView(activity).apply {
             text = "復元"
@@ -335,13 +339,15 @@ internal class HistoryAdapter(
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = activity.dp(2) }
             visibility = View.GONE
         }
-        val closeBtn = TextView(activity).apply {
-            text = "✕"
+        val deleteSwipeBtn = TextView(activity).apply {
+            text = "削除"
             contentDescription = "履歴を削除"
-            textSize = 13f
-            setTextColor(activity.muted)
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(activity.dp(32), activity.dp(32))
+            background = activity.rounded(DELETE_RED, 12)
+            visibility = View.INVISIBLE
         }
         val archiveSwipeBtn = FrameLayout(activity).apply {
             contentDescription = "アーカイブ"
@@ -356,12 +362,14 @@ internal class HistoryAdapter(
             archiveSwipeBtn,
             FrameLayout.LayoutParams(activity.dp(58), activity.dp(48), Gravity.END or Gravity.CENTER_VERTICAL)
         )
+        cardWrap.addView(
+            deleteSwipeBtn,
+            FrameLayout.LayoutParams(activity.dp(58), activity.dp(48), Gravity.START or Gravity.CENTER_VERTICAL)
+        )
         card.addView(archiveBadge)
-        card.addView(timeText)
         card.addView(fav)
         card.addView(texts)
         card.addView(restoreBtn)
-        card.addView(closeBtn)
         cardWrap.addView(card, FrameLayout.LayoutParams(-1, -2))
         row.addView(rail)
         row.addView(cardWrap)
@@ -371,21 +379,22 @@ internal class HistoryAdapter(
     private inner class EntryHolder(val row: LinearLayout) : RecyclerView.ViewHolder(row) {
         private val rail: TimelineRailView = row.getChildAt(0) as TimelineRailView
         val cardWrap = row.getChildAt(1) as HistorySwipeRow
-        private val card: LinearLayout = cardWrap.getChildAt(1) as LinearLayout
+        private val card: LinearLayout = cardWrap.getChildAt(2) as LinearLayout
         private val archiveBadge: View = card.getChildAt(0)
-        private val timeText: TextView = card.getChildAt(1) as TextView
-        private val fav: FaviconBadgeView = card.getChildAt(2) as FaviconBadgeView
-        private val texts: LinearLayout = card.getChildAt(3) as LinearLayout
+        private val fav: FaviconBadgeView = card.getChildAt(1) as FaviconBadgeView
+        private val texts: LinearLayout = card.getChildAt(2) as LinearLayout
         private val titleText: TextView = texts.getChildAt(0) as TextView
-        private val hostText: TextView = texts.getChildAt(1) as TextView
-        private val restoreBtn: TextView = card.getChildAt(4) as TextView
-        private val closeBtn: TextView = card.getChildAt(5) as TextView
+        private val meta: LinearLayout = texts.getChildAt(1) as LinearLayout
+        private val hostText: TextView = meta.getChildAt(0) as TextView
+        private val timeText: TextView = meta.getChildAt(1) as TextView
+        private val restoreBtn: TextView = card.getChildAt(3) as TextView
         private val archiveSwipeBtn: FrameLayout = cardWrap.getChildAt(0) as FrameLayout
+        private val deleteSwipeBtn: TextView = cardWrap.getChildAt(1) as TextView
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
             val palette = activity.themePalette
             cardWrap.reset()
-            cardWrap.swipeEnabled = !item.isArchive
+            cardWrap.archiveEnabled = !item.isArchive
             cardWrap.onReveal = {
                 if (revealed !== cardWrap) closeSwipe()
                 revealed = cardWrap
@@ -401,7 +410,7 @@ internal class HistoryAdapter(
             rail.accentColor = historyColor(item.level)
 
             archiveBadge.visibility = if (!item.isArchive && item.isArchived) View.VISIBLE else View.GONE
-            timeText.text = item.timeLabel
+            timeText.text = " · ${item.timeLabel}"
             fav.bind(item.url, if (activity.uiReady) activity.faviconCache else null)
             titleText.text = highlightQuery(item.title, item.query, palette.accentColor)
             hostText.text = highlightQuery(item.host, item.query, palette.accentColor)
@@ -424,8 +433,8 @@ internal class HistoryAdapter(
                 closeSwipe()
                 toggleArchiveHistoryEntry(item.url, item.title, item.time)
             }
-            closeBtn.contentDescription = if (item.isArchive) "アーカイブを削除" else "履歴を削除"
-            closeBtn.setOnClickListener {
+            deleteSwipeBtn.contentDescription = if (item.isArchive) "アーカイブを削除" else "履歴を削除"
+            deleteSwipeBtn.setOnClickListener {
                 closeSwipe()
                 if (item.isArchive) deleteArchiveEntry(item.url, item.time)
                 else deleteHistoryEntry(item.url, item.time)
@@ -504,6 +513,7 @@ internal class HistoryAdapter(
     }
 
     companion object {
+        private val DELETE_RED = Color.rgb(0xC9, 0x34, 0x45)
         private const val VIEW_SHELF = 0
         private const val VIEW_DATE = 1
         private const val VIEW_ENTRY = 2
