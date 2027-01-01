@@ -26,7 +26,9 @@ internal data class ThemePalette(
     val textMain: Int = 0xFFECEEF6.toInt(),
     val textMuted: Int = 0xFFA3A8C2.toInt(),
     val scrimColor: Int = 0x8C0A0B1A.toInt(),
-    val rippleColor: Int = 0x36FFFFFF.toInt()
+    val rippleColor: Int = 0x36FFFFFF.toInt(),
+    val dangerText: Int = 0xFFFF6B73.toInt(),
+    val switchOffTrack: Int = 0xFF686E93.toInt()
 )
 
 /**
@@ -63,6 +65,7 @@ internal object ThemePaletteFactory {
 
     private const val WHITE = 0xFFFFFFFF.toInt()
     private const val NEAR_BLACK = 0xFF111424.toInt()
+    const val DANGER_FILL = 0xFFD9434E.toInt()
     const val DEFAULT_SPACE_COLOR = 0xFF5B8CFF.toInt()
 
     val DEFAULT: ThemePalette = fromSpaceColor(DEFAULT_SPACE_COLOR, light = false)
@@ -84,7 +87,7 @@ internal object ThemePaletteFactory {
             val dividerLine = withAlpha(blendArgb(LIGHT_LINE, spaceColor, 0.18f), 0xC8)
             val snackbarBg = blendArgb(LIGHT_COMMAND_CARD, spaceColor, 0.05f)
             val snackbarBorder = withAlpha(blendArgb(LIGHT_COMMAND_BORDER, spaceColor, 0.25f), 0xC8)
-            val accentColor = ensureMinContrastOnLight(spaceColor, commandBarCard, minRatio = 4.0)
+            val accentColor = ensureMinContrastOnLight(spaceColor, commandBarCard)
             return ThemePalette(
                 sidebarTop = sidebarTop,
                 sidebarBottom = sidebarBottom,
@@ -108,7 +111,9 @@ internal object ThemePaletteFactory {
                 textMain = LIGHT_TEXT_MAIN,
                 textMuted = LIGHT_TEXT_MUTED,
                 scrimColor = LIGHT_SCRIM,
-                rippleColor = LIGHT_RIPPLE
+                rippleColor = LIGHT_RIPPLE,
+                dangerText = ensureMinContrastOnLight(DANGER_FILL, sheetBg),
+                switchOffTrack = 0xFF8890A8.toInt()
             )
         }
 
@@ -154,8 +159,29 @@ internal object ThemePaletteFactory {
             textMain = DARK_TEXT_MAIN,
             textMuted = BASE_MUTED,
             scrimColor = DARK_SCRIM,
-            rippleColor = DARK_RIPPLE
+            rippleColor = DARK_RIPPLE,
+            dangerText = ensureMinContrast(0xFFFF6B73.toInt(), sheetBg)
         )
+    }
+
+    internal data class BadgeColors(val background: Int, val text: Int)
+
+    /** [card] の上に置く小さなラベルの配色。明るい配色では淡い地に濃い文字、暗い配色では濃い地に白文字。 */
+    fun badgeColors(card: Int, tint: Int, light: Boolean): BadgeColors {
+        if (light) {
+            val background = blendArgb(card, tint, 0.16f)
+            return BadgeColors(background, ensureMinContrastOnLight(tint, background))
+        }
+        val fill = blendArgb(card, tint, 0.55f)
+        return BadgeColors(darkenForWhiteText(fill), WHITE)
+    }
+
+    private fun darkenForWhiteText(fill: Int): Int {
+        for (step in 0..20) {
+            val candidate = blendArgb(fill, NEAR_BLACK, step / 20f)
+            if (contrastRatio(WHITE, candidate) >= 4.5) return candidate
+        }
+        return NEAR_BLACK
     }
 
     /** Darkens [fg] toward near-black in small steps until contrast against light [bg] meets [minRatio]. */

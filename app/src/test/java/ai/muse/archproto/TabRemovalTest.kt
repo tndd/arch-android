@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TabRemovalTest {
+    @Test
+    fun backgroundTabNeverViewed_isStillAutoClosed() {
+        val state = BrowserState.defaults()
+        val before = System.currentTimeMillis()
+        val tab = state.openTab("https://example.invalid/", "x", background = true)
+        assertTrue(tab.lastActiveTime >= before)
+        val removed = state.currentSpace().removeBackgroundTabs(before = tab.lastActiveTime + 1)
+        assertEquals(listOf(tab), removed.map { it.value })
+    }
+
     @Test fun autoCloseProtectsActivePinnedAndUnknownTime() {
         val state = BrowserState.seedForTest()
         val space = state.currentSpace()

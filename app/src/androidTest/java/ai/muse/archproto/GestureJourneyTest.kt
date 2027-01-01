@@ -242,6 +242,10 @@ class GestureJourneyTest : UiJourneyTestBase() {
         resetAndLaunch()
         openSidebar()
         awaitObject("site controls") { device.findObject(By.desc("サイト設定")) }.click()
+        // 小さい画面では「全体」の欄がシートの下に隠れるため、見えるまで送る。
+        awaitObject("site sheet list") {
+            device.findObject(By.clazz(android.widget.ScrollView::class.java).hasDescendant(By.text("このサイト")))
+        }.scrollUntil(androidx.test.uiautomator.Direction.DOWN, Until.hasObject(By.desc("すべての設定")))
         // シートはせり上がって表示されるため、動いている途中の位置をタップしない。
         var lastGear: Rect? = null
         awaitCondition("detailed settings button settled", pollMs = 500) {
@@ -622,9 +626,10 @@ class GestureJourneyTest : UiJourneyTestBase() {
         }
         val pill = awaitObject("address pill") { addressField() }
         val pb = pill.visibleBounds
+        // 指はアドレス欄の文字の右端を越えて動かす。
         device.swipe(
             pb.left + (pb.width() * 0.15).toInt(), pb.centerY(),
-            pb.right - 4, pb.centerY(), 25
+            (device.displayWidth * 0.8).toInt(), pb.centerY(), 25
         )
 
         awaitObject("history page open") { device.findObject(By.text("履歴").selected(true)) }

@@ -72,9 +72,7 @@ internal fun MainActivity.folderBarColor(color: Int): Int =
 internal fun MainActivity.folderAddTabButton(color: Int, onClick: () -> Unit): FrameLayout =
     FrameLayout(this).apply {
         contentDescription = "このフォルダに新しいタブ"
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(38)).apply {
-            rightMargin = dp(10)
-        }
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1)
         addView(
             PlusIconView(this@folderAddTabButton, folderPillTextColor(color)),
             FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
@@ -165,7 +163,7 @@ private fun MainActivity.tabRow(
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, dp(8), 0)
+        setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, 0, 0)
         background = if (isActive) rippleRounded(themePalette.tileSelectedBg, 10) else null
         tag = tab
         translationX = 0f
@@ -228,9 +226,7 @@ private fun MainActivity.tabRow(
         row.addView(FrameLayout(this).apply {
             contentDescription = "再生を一時停止"
             background = rippleBorderless(14)
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-                rightMargin = dp(2)
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), -1)
             addView(
                 SpeakerIconView(this@tabRow, themePalette.accentColor),
                 FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
@@ -249,7 +245,7 @@ private fun MainActivity.tabRow(
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (isActive) textMain else muted)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1)
             setOnClickListener { resetStockTabToHome(tab) }
         })
     } else {
@@ -259,7 +255,7 @@ private fun MainActivity.tabRow(
             textSize = 13f
             setTextColor(muted)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1)
             setOnClickListener { closeTab(tab) }
         })
     }
@@ -335,6 +331,17 @@ internal fun MainActivity.rebuildPinned() {
     sp.tabs.filter { it.pinned && it.folderId == null }
         .forEach { pinnedBox.addView(tabRow(it)) }
     pinnedBox.visibility = if (stockExpanded) View.VISIBLE else View.GONE
+}
+
+/** [tabId] の行だけが変わったときの更新。操作中の行を作り直さないよう、必要なら後回しにする。 */
+internal fun MainActivity.refreshTabRow(tabId: Long) {
+    when {
+        !uiReady -> Unit
+        !sidebarOpen -> sidebarDirty = true
+        sidebarInteractionBusy -> sidebarRefreshDeferred = true
+        openSwipeView != null -> sidebarDirty = true
+        else -> space.tabs.firstOrNull { it.id == tabId }?.let { if (it.pinned) rebuildPinned() else rebuildTabList() }
+    }
 }
 
 /** The tab list's data is the adapter's flattened item list

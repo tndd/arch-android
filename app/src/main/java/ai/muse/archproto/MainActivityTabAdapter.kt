@@ -243,7 +243,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
             swipeLp.leftMargin = targetLeftMargin
             swipeArea.layoutParams = swipeLp
         }
-        face.setPadding(if (barColor != null) activity.dp(10) else activity.dp(12 + indent * 14), 0, activity.dp(8), 0)
+        face.setPadding(if (barColor != null) activity.dp(10) else activity.dp(12 + indent * 14), 0, 0, 0)
         titleText.text = t.displayTitle
         titleText.setTextColor(if (isActive) activity.textMain else activity.muted)
         bindFavicon(t.url)
@@ -313,9 +313,7 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         contentDescription = "再生を一時停止"
         background = rippleBorderless(14)
         visibility = View.GONE
-        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-            rightMargin = dp(2)
-        }
+        layoutParams = LinearLayout.LayoutParams(dp(40), -1)
         addView(
             SpeakerIconView(this@createTabRowView, themePalette.accentColor),
             FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
@@ -332,7 +330,7 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         setTextColor(muted)
         gravity = Gravity.CENTER
         background = rippleBorderless(14)
-        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1)
         setOnClickListener { holder()?.tab?.let { closeTab(it) } }
     })
 

@@ -305,7 +305,7 @@ private fun MainActivity.toggleStockSection() {
 internal fun MainActivity.rebuildSpaceHeader() {
     if (!uiReady) return
     spaceHeaderBox.removeAllViews()
-    spaceHeaderBox.setPadding(0, dp(2), 0, dp(10))
+    spaceHeaderBox.setPadding(0, 0, 0, 0)
     spaceHeaderBox.setOnClickListener { toggleStockSection() }
     spaceHeaderBox.setOnLongClickListener {
         showSpaceManageMenu()
@@ -320,16 +320,14 @@ internal fun MainActivity.rebuildSpaceHeader() {
     })
     spaceHeaderBox.addView(TextView(this).apply {
         text = space.name
-        textSize = 17f
+        textSize = TextSize.TITLE
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(textMain)
         setPadding(dp(9), 0, dp(6), 0)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     })
     spaceHeaderBox.addView(MoreDotsIconView(this, muted).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply {
-            rightMargin = dp(2)
-        }
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP))
         contentDescription = "スペースメニュー"
         setOnClickListener { showSpaceActionsMenu() }
     })
@@ -350,7 +348,7 @@ private fun MainActivity.letterBadge(url: String, sizeDp: Int = 22): TextView {
     val bg = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
     return TextView(this).apply {
         text = host.firstOrNull()?.uppercase() ?: "?"
-        textSize = 12f
+        textSize = TextSize.SMALL
         setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER

@@ -111,7 +111,7 @@ internal fun MainActivity.importStateFromUri(uri: Uri) {
                     append("・お気に入り: ${favCount}件\n")
                     append("・履歴: ${histCount}件 / アーカイブ: ${archCount}件")
                 }
-                textSize = 14f
+                textSize = TextSize.BODY
                 setTextColor(muted)
             }
             showDarkDialog(

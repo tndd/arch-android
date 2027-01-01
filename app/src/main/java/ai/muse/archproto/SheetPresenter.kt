@@ -217,7 +217,7 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
         }
         bar.addView(TextView(activity).apply {
             text = message
-            textSize = 13.5f
+            textSize = TextSize.LABEL
             setTextColor(activity.textMain)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -228,7 +228,7 @@ internal class SnackbarPresenter(private val activity: MainActivity) : OverlayPa
         if (actionLabel != null && onAction != null) {
             bar.addView(TextView(activity).apply {
                 text = actionLabel
-                textSize = 13.5f
+                textSize = TextSize.LABEL
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(palette.accentColor)
                 setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))

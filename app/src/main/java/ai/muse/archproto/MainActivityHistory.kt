@@ -173,7 +173,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             activity.dp(16),
             activity.dp(12) + topInset,
             activity.dp(16),
-            activity.dp(10) + bottomInset
+            activity.dp(10) + maxOf(bottomInset, imeInset)
         )
     }
 

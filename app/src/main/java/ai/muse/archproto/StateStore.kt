@@ -28,7 +28,9 @@ internal class StateStore(
 
     private val nextWriteSeq = AtomicLong(0L)
     private var lastWrittenSeq: Long = 0L
-    @Volatile private var lastWrittenHistoryVersion: Long = Long.MIN_VALUE
+    /** 履歴ファイルと一致している状態と世代番号。読み込みや復元で状態が入れ替わると世代番号だけでは比べられない。 */
+    private data class SavedHistory(val owner: BrowserState, val version: Long)
+    @Volatile private var savedHistory: SavedHistory? = null
 
     var loadedFromDisk: Boolean = false
         private set
@@ -69,7 +71,7 @@ internal class StateStore(
         seq: Long,
         stateJson: String,
         historyJson: String?,
-        historyVersion: Long
+        history: SavedHistory
     ) {
         synchronized(fileLock) {
             if (seq < lastWrittenSeq) return
@@ -78,7 +80,7 @@ internal class StateStore(
                 // 履歴全消去直後のクラッシュで旧履歴が復活する不整合を防ぐ。
                 if (historyJson != null) {
                     atomicWrite(historyFile, "arch-history.json.tmp", historyJson)
-                    lastWrittenHistoryVersion = historyVersion
+                    savedHistory = history
                 }
                 atomicWrite(stateFile, "arch-state.json.tmp", stateJson)
                 lastWrittenSeq = seq
@@ -88,15 +90,15 @@ internal class StateStore(
         }
     }
 
-    private fun snapshotForDisk(state: BrowserState, forceHistory: Boolean): Triple<String, String?, Long>? {
+    private fun snapshotForDisk(state: BrowserState): Triple<String, String?, SavedHistory>? {
         return try {
             val stateJson = buildCompactStateJson(state)
-            val histVersion = state.historyVersion
-            val needHistory = forceHistory ||
-                !historyFile.exists() ||
-                histVersion != lastWrittenHistoryVersion
+            val history = SavedHistory(state, state.historyVersion)
+            val saved = savedHistory
+            val needHistory = !historyFile.exists() ||
+                saved?.owner !== state || saved.version != history.version
             val historyJson = if (needHistory) serializeHistoryOnly(state.history) else null
-            Triple(stateJson, historyJson, histVersion)
+            Triple(stateJson, historyJson, history)
         } catch (_: Exception) {
             null
         }
@@ -107,17 +109,17 @@ internal class StateStore(
         pendingSaveRunnable = null
         if (immediate) {
             val seq = nextWriteSeq.incrementAndGet()
-            val (stateJson, historyJson, histVersion) = snapshotForDisk(state, forceHistory = true) ?: return
-            writeJsonToDisk(seq, stateJson, historyJson, histVersion)
+            val (stateJson, historyJson, history) = snapshotForDisk(state) ?: return
+            writeJsonToDisk(seq, stateJson, historyJson, history)
             return
         }
         val r = Runnable {
             pendingSaveRunnable = null
             val seq = nextWriteSeq.incrementAndGet()
-            val (stateJson, historyJson, histVersion) = snapshotForDisk(state, forceHistory = false) ?: return@Runnable
+            val (stateJson, historyJson, history) = snapshotForDisk(state) ?: return@Runnable
             if (!executor.isShutdown) {
                 try {
-                    executor.execute { writeJsonToDisk(seq, stateJson, historyJson, histVersion) }
+                    executor.execute { writeJsonToDisk(seq, stateJson, historyJson, history) }
                 } catch (_: Exception) {
                 }
             }
@@ -135,7 +137,6 @@ internal class StateStore(
                 if (parsed != null) {
                     val hasHistoryKey = root.has("history")
                     loadSeparateHistoryInto(parsed, stateHistoryExplicitlyEmpty = hasHistoryKey && parsed.history.isEmpty())
-                    lastWrittenHistoryVersion = parsed.historyVersion
                     loadedFromDisk = true
                     return parsed
                 }
@@ -172,6 +173,7 @@ internal class StateStore(
             if (loaded.isNotEmpty() || arr.length() == 0) {
                 state.history.clear()
                 state.history.addAll(loaded)
+                savedHistory = SavedHistory(state, state.historyVersion)
             }
         } catch (_: Exception) {
             // Keep history embedded in arch-state.json if separate file is unreadable.

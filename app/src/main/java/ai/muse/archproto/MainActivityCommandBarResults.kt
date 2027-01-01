@@ -61,7 +61,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
     if (items.isEmpty()) {
         commandBarResultsBox.addView(TextView(this).apply {
             text = if (mode == CommandSearchMode.NORMAL) "候補がありません" else "一致する${mode.label}がありません"
-            textSize = 14f
+            textSize = TextSize.BODY
             setTextColor(muted)
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(22), dp(12), dp(22))
@@ -81,7 +81,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
         }
         fun pillBtn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
             text = label
-            textSize = 12.5f
+            textSize = TextSize.SMALL
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textMain)
             gravity = Gravity.CENTER
@@ -112,9 +112,9 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
     if (mode != CommandSearchMode.NORMAL && mode != CommandSearchMode.PICKER) {
         commandBarResultsBox.addView(TextView(this).apply {
             text = "${mode.label}（${items.size}件）"
-            textSize = 11.5f
+            textSize = TextSize.SMALL
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(commandBarModeColor(mode))
+            setTextColor(commandBarSectionColor(mode))
             setPadding(dp(12), dp(4), dp(12), dp(6))
         })
     }
@@ -137,7 +137,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
                         })
                         header.addView(TextView(this).apply {
                             text = item.spaceName ?: "スペース"
-                            textSize = 11.5f
+                            textSize = TextSize.SMALL
                             typeface = Typeface.DEFAULT_BOLD
                             setTextColor(muted)
                         })
@@ -149,7 +149,7 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
                         historyHeaderShown = true
                         commandBarResultsBox.addView(TextView(this).apply {
                             text = "履歴"
-                            textSize = 11.5f
+                            textSize = TextSize.SMALL
                             typeface = Typeface.DEFAULT_BOLD
                             setTextColor(muted)
                             setPadding(dp(12), if (index == 0) dp(4) else dp(12), dp(12), dp(4))
@@ -161,6 +161,14 @@ internal fun MainActivity.refreshCommandBarResults(excludeActiveTab: Boolean = t
         }
         commandBarResultsBox.addView(commandBarRow(item, isHighlighted = highlightFirst && index == 0))
     }
+}
+
+/** カードの地にそのまま置く文字なので、明るい配色では読める濃さまで暗くする。 */
+private fun MainActivity.commandBarSectionColor(mode: CommandSearchMode): Int {
+    val color = commandBarModeColor(mode)
+    val card = themePalette.commandBarCard
+    return if (themePalette.isLight) ThemePaletteFactory.ensureMinContrastOnLight(color, card)
+    else ThemePaletteFactory.ensureMinContrast(color, card)
 }
 
 private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boolean): View {
@@ -243,7 +251,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     }
     textCol.addView(TextView(this).apply {
         text = item.title
-        textSize = 15f
+        textSize = TextSize.ITEM
         typeface = if (isHighlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         setTextColor(textMain)
         maxLines = 1
@@ -252,7 +260,7 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
     if (item.subtitle.isNotBlank()) {
         textCol.addView(TextView(this).apply {
             text = item.subtitle
-            textSize = 12f
+            textSize = TextSize.SMALL
             setTextColor(muted)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -310,16 +318,17 @@ private fun MainActivity.commandBarRow(item: CommandResult, isHighlighted: Boole
         }
     }
     val isMutedBadge = item.kind == CommandItemKind.HISTORY || item.kind == CommandItemKind.SUGGESTION
+    val colors = commandBarBadgeColors(badgeColor)
     val badge = TextView(this).apply {
         text = badgeText
-        textSize = 11f
-        setTextColor(if (isMutedBadge) muted else Color.WHITE)
+        textSize = TextSize.CAPTION
+        setTextColor(if (isMutedBadge) muted else colors.text)
         setPadding(dp(8), dp(3), dp(8), dp(3))
         background = rounded(
             if (isMutedBadge) {
                 ThemePaletteFactory.withAlpha(palette.textMuted, 0x38)
             } else {
-                blendColors(palette.commandBarCard, badgeColor, 0.55f)
+                colors.background
             },
             8
         )
@@ -358,7 +367,7 @@ internal fun MainActivity.executeCommandResult(item: CommandResult) {
                 if (domain != null) {
                     state.toggleDomainDesktopMode(curUrl)
                 } else {
-                    state.desktopMode = !state.desktopMode
+                    state.setDefaultDesktopMode(!state.desktopMode)
                 }
                 saveState()
                 applyDesktopMode()

@@ -72,6 +72,7 @@ internal class SliderIconView(
 internal class ArcToggleView(
     context: Context,
     private val accentColor: Int,
+    private val offColor: Int,
     initialChecked: Boolean,
     private val onHaptic: (View) -> Unit,
     private val onChanged: (Boolean) -> Unit
@@ -92,6 +93,13 @@ internal class ArcToggleView(
             onHaptic(this)
             onChanged(isChecked)
         }
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = android.widget.Switch::class.java.name
+        info.isCheckable = true
+        info.isChecked = isChecked
     }
 
     private var progressAnimator: ValueAnimator? = null
@@ -128,7 +136,7 @@ internal class ArcToggleView(
         val w = width.toFloat()
         val h = height.toFloat()
         val r = h / 2f
-        trackPaint.color = blendColors(Color.rgb(0x42, 0x48, 0x6B), accentColor, progress)
+        trackPaint.color = blendColors(offColor, accentColor, progress)
         canvas.drawRoundRect(0f, 0f, w, h, r, r, trackPaint)
         val pad = dpPx(3)
         val knobR = r - pad

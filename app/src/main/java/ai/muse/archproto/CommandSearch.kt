@@ -83,6 +83,8 @@ object CommandSearch {
     private val localhostRegex = Regex("^localhost(:\\d+)?([/?#].*)?$", RegexOption.IGNORE_CASE)
     private val ipv6BracketRegex = Regex("^\\[[0-9a-fA-F:]+\\](:\\d+)?([/?#].*)?$")
     private val whitespaceRegex = Regex("\\s+")
+    private const val MAX_OPEN_PAGES_FIRST = 3
+    private val OPEN_PAGE_KINDS = setOf(CommandItemKind.TAB, CommandItemKind.PINNED, CommandItemKind.FAVORITE)
     private const val MAX_SUGGEST_BYTES = 64 * 1024
 
     fun looksLikeUrl(raw: String): Boolean {
@@ -533,10 +535,12 @@ object CommandSearch {
             result += ranked.filter { it.url != normalized }.take((limit - 2).coerceAtLeast(0))
             result += searchAction
         } else {
+            // キーボード表示中は数件しか見えないため、開いているタブを検索候補より先に出す。
+            val open = ranked.filter { it.kind in OPEN_PAGE_KINDS }.take(MAX_OPEN_PAGES_FIRST)
             result += searchAction
+            result += open
             result += suggestionItems
-            val remaining = (limit - result.size).coerceAtLeast(0)
-            result += ranked.take(remaining)
+            result += ranked - open.toSet()
         }
         return result.take(limit)
     }

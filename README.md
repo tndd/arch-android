@@ -53,7 +53,7 @@
   - ログイン通知には端末のモデル番号が表示される場合があります。例えば [Samsung の型番表](https://www.samsung.com/jp/support/mobile-devices/about-discontinued-products-for-manufacturer-brand-repair/) で SM-F966Q は Galaxy Z Fold7 です。設定の「端末情報」と照合できます。Arch の通常表示では WebView 標準のユーザーエージェントを使います。
   - モデル番号を変えても [Google パスワード マネージャーのブラウザ承認](https://developer.android.com/identity/sign-in/privileged-apps) は得られません。端末に登録済みの Google アカウントの自動選択、パスキーでの本人確認、サイトの Cookie によるログイン維持はそれぞれ別の仕組みです。
 - **広告ブロック & ダークモード**
-  - 内蔵リストによる広告ブロック（Google 検索のスポンサー広告も非表示）と、独自の Web ダークモード（ページの色を反転するフィルタ）に対応
+  - 内蔵リストによる広告ブロック（Google 検索のスポンサー広告も非表示）と、独自の Web ダークモード（ページの色を反転するフィルタ）に対応（どちらもサイト別に切り替え可能）
 - **Adaptive Icon 対応**
   - Mac 版 Arch と統一されたアイコンデザインを、Android の各ランチャー形状（円・角丸四角など）に最適化して収録
 
@@ -113,10 +113,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 app/src/main/
 ├── AndroidManifest.xml
 ├── java/ai/muse/archproto/
-│   ├── MainActivity.kt      # UI・WebView・ジェスチャー制御
-│   ├── BrowserState.kt      # タブ / スペース / お気に入り / 履歴の状態管理
-│   ├── CommandSearch.kt     # コマンドバーの検索・サジェスト処理
-│   └── FaviconCache.kt      # ファビコンの取得・キャッシュ
+│   ├── MainActivity.kt                       # 起動・ライフサイクル・戻る操作
+│   ├── MainActivity*.kt                      # 画面ごとの表示と操作（サイドバー、コマンドバー、設定、履歴、ドラッグなど）
+│   ├── UiParts.kt / ThemePalette.kt          # 画面共通の部品・寸法・配色
+│   ├── BrowserState*.kt / StateStore.kt      # タブ / スペース / お気に入り / 履歴の状態と保存
+│   ├── CommandSearch.kt                      # コマンドバーの検索・サジェスト処理
+│   ├── WebViewPoolManager.kt / Tab*Client.kt # WebView の管理とページからの通知
+│   ├── AdBlocker.kt / WebDarkModeEngine.kt   # 広告ブロックと Web ページの暗色化
+│   ├── Media*.kt / PipMediaController.kt     # 動画・音楽のバックグラウンド再生と小窓表示
+│   └── FaviconCache.kt                       # ファビコンの取得・キャッシュ
 └── res/
     ├── drawable/            # Adaptive Icon 背景
     ├── mipmap-anydpi-v26/   # Adaptive Icon 定義

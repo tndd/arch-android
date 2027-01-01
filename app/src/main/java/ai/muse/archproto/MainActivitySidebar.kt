@@ -2,6 +2,7 @@ package ai.muse.archproto
 
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.TextUtils
@@ -133,8 +134,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(4)
-            bottomMargin = dp(14)
+            bottomMargin = dp(8)
         }
     }
     addressRow = LinearLayout(this).apply {
@@ -153,7 +153,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressRow.addView(addressLockIcon)
     addressPillText = TextView(this).apply {
         contentDescription = MainActivity.ADDRESS_PILL_DESC
-        textSize = 15f
+        textSize = TextSize.ITEM
         includeFontPadding = false
         setTextColor(textMain)
         setHintTextColor(muted)
@@ -161,7 +161,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(10), dp(9), dp(4), dp(9))
+        setPadding(dp(10), 0, dp(4), 0)
+        minHeight = dp(COMPACT_TOUCH_HEIGHT_DP)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         setOnClickListener { openCommandBarForCurrentUrl() }
     }
@@ -169,7 +170,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressReloadStopBtn = AddressReloadIconView(this, muted).apply {
         contentDescription = "再読み込み"
         background = rippleBorderless(10)
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(34))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(COMPACT_TOUCH_HEIGHT_DP))
         setOnClickListener {
             hapticTick(this)
             if (isWebViewInitialized()) {
@@ -187,9 +188,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
         background = rippleBorderless(10)
-        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-            rightMargin = dp(6)
-        }
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP))
         setOnClickListener { showSettingsPage() }
     }
     addressRow.addView(addressSliderIcon)
@@ -200,7 +199,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         contentDescription = "2ペイン表示を切り替え"
         background = rounded(palette.tileBg, 10)
         visibility = if (canUseTwoPane()) View.VISIBLE else View.GONE
-        layoutParams = LinearLayout.LayoutParams(dp(38), dp(42)).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP)).apply {
             leftMargin = dp(8)
         }
         addView(sidebarPinIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
@@ -219,7 +218,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
     }
     bar.addView(favBox)
 
@@ -242,7 +241,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     // 行を増やさないので、下の一覧の位置はドラッグ開始の前後でずれない。
     stockDropTray = TextView(this).apply {
         text = "ここに離してストックへ"
-        textSize = 13f
+        textSize = TextSize.LABEL
         gravity = Gravity.CENTER
         visibility = View.INVISIBLE
     }
@@ -259,7 +258,6 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     val divider = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(6), 0, dp(4))
     }
     sidebarDividerLine = View(this).apply {
         setBackgroundColor(palette.dividerLine)
@@ -268,10 +266,11 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     divider.addView(sidebarDividerLine)
     sidebarClearBtn = TextView(this).apply {
         text = "すべて閉じる"
-        textSize = 13f
+        textSize = TextSize.LABEL
         includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(40)
         setPadding(dp(10), 0, 0, 0)
         compoundDrawablePadding = dp(4)
         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_feather_duster, 0, 0, 0)
@@ -287,12 +286,13 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = rippleBorderless(10)
-        setPadding(dp(11), dp(8), dp(8), dp(8))
+        minimumHeight = dp(COMPACT_TOUCH_HEIGHT_DP)
+        setPadding(dp(11), 0, dp(8), 0)
         setOnClickListener { addTab() }
     }
     sidebarNewTabPlus = TextView(this).apply {
         text = "+"
-        textSize = 20f
+        textSize = TextSize.PAGE_TITLE
         includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER
@@ -301,7 +301,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     newTabRow.addView(sidebarNewTabPlus)
     sidebarNewTabLabel = TextView(this).apply {
         text = "新しいタブ"
-        textSize = 15f
+        textSize = TextSize.ITEM
         includeFontPadding = false
         setTextColor(muted)
         setPadding(dp(11), 0, 0, 0)
@@ -321,6 +321,10 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         clipChildren = false
         addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
+        // 行の横の動きは切らずに、上下の見出しや下部のアイコンへのはみ出しだけを切る。
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.clipBounds = Rect(-v.width, 0, v.width * 2, v.height)
+        }
     }
     spaceContentBox.addView(tabScrollWrap)
     bar.addView(spaceContentBox)
@@ -336,25 +340,23 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     // left = archive box, center = space indicators (hidden when only 1 space),
     // right = "+" to add a new space.
     val footer = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply {
-            topMargin = dp(4)
-        }
+        layoutParams = LinearLayout.LayoutParams(-1, dp(COMPACT_TOUCH_HEIGHT_DP))
     }
     installSidebarHorizontalSwipe(footer, consumeDown = false)
     sidebarArchiveIcon = ArchiveBoxIconView(this, muted).apply {
         contentDescription = "履歴とアーカイブ"
         setOnClickListener { openHistoryPageAnimated() }
     }
-    footer.addView(sidebarArchiveIcon, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+    footer.addView(sidebarArchiveIcon, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1).apply {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
     })
     spaceIndicatorBox = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
-        setPadding(dp(8), dp(6), dp(8), dp(6))
     }
-    footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-2, -2).apply {
-        gravity = Gravity.CENTER
+    footer.addView(spaceIndicatorBox, FrameLayout.LayoutParams(-1, -1).apply {
+        leftMargin = dp(TOUCH_TARGET_DP)
+        rightMargin = dp(TOUCH_TARGET_DP)
     })
     sidebarAddSpaceBtn = TextView(this).apply {
         text = "+"
@@ -364,7 +366,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         contentDescription = "スペースを追加"
         setOnClickListener { promptNewSpace() }
     }
-    footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(36), dp(36)).apply {
+    footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1).apply {
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
     })
     bar.addView(footer)
@@ -435,6 +437,8 @@ internal fun MainActivity.rebuildSpaceIndicators() {
     val curId = state.currentSpaceId
     val curIdx = state.spaces.indexOfFirst { it.id == curId }.coerceAtLeast(0)
     val palette = themePalette
+    val available = sidebarWidth - sidebar.paddingLeft - sidebar.paddingRight - dp(TOUCH_TARGET_DP) * 2
+    val indicatorWidth = minOf(dp(TOUCH_TARGET_DP), available / state.spaces.size)
     state.spaces.forEachIndexed { idx, sp ->
         val active = sp.id == curId
         val pill = View(this).apply {
@@ -443,14 +447,12 @@ internal fun MainActivity.rebuildSpaceIndicators() {
                 else ThemePaletteFactory.withAlpha(palette.textMuted, 0x55),
                 4
             )
-            layoutParams = LinearLayout.LayoutParams(
-                if (active) dp(22) else dp(7),
-                dp(7)
-            ).apply {
-                leftMargin = dp(4)
-                rightMargin = dp(4)
-            }
+        }
+        // 見た目の点は小さいまま、周囲も押せるようにする。数が増えたら均等に縮めて収める。
+        val target = FrameLayout(this).apply {
             contentDescription = sp.name
+            isSelected = active
+            addView(pill, FrameLayout.LayoutParams(if (active) dp(22) else dp(7), dp(7), Gravity.CENTER))
             setOnClickListener {
                 if (sp.id != state.currentSpaceId) {
                     val dir = if (idx > curIdx) 1 else -1
@@ -458,7 +460,7 @@ internal fun MainActivity.rebuildSpaceIndicators() {
                 }
             }
         }
-        spaceIndicatorBox.addView(pill)
+        spaceIndicatorBox.addView(target, LinearLayout.LayoutParams(indicatorWidth, -1))
     }
 }
 

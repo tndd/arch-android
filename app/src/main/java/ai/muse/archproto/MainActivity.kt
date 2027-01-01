@@ -176,9 +176,10 @@ class MainActivity : Activity() {
     internal val activeSheetOverlay: FrameLayout?
         get() = sheetPresenter?.overlay
     internal var webErrorOverlay: View? = null
-    internal var lastTopInset = 0
-    internal var lastBottomInset = 0
-    internal var lastImeInset = 0
+    internal var insets = ScreenInsets()
+    internal val lastTopInset: Int get() = insets.top
+    internal val lastBottomInset: Int get() = insets.bottom
+    internal val lastImeInset: Int get() = insets.ime
     internal var openSwipeView: View? = null
 
     // Arc-style Command Bar controller (shown for arch://newtab tabs)
@@ -191,7 +192,12 @@ class MainActivity : Activity() {
     internal val drag = DragDropState()
     internal var sidebarWidth = 0
     internal var sidebarOpen = false
-    internal var sidebarPinnedTwoPane = false
+    /** 2ペイン固定の希望。画面が狭い間は [isTwoPaneActive] が false になるだけで、希望は残す。 */
+    internal var sidebarPinnedTwoPane: Boolean
+        get() = isStateInitialized() && state.twoPaneSidebar
+        set(value) { state.twoPaneSidebar = value }
+    /** 直前の配置が2ペインだったか。折りたたんだ瞬間の検出に使う。 */
+    internal var twoPaneApplied = false
     internal var sidebarDirty = false
     internal fun canUseTwoPane(): Boolean =
         resources.displayMetrics.widthPixels >= dp(TWO_PANE_MIN_WIDTH_DP)
@@ -463,7 +469,7 @@ class MainActivity : Activity() {
         pageStopPill = TextView(this).apply {
             text = "✕ 停止"
             contentDescription = "読み込みを停止"
-            textSize = 11.5f
+            textSize = TextSize.SMALL
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(textMain)
             background = rippleRounded(
@@ -744,7 +750,7 @@ class MainActivity : Activity() {
             pageProgressBar.visibility = View.GONE
             topBarBackdrop.visibility = View.GONE
             bottomBarBackdrop.visibility = View.GONE
-            webContainer.setPadding(0, 0, 0, 0)
+            applyPageInsets()
             webViewManager.onPipModeChanged(
                 isInPip = true,
                 isChangingConfigurations = isChangingConfigurations,
@@ -761,7 +767,7 @@ class MainActivity : Activity() {
             pageProgressBar.visibility = View.VISIBLE
             topBarBackdrop.visibility = View.VISIBLE
             bottomBarBackdrop.visibility = View.VISIBLE
-            webContainer.setPadding(0, lastTopInset, 0, lastBottomInset)
+            applyPageInsets()
             syncSystemBarAppearance(animate = false)
             webView.requestLayout()
             applyTwoPaneLayout()
@@ -792,6 +798,15 @@ class MainActivity : Activity() {
             (sidebarOpen && !isTwoPaneActive) ||
             commandBarVisible
 
+    /** 新規タブ画面から、開いた元のタブ（なければ最近使ったタブ）へ戻る。戻り先がなければ false。 */
+    private fun returnFromNewTab(): Boolean {
+        if (pageAnimBusy) return true
+        val origin = findCommandBarOriginTab() ?: return false
+        prepareOriginWebViewUnderCommandBar(origin)
+        commitDismissCommandBarToOrigin(origin)
+        return true
+    }
+
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false
         return when {
@@ -808,7 +823,8 @@ class MainActivity : Activity() {
                 setCommandBarMode(CommandSearchMode.NORMAL)
                 true
             }
-            !commandBarVisible && webView.canGoBack() -> { goBackAnimated(); true }
+            commandBarVisible -> returnFromNewTab()
+            webView.canGoBack() -> { goBackAnimated(); true }
             else -> false
         }
     }

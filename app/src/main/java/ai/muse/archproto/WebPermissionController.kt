@@ -111,11 +111,7 @@ internal class WebPermissionController(private val activity: MainActivity) {
                     return
                 }
             }
-            val msg = TextView(this).apply {
-                text = "「$originHost」が ${labels.distinct().joinToString("・")} へのアクセスを要求しています。"
-                textSize = 14.5f
-                setTextColor(muted)
-            }
+            val msg = dialogMessage("「$originHost」が ${labels.distinct().joinToString("・")} へのアクセスを要求しています。")
             showDarkDialog(
                 title = "サイトの権限要求",
                 body = msg,
@@ -183,11 +179,7 @@ internal class WebPermissionController(private val activity: MainActivity) {
                 }
                 null -> Unit
             }
-            val msg = TextView(this).apply {
-                text = "「$host」が現在地の利用を要求しています。"
-                textSize = 14.5f
-                setTextColor(muted)
-            }
+            val msg = dialogMessage("「$host」が現在地の利用を要求しています。")
             showDarkDialog(
                 title = "位置情報の要求",
                 body = msg,

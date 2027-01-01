@@ -18,10 +18,7 @@ internal class TabChromeClient(
     private val tabId: Long
 ) : WebChromeClient() {
     override fun onProgressChanged(view: WebView, newProgress: Int) {
-        if (newProgress >= 100) manager.setTabLoading(tabId, false)
-        if (activity.state.activeDisplayTabId() == tabId) {
-            activity.updatePageProgress(newProgress)
-        }
+        manager.onTabProgress(tabId, newProgress)
     }
 
     override fun onReceivedTitle(view: WebView, title: String?) {
@@ -47,16 +44,7 @@ internal class TabChromeClient(
                 }
             }
             activity.saveState()
-            if (!activity.sidebarOpen) {
-                activity.sidebarDirty = true
-            } else if (activity.sidebarInteractionBusy) {
-                activity.sidebarRefreshDeferred = true
-            } else if (activity.openSwipeView == null &&
-                activity.state.activeDisplayTabId() == tabId
-            ) {
-                activity.rebuildPinned()
-                activity.rebuildTabList()
-            }
+            activity.refreshTabRow(tabId)
         }
     }
 

@@ -277,7 +277,8 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
     val inputRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), dp(12), dp(12), dp(12))
+        minimumHeight = dp(56)
+        setPadding(dp(16), dp(4), dp(4), dp(4))
     }
     commandBarInputRow = inputRow
     commandBarSearchIcon = SearchIconView(this, themePalette.accentColor)
@@ -285,7 +286,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         rightMargin = dp(10)
     })
     val modeChip = TextView(this).apply {
-        textSize = 12.5f
+        textSize = TextSize.SMALL
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         visibility = View.GONE
@@ -328,7 +329,7 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
         }
     }.apply {
         hint = CommandSearchMode.NORMAL.hintText
-        textSize = 17f
+        textSize = TextSize.TITLE
         setTextColor(textMain)
         setHintTextColor(muted)
         background = null
@@ -394,11 +395,12 @@ internal fun MainActivity.buildCommandBarOverlay(): FrameLayout {
 
     val clearBtn = TextView(this).apply {
         text = "✕"
-        textSize = 14f
+        contentDescription = "入力を消去"
+        textSize = TextSize.BODY
         setTextColor(muted)
         gravity = Gravity.CENTER
         visibility = View.GONE
-        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP))
         setOnClickListener {
             input.setText("")
             setCommandBarMode(CommandSearchMode.NORMAL)
@@ -481,6 +483,9 @@ internal fun MainActivity.commandBarModeColor(mode: CommandSearchMode): Int = wh
     CommandSearchMode.PICKER, CommandSearchMode.NORMAL -> textMain
 }
 
+internal fun MainActivity.commandBarBadgeColors(tint: Int): ThemePaletteFactory.BadgeColors =
+    ThemePaletteFactory.badgeColors(themePalette.commandBarCard, tint, themePalette.isLight)
+
 internal fun MainActivity.setCommandBarMode(next: CommandSearchMode) {
     if (!uiReady) return
     commandBarMode = next
@@ -498,10 +503,10 @@ internal fun MainActivity.updateCommandBarModeChrome() {
     if (mode == CommandSearchMode.NORMAL) {
         commandBarModeChip.visibility = View.GONE
     } else {
-        val color = commandBarModeColor(mode)
+        val colors = commandBarBadgeColors(commandBarModeColor(mode))
         commandBarModeChip.text = "${mode.label} ×"
-        commandBarModeChip.setTextColor(color)
-        commandBarModeChip.background = rounded(ThemePaletteFactory.withAlpha(color, 0x30), 9)
+        commandBarModeChip.setTextColor(colors.text)
+        commandBarModeChip.background = rounded(colors.background, 9)
         commandBarModeChip.visibility = View.VISIBLE
     }
     val hasText = commandBarInput.text?.isNotEmpty() == true

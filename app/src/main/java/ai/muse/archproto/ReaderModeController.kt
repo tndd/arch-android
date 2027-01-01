@@ -108,7 +108,7 @@ internal class ReaderModeController(private val activity: MainActivity) {
             })
             bar.addView(TextView(this).apply {
                 text = "リーダー表示 · $host"
-                textSize = 13f
+                textSize = TextSize.LABEL
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(textMain)
                 maxLines = 1
@@ -117,7 +117,7 @@ internal class ReaderModeController(private val activity: MainActivity) {
             })
             bar.addView(TextView(this).apply {
                 text = "元のページ"
-                textSize = 12.5f
+                textSize = TextSize.SMALL
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
                 background = rounded(palette.accentColor, 9)

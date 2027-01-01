@@ -31,14 +31,14 @@ internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -
     page.addView(TextView(this).apply {
         text = "前回のクラッシュレポート"
         setTextColor(textMain)
-        textSize = 17f
+        textSize = TextSize.TITLE
         setTypeface(typeface, Typeface.BOLD)
     })
     val scroll = ScrollView(this)
     scroll.addView(TextView(this).apply {
         text = report
         setTextColor(muted)
-        textSize = 11f
+        textSize = TextSize.CAPTION
         typeface = Typeface.MONOSPACE
         setTextIsSelectable(true)
     })
@@ -46,7 +46,7 @@ internal fun MainActivity.showCrashReportScreen(report: String, onContinue: () -
     page.addView(TextView(this).apply {
         text = "このまま起動する"
         setTextColor(Color.WHITE)
-        textSize = 15f
+        textSize = TextSize.ITEM
         gravity = Gravity.CENTER
         background = rounded(palette.accentColor, 22)
         setPadding(0, dp(12), 0, dp(12))
@@ -81,30 +81,11 @@ internal fun MainActivity.setupEdgeToEdge() {
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
     }
     root.setOnApplyWindowInsetsListener { _, insets ->
-        val topInset: Int
-        val bottomInset: Int
-        val imeInset: Int
-        if (Build.VERSION.SDK_INT >= 30) {
-            val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            val ime = insets.getInsets(WindowInsets.Type.ime())
-            topInset = bars.top
-            bottomInset = bars.bottom
-            imeInset = ime.bottom
-        } else {
-            @Suppress("DEPRECATION")
-            topInset = insets.systemWindowInsetTop
-            @Suppress("DEPRECATION")
-            bottomInset = insets.systemWindowInsetBottom
-            imeInset = 0
-        }
-        lastTopInset = topInset
-        lastBottomInset = bottomInset
-        lastImeInset = imeInset
-        if (isInPictureInPictureMode) {
-            webContainer.setPadding(0, 0, 0, 0)
-        } else {
-            webContainer.setPadding(0, topInset, 0, bottomInset)
-        }
+        val current = ScreenInsets.from(insets)
+        this.insets = current
+        val topInset = current.top
+        val bottomInset = current.bottom
+        applyPageInsets()
         (topBarBackdrop.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.height != topInset) {
                 lp.height = topInset
@@ -124,10 +105,12 @@ internal fun MainActivity.setupEdgeToEdge() {
             }
         }
         sidebar.setPadding(dp(16), dp(12) + topInset, dp(16), bottomInset)
-        overlayPanels.forEach { it.applyInsets(topInset, bottomInset, imeInset) }
+        overlayPanels.forEach { it.applyInsets(topInset, bottomInset, current.ime) }
         syncSystemBarAppearance(animate = false)
         insets
     }
+    // キーボードを出したまま、ページ内とアプリの入力欄を行き来した場合も余白を合わせ直す。
+    root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> if (uiReady) applyPageInsets() }
     if (Build.VERSION.SDK_INT >= 30) {
         root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(
             DISPATCH_MODE_CONTINUE_ON_SUBTREE
@@ -136,14 +119,27 @@ internal fun MainActivity.setupEdgeToEdge() {
                 insets: WindowInsets,
                 runningAnimations: MutableList<WindowInsetsAnimation>
             ): WindowInsets {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                val ime = insets.getInsets(WindowInsets.Type.ime())
-                lastImeInset = ime.bottom
-                overlayPanels.forEach { it.applyInsets(bars.top, bars.bottom, ime.bottom) }
+                val current = ScreenInsets.from(insets)
+                this@setupEdgeToEdge.insets = current
+                overlayPanels.forEach { it.applyInsets(current.top, current.bottom, current.ime) }
                 return insets
             }
         })
     }
+}
+
+/** ページと画面全体の余白を [MainActivity.insets] に合わせる唯一の場所。 */
+internal fun MainActivity.applyPageInsets() {
+    if (isInPictureInPictureMode) {
+        root.setPadding(0, 0, 0, 0)
+        webContainer.setPadding(0, 0, 0, 0)
+        return
+    }
+    // 横向きのナビゲーションバーなど、左右の余白は全パネル共通なので root で避ける。
+    root.setPadding(insets.left, 0, insets.right, 0)
+    // ページ内の入力欄を使っているときだけ、キーボードの分だけページを縮める。
+    val typingInPage = isWebViewInitialized() && webView.hasFocus()
+    webContainer.setPadding(0, insets.top, 0, insets.pageBottom(typingInPage))
 }
 
 internal fun MainActivity.probeWebSystemBarColors(target: WebView) {
@@ -233,6 +229,23 @@ private fun MainActivity.applySystemBarIconContrast(lightStatusBar: Boolean, lig
     }
 }
 
+/** 表示するタブが変わったとき、進捗バーと停止ボタンをそのタブの状態に合わせる。 */
+internal fun MainActivity.showTabProgress(progress: Int?) {
+    if (!uiReady) return
+    if (progress != null) {
+        updatePageProgress(progress)
+        return
+    }
+    activePageLoading = false
+    addressReloadStopBtn.stopping = false
+    addressReloadStopBtn.contentDescription = "再読み込み"
+    pageProgressBar.animate().cancel()
+    pageProgressBar.alpha = 0f
+    pageProgressBar.scaleX = 0f
+    pageStopPill.animate().cancel()
+    pageStopPill.visibility = View.GONE
+}
+
 internal fun MainActivity.updatePageProgress(progress: Int) {
     if (!uiReady) return
     val p = progress.coerceIn(0, 100)
@@ -296,16 +309,17 @@ internal fun MainActivity.toggleTwoPaneSidebar() {
     }
     applyTwoPaneLayout()
     hapticTick(sidebarPinBtn)
+    saveState()
     refreshSidebarDynamic()
 }
 
 internal fun MainActivity.applyTwoPaneLayout() {
     if (!uiReady || isInPictureInPictureMode) return
     val eligible = canUseTwoPane()
-    if (!eligible && sidebarPinnedTwoPane) {
-        sidebarPinnedTwoPane = false
-    }
     val active = isTwoPaneActive
+    // 折りたたんで狭くなったときは、開きっぱなしのサイドバーでページを隠さない。
+    if (twoPaneApplied && !eligible) sidebarOpen = false
+    twoPaneApplied = active
     sidebarPinBtn.visibility = if (eligible) View.VISIBLE else View.GONE
     sidebarPinBtn.background = if (active) {
         rounded(ThemePaletteFactory.withAlpha(themePalette.accentColor, 0x33), 10, themePalette.accentColor, 1)
