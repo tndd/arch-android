@@ -12,6 +12,8 @@ import android.widget.TextView
 
 // ---- Stage 1: Compact Quick Sheet (Site Control Center) --------------------
 
+private fun SettingsController.quickControlColor(): Int = cardSurfaceColor(0x6E)
+
 private fun SettingsController.quickActionTile(
     icon: View,
     label: String,
@@ -31,7 +33,7 @@ private fun SettingsController.quickActionTile(
                 1
             )
         } else {
-            activity.rippleRounded(cardSurfaceColor(if (enabled) 0x6E else 0x3A), 12)
+            activity.rippleRounded(if (enabled) quickControlColor() else cardSurfaceColor(0x3A), 12)
         }
         alpha = if (enabled) 1f else 0.45f
         isEnabled = enabled
@@ -72,7 +74,7 @@ private fun SettingsController.quickActionRow(
                 ThemePaletteFactory.withAlpha(accent, 0xA8), 1
             )
         } else {
-            activity.rippleRounded(cardSurfaceColor(0x6E), 12)
+            activity.rippleRounded(quickControlColor(), 12)
         }
         setPadding(activity.dp(12), 0, activity.dp(12), 0)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(topMarginDp) }
@@ -291,7 +293,7 @@ private fun SettingsController.siteExportRow(): View {
         setTextColor(activity.textMain)
         gravity = Gravity.CENTER
         minHeight = activity.dp(TOUCH_TARGET_DP)
-        background = activity.rippleRounded(cardSurfaceColor(0x6E), 11)
+        background = activity.rippleRounded(quickControlColor(), 11)
         setOnClickListener {
             activity.hapticTick(this)
             onClick()
@@ -332,7 +334,7 @@ private fun SettingsController.siteZoomRow(site: SiteContext): View {
     )
     row.addView(zoomStepperPill(
         currentZoom = zoom,
-        trackColor = cardSurfaceColor(0x6E),
+        trackColor = quickControlColor(),
         highlighted = custom,
         onDecrease = { setZoom(zoom - TEXT_ZOOM_STEP) },
         onIncrease = { setZoom(zoom + TEXT_ZOOM_STEP) },
