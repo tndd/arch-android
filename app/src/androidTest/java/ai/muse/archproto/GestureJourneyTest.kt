@@ -59,6 +59,10 @@ import org.junit.Test
  */
 class GestureJourneyTest : UiJourneyTestBase() {
 
+    private companion object {
+        const val STOCK_TRAY_TEXT = "ここに離してストックへ"
+    }
+
     // ---- Persisted state plumbing -------------------------------------------
 
     private fun space(state: JSONObject): JSONObject {
@@ -967,7 +971,123 @@ class GestureJourneyTest : UiJourneyTestBase() {
         }
     }
 
-    private fun launchOfflineSidebarFixture(): MainActivity {
+    // ---- 14. 空のストックへのドラッグ移動 (#127) ------------------------------
+    // 空のストックは高さがないので、ドラッグ中だけ区切り線の上に受け皿が出る。
+    // 離す位置はスペース見出しの高さ(区切り線より上)。
+
+    @Test
+    fun emptyStock_tabDrag_showsTray_and_stocksTab() {
+        launchOfflineSidebarFixture(emptyStock = true)
+        val target = stockTrayPoint()
+        val src = rowCenter(1)
+        val moonUrl = unpinnedUrls(awaitState("flow rows") { true })[1]
+
+        dragToStockTray(src, target, holdBeforeMoveMs = 900)
+
+        val after = awaitState("tab stocked") { s ->
+            tabsOf(s).any { it.getString("url") == moonUrl && it.optBoolean("pinned", false) }
+        }
+        assertEquals(1, tabsOf(after).count { it.optBoolean("pinned", false) })
+        assertTrayGone()
+    }
+
+    @Test
+    fun emptyStock_folderDrag_showsTray_and_stocksFolder() {
+        launchOfflineSidebarFixture(emptyStock = true, flowFolder = "Work")
+        // 閉じたストックへ落としても、移した先が見えるように開くことまで確認する。
+        collapseStock()
+        val target = stockTrayPoint()
+        val header = awaitObject("flow folder header") { device.findObject(By.text("Work")) }.visibleBounds
+
+        dragToStockTray(Point(header.centerX(), header.centerY()), target)
+
+        awaitState("folder and child stocked") { s ->
+            foldersOf(s).single().optBoolean("pinned", false) &&
+                tabsOf(s).single { it.getString("url") == URL_MOON }.optBoolean("pinned", false)
+        }
+        assertTrayGone()
+        awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
+        awaitObject("stocked folder visible") { device.findObject(By.text("Work")) }
+    }
+
+    @Test
+    fun emptyStock_tileDrag_showsTray_and_stocksTile() {
+        launchOfflineSidebarFixture(emptyStock = true)
+        val target = stockTrayPoint()
+        val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
+
+        dragToStockTray(Point(gemini.centerX(), gemini.centerY()), target)
+
+        awaitState("tile stocked") { s ->
+            URL_GEMINI !in favoriteUrls(s) &&
+                tabsOf(s).any { it.getString("url") == URL_GEMINI && it.optBoolean("pinned", false) }
+        }
+        assertTrayGone()
+    }
+
+    // 閉じたストックには落とす先の行がないので、項目があっても受け皿を出す。
+    @Test
+    fun collapsedStock_tabDrag_showsTray_and_appendsToStock() {
+        launchOfflineSidebarFixture()
+        collapseStock()
+        val target = stockTrayPoint()
+        val before = awaitState("flow rows") { true }
+        val stocked = tabsOf(before).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
+        val movedUrl = unpinnedUrls(before)[1]
+
+        dragToStockTray(rowCenter(1), target, holdBeforeMoveMs = 900)
+
+        val expected = stocked + movedUrl
+        awaitState("tab appended to collapsed Stock") { s ->
+            tabsOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("url") } == expected
+        }
+        assertTrayGone()
+        awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
+    }
+
+    private fun collapseStock() {
+        awaitObject("collapse Stock") { device.findObject(By.desc("ストックを閉じる")) }.click()
+        awaitObject("Stock collapsed") { device.findObject(By.desc("ストックを開く")) }
+    }
+
+    /** 見出し行の高さ。スペースメニューのボタンが同じ行にある。 */
+    private fun stockTrayPoint(): Point {
+        val menu = awaitObject("space menu") { device.findObject(By.desc("スペースメニュー")) }.visibleBounds
+        assertFalse("tray must be hidden before the drag", device.hasObject(By.text(STOCK_TRAY_TEXT)))
+        return Point(tabRecycler().visibleBounds.centerX(), menu.centerY())
+    }
+
+    /** 受け皿の上で指を止め、表示を確認してから離す。 */
+    private fun dragToStockTray(src: Point, dst: Point, holdBeforeMoveMs: Long = 0) {
+        val downTime = SystemClock.uptimeMillis()
+        inject(MotionEvent.ACTION_DOWN, src.x.toFloat(), src.y.toFloat(), downTime)
+        if (holdBeforeMoveMs > 0) SystemClock.sleep(holdBeforeMoveMs)
+        val steps = 28
+        for (i in 1..steps) {
+            inject(
+                MotionEvent.ACTION_MOVE,
+                src.x + (dst.x - src.x) * i / steps.toFloat(),
+                src.y + (dst.y - src.y) * i / steps.toFloat(),
+                downTime
+            )
+            SystemClock.sleep(20)
+        }
+        val shown = device.wait(Until.hasObject(By.text(STOCK_TRAY_TEXT)), 5_000)
+        inject(MotionEvent.ACTION_UP, dst.x.toFloat(), dst.y.toFloat(), downTime)
+        assertTrue("tray visible while dragging over empty Stock", shown)
+    }
+
+    private fun assertTrayGone() {
+        assertTrue(
+            "tray hides after the drop",
+            device.wait(Until.gone(By.text(STOCK_TRAY_TEXT)), 5_000)
+        )
+    }
+
+    private fun launchOfflineSidebarFixture(
+        emptyStock: Boolean = false,
+        flowFolder: String? = null
+    ): MainActivity {
         val context = instrumentation.targetContext
         val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
         seed.favorites.first().apply {
@@ -981,6 +1101,16 @@ class GestureJourneyTest : UiJourneyTestBase() {
         placeholder.pinnedUrl = placeholder.url
         placeholder.pinnedTitle = placeholder.title
         space.activeTabId = placeholder.id
+        if (emptyStock) {
+            placeholder.pinned = false
+            placeholder.pinnedUrl = null
+            placeholder.pinnedTitle = null
+        }
+        if (flowFolder != null) {
+            val folder = FolderData(seed.newId(), flowFolder, pinned = false)
+            space.folders += folder
+            space.tabs.single { it.url == URL_MOON }.folderId = folder.id
+        }
         java.io.File(context.filesDir, "arch-state.json").writeText(seed.toJson().toString())
         val intent = context.packageManager.getLaunchIntentForPackage(PKG)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

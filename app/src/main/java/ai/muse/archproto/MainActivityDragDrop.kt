@@ -114,6 +114,7 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     captureShelfSlots(if (tab.pinned && tab.folderId == null) tab else null)
     captureFlowSlots(if (!tab.pinned && tab.folderId == null) tab else null)
     captureTabFolderSlots(tab)
+    showStockDropTrayIfNeeded()
 
     val ghost = buildMorphGhostForTab(tab, rowW)
     drag.dragGhost = ghost
@@ -176,6 +177,7 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(w, h))
     captureFolderDragSlots(folder)
+    showStockDropTrayIfNeeded()
     drag.dragSource = row
     drag.dragTab = null
     drag.dragFav = null
@@ -189,10 +191,8 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
 
 private fun MainActivity.buildFolderZones(): List<DropZone> {
     val zones = mutableListOf<DropZone>()
-    if (uiReady && pinnedBox.isAttachedToWindow && pinnedBox.visibility == View.VISIBLE) {
-        val shelfRect = screenRect(pinnedBox)
-        if (shelfRect.height() == 0) shelfRect.bottom = shelfRect.top + tabRowH
-        zones += DropZone(shelfRect, DropZoneKind.SHELF, null, pinnedBox)
+    shelfFolderDropRect()?.let { r ->
+        zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     if (uiReady && tabScrollWrap.isAttachedToWindow) {
         zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, tabScrollWrap)
@@ -278,6 +278,7 @@ private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: F
     captureFavSlots(fav)
     captureShelfSlots(null)
     captureFlowSlots(null)
+    showStockDropTrayIfNeeded()
     positionDragGhost(downRawX, downRawY)
     tile.alpha = 0.0f
     drag.dragSource = tile
@@ -441,6 +442,11 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
             }
         }
         DropZoneKind.SHELF -> {
+            if (stockDropTray.visibility == View.VISIBLE) {
+                styleStockDropTray(hovered = true)
+                drag.dragHighlightRestore = { styleStockDropTray(hovered = false) }
+                return
+            }
             val isEmptyShelf = if (drag.dragFolder != null) {
                 drag.shelfFolderBlocks.isEmpty() && drag.shelfUnfiledViewsForFolder.isEmpty()
             } else {
@@ -462,6 +468,7 @@ private fun MainActivity.clearDragHighlight() {
 internal fun MainActivity.cleanupDragViews() {
     drag.ghostDragActive = false
     clearDragHighlight()
+    hideStockDropTray()
     resetAllDisplacements()
     drag.dragGhost?.let { root.removeView(it) }
     drag.dragGhost = null

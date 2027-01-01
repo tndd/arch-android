@@ -218,12 +218,16 @@ private fun MainActivity.promptAddFavoriteByUrl() {
     }
 }
 
+private fun MainActivity.stockToggleDescription(): String =
+    if (stockExpanded) "ストックを閉じる" else "ストックを開く"
+
 private fun MainActivity.toggleStockSection() {
     stockExpanded = !stockExpanded
     spaceChevronView?.animate()
         ?.rotation(if (stockExpanded) 0f else 90f)
         ?.setDuration(180)
         ?.start()
+    spaceChevronView?.contentDescription = stockToggleDescription()
     if (!uiReady) return
     stockToggleAnimator?.cancel()
     stockToggleAnimator = null
@@ -332,7 +336,7 @@ internal fun MainActivity.rebuildSpaceHeader() {
     val chevron = ChevronIconView(this, muted).apply {
         rotation = if (stockExpanded) 0f else 90f
         layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-        contentDescription = if (stockExpanded) "ストックを閉じる" else "ストックを開く"
+        contentDescription = stockToggleDescription()
     }
     spaceChevronView = chevron
     spaceHeaderBox.addView(chevron)
