@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.webkit.GeolocationPermissions
 import android.webkit.WebView
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -76,6 +78,38 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
     private fun saveTabStates() = main {
         activity.webViewManager.onActivityPause()
         activity.webViewManager.onActivityResume()
+    }
+
+    /** ページ全体を覆うリンクを実際に長押しする。 */
+    private fun longPressLink(pageUrl: String, linkUrl: String) {
+        open(pageUrl)
+        js(activity.webView, "document.body.innerHTML='<a href=\"$linkUrl\" style=\"position:fixed;inset:0\">link</a>'")
+        SystemClock.sleep(500)
+        val spot = main { IntArray(2).also { activity.webView.getLocationOnScreen(it) }
+            .let { it[0] + activity.webView.width / 2 to it[1] + activity.webView.height / 2 } }
+        // 同じ位置へのスワイプは長押しになる(1ステップは約5ms)。
+        device.swipe(spot.first, spot.second, spot.first, spot.second, 240)
+        assertTrue("リンクのメニュー", device.wait(Until.hasObject(By.text("新しいタブで開く")), 5_000))
+    }
+
+    @Test fun linkLongPress_opensInFolderOfCurrentTab() {
+        start()
+        longPressLink(PAGE_A, PAGE_B)
+        assertFalse("未分類のタブでは出さない", device.hasObject(By.text("フォルダで開く")))
+        device.pressBack()
+        val folderId = main {
+            val folder = activity.state.createFolder("Read", 0xFF5B8CFF.toInt(), true)
+            tab(TAB).pinTo(folder.id)
+            folder.id
+        }
+        longPressLink(PAGE_A, PAGE_B)
+        device.findObject(By.text("フォルダで開く")).click()
+        awaitCondition("フォルダ内のタブ") {
+            main {
+                val opened = activity.space.activeTab()!!
+                opened.id != TAB && opened.folderId == folderId && opened.pinned && opened.url == PAGE_B
+            }
+        }
     }
 
     @Test fun autoClose_keepsTabThatWasJustLeft() {
