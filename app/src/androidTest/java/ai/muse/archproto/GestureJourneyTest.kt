@@ -350,6 +350,42 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     @Test
+    fun dragAtEdges_scrollsBothWaysAndDropsOnGrid() {
+        val activity = launchOfflineSidebarFixture(extraTabs = 30)
+        val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
+        val src = rowCenter(1)
+        val grid = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
+        val list = tabRecycler().visibleBounds
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
+        fun holdAtEdge(direction: Int) {
+            val y = if (direction > 0) list.bottom - 5 else list.top + 5
+            send(MotionEvent.ACTION_MOVE, src.x, y)
+            awaitCondition("drag reaches edge $direction") {
+                var reached = false
+                instrumentation.runOnMainSync {
+                    reached = activity.dragInProgress && !activity.tabRecycler.canScrollVertically(direction) &&
+                        activity.tabRecycler.canScrollVertically(-direction)
+                }
+                reached
+            }
+        }
+        send(MotionEvent.ACTION_DOWN, src.x, src.y)
+        try {
+            SystemClock.sleep(900)
+            send(MotionEvent.ACTION_MOVE, src.x, src.y + rowHPx / 3)
+            holdAtEdge(1)
+            holdAtEdge(-1)
+            send(MotionEvent.ACTION_MOVE, grid.centerX(), grid.centerY())
+        } finally {
+            send(MotionEvent.ACTION_UP, grid.centerX(), grid.centerY())
+        }
+        val after = awaitState("Moon moved to grid") { URL_MOON in favoriteUrls(it) }
+        assertEquals(unpinnedUrls(before) - URL_MOON, unpinnedUrls(after))
+        assertEquals(1, favoriteUrls(after).count { it == URL_MOON })
+    }
+
+    @Test
     fun quickVerticalSwipe_onTabRows_scrollsWithoutReordering() {
         val activity = launchOfflineSidebarFixture(extraTabs = 30)
         val address = Rect()
