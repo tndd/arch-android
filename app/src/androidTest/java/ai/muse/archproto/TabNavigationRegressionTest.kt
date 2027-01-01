@@ -96,12 +96,22 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
         start()
         longPressLink(PAGE_A, PAGE_B)
         assertFalse("未分類のタブでは出さない", device.hasObject(By.text("フォルダで開く")))
+        assertFalse(device.hasObject(By.text("バックグラウンドでフォルダで開く")))
         device.pressBack()
         val folderId = main {
             val folder = activity.state.createFolder("Read", 0xFF5B8CFF.toInt(), true)
             tab(TAB).pinTo(folder.id)
             folder.id
         }
+        longPressLink(PAGE_A, PAGE_B)
+        device.findObject(By.text("バックグラウンドでフォルダで開く")).click()
+        awaitCondition("裏で開いたフォルダ内のタブ") {
+            main {
+                activity.space.activeTab()!!.id == TAB &&
+                    activity.space.tabs.any { it.id != TAB && it.folderId == folderId && it.url == PAGE_B }
+            }
+        }
+
         longPressLink(PAGE_A, PAGE_B)
         device.findObject(By.text("フォルダで開く")).click()
         awaitCondition("フォルダ内のタブ") {

@@ -161,8 +161,8 @@ internal fun MainActivity.handleExternalScheme(url: String, source: WebView): Bo
     }
 }
 
-internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String) {
-    val tab = state.openTab(url, title, background = true)
+internal fun MainActivity.addBackgroundTabWithUrl(url: String, title: String, folderId: Long? = null) {
+    val tab = state.openTab(url, title, folderId, background = true)
     saveState()
     refreshSidebarDynamic()
     showInfoSnackbar("バックグラウンドで開きました", actionLabel = "切り替え") {
@@ -181,10 +181,14 @@ internal fun MainActivity.showLinkContextMenu(
     val actions = mutableListOf<Pair<String, () -> Unit>>()
     if (url.startsWith("http://") || url.startsWith("https://")) {
         actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
-        state.folderOfTab(sourceTabId)?.let { folder ->
+        val folder = state.folderOfTab(sourceTabId)
+        if (folder != null) {
             actions += "フォルダで開く" to { addTabWithUrl(url, display, folder.id) }
         }
         actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
+        if (folder != null) {
+            actions += "バックグラウンドでフォルダで開く" to { addBackgroundTabWithUrl(url, display, folder.id) }
+        }
     }
     val dlImage = imageUrl ?: if (isImage) url else null
     if (!dlImage.isNullOrBlank()) {
