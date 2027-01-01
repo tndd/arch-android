@@ -48,7 +48,8 @@ internal fun BrowserState.openTab(
     title: String = NEW_TAB_TITLE,
     folderId: Long? = null,
     background: Boolean = false,
-    lastActiveTime: Long = 0L
+    // 裏で開いたタブも、開いた時点から自動削除までの時間を数える。
+    lastActiveTime: Long = if (background) System.currentTimeMillis() else 0L
 ): TabData {
     val space = currentSpace()
     val folder = folderId?.let { id -> space.folders.firstOrNull { it.id == id } }
