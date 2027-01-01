@@ -797,6 +797,15 @@ class MainActivity : Activity() {
             (sidebarOpen && !isTwoPaneActive) ||
             commandBarVisible
 
+    /** 新規タブ画面から、開いた元のタブ（なければ最近使ったタブ）へ戻る。戻り先がなければ false。 */
+    private fun returnFromNewTab(): Boolean {
+        if (pageAnimBusy) return true
+        val origin = findCommandBarOriginTab() ?: return false
+        prepareOriginWebViewUnderCommandBar(origin)
+        commitDismissCommandBarToOrigin(origin)
+        return true
+    }
+
     private fun handleBackAction(): Boolean {
         if (crashReportShown) return false
         return when {
@@ -813,7 +822,8 @@ class MainActivity : Activity() {
                 setCommandBarMode(CommandSearchMode.NORMAL)
                 true
             }
-            !commandBarVisible && webView.canGoBack() -> { goBackAnimated(); true }
+            commandBarVisible -> returnFromNewTab()
+            webView.canGoBack() -> { goBackAnimated(); true }
             else -> false
         }
     }
