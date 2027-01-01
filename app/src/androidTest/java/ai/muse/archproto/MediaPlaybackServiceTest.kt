@@ -5,9 +5,12 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Before
 import org.junit.Test
 
 class MediaPlaybackServiceTest {
+    @Before fun resetState() = resetAppState()
+
     @Test fun rapidSwitch_keepsLatestPlaybackAndStopsCleanly() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
