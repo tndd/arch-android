@@ -64,6 +64,13 @@ internal fun BrowserState.openTab(
     return tab
 }
 
+/** 現在のスペースで [tabId] のタブが属するフォルダ。お気に入りや未分類のタブは null。 */
+internal fun BrowserState.folderOfTab(tabId: Long): FolderData? {
+    val space = currentSpace()
+    val folderId = space.tabs.firstOrNull { it.id == tabId }?.folderId ?: return null
+    return space.folders.firstOrNull { it.id == folderId }
+}
+
 internal fun BrowserState.addFavorite(name: String, url: String): Boolean {
     if (isFavoriteUrl(url)) return false
     favorites += FavoriteData(name, url, tabId = newId())

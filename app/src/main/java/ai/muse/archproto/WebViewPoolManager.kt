@@ -305,16 +305,17 @@ internal class WebViewPoolManager(
                 val wvTarget = view as WebView
                 val hit = wvTarget.hitTestResult
                 val extra = hit.extra
+                val sourceTabId = ownerOf(wvTarget) ?: tabId
                 when (hit.type) {
                     WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
                         if (!extra.isNullOrBlank()) {
-                            activity.showLinkContextMenu(extra, isImage = false)
+                            activity.showLinkContextMenu(sourceTabId, extra, isImage = false)
                             true
                         } else false
                     }
                     WebView.HitTestResult.IMAGE_TYPE -> {
                         if (!extra.isNullOrBlank()) {
-                            activity.showLinkContextMenu(extra, isImage = true, imageUrl = extra)
+                            activity.showLinkContextMenu(sourceTabId, extra, isImage = true, imageUrl = extra)
                             true
                         } else false
                     }
@@ -325,7 +326,7 @@ internal class WebViewPoolManager(
                                 val href = m.data.getString("url")?.takeIf { it.isNotBlank() } ?: extra
                                 val src = m.data.getString("src")?.takeIf { it.isNotBlank() } ?: extra
                                 if (!href.isNullOrBlank()) {
-                                    activity.showLinkContextMenu(href, isImage = true, imageUrl = src)
+                                    activity.showLinkContextMenu(sourceTabId, href, isImage = true, imageUrl = src)
                                 }
                                 true
                             }

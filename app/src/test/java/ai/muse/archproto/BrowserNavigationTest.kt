@@ -53,6 +53,17 @@ class BrowserNavigationTest {
         assertNull(state.openTab(folderId = -42L).folderId)
     }
 
+    @Test fun folderOfTabIsFoundOnlyForTabsInsideFolder() {
+        val folder = FolderData(state.newId(), "Read")
+        first.folders += folder
+        val inside = state.openTab("https://example.org", "Example", folder.id)
+        assertSame(folder, state.folderOfTab(inside.id))
+        assertNull(state.folderOfTab(first.tabs.first().id))
+        assertNull(state.folderOfTab(favorite.tabId))
+        first.folders -= folder
+        assertNull(state.folderOfTab(inside.id))
+    }
+
     @Test fun removingSelectedFavoriteRevealsSpaceAndRejectsStaleSelection() {
         state.selectFavorite(favorite)
         assertFalse(state.addFavorite("Duplicate", favorite.url))
