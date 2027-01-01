@@ -994,6 +994,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
     @Test
     fun emptyStock_folderDrag_showsTray_and_stocksFolder() {
         launchOfflineSidebarFixture(emptyStock = true, flowFolder = "Work")
+        // 閉じたストックへ落としても、移した先が見えるように開くことまで確認する。
+        awaitObject("collapse Stock") { device.findObject(By.desc("ストックを閉じる")) }.click()
         val target = stockTrayPoint()
         val header = awaitObject("flow folder header") { device.findObject(By.text("Work")) }.visibleBounds
 
@@ -1004,6 +1006,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
                 tabsOf(s).single { it.getString("url") == URL_MOON }.optBoolean("pinned", false)
         }
         assertTrayGone()
+        awaitObject("stocked folder visible") { device.findObject(By.text("Work")) }
     }
 
     @Test

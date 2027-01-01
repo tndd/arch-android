@@ -1,6 +1,7 @@
 package ai.muse.archproto
 
 import android.net.Uri
+import android.view.View
 import kotlin.math.abs
 
 // ---- Drop execution for tabs, folders & favorite tiles ---------------------
@@ -30,6 +31,10 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
     val flowFolderSnapshot = drag.flowFolderBlocks.map { it.folder }
 
     val moved = abs(rawX - startRawX) > dpF(12) || abs(rawY - startRawY) > dpF(12)
+    // 受け皿に離した項目が、閉じたストックに入って見えなくならないようにする。
+    if (zone?.kind == DropZoneKind.SHELF && stockDropTray.visibility == View.VISIBLE) {
+        stockExpanded = true
+    }
     cleanupDragViews()
 
     when {
