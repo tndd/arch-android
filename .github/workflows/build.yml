@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review はドラフト解除の時点で画面テストを動かすために必要。
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # Cancel only superseded runs of the same pull request. Pushes/tags/manual
@@ -37,8 +39,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          # 同じリポジトリ内の PR でも再実行時にタスク出力を再利用する。
-          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          # PR は main のキャッシュを読むだけにし、PR ごとの保存で容量を増やさない。
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Restore the project's shared debug keystore from a secret so the
       # CI build is signed with the same key as the manual builds and
@@ -73,8 +75,10 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # ドラフト PR は assemble だけを動かす。後続の build と release は連動して skipped になる。
   instrumentation:
     needs: assemble
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -123,8 +127,9 @@ jobs:
           key: avd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.avd-environment.outputs.image }}-34-default-x86_64
 
       # キャッシュが存在しない場合だけ、1台目でテスト前の状態を保存する。
+      # 1件約2.2GBあるので保存は main だけにする。PR は main の保存分を読む。
       - name: Generate clean emulator snapshot
-        if: matrix.shard == 0 && steps.avd-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.shard == 0 && steps.avd-cache.outputs.cache-hit != 'true'
         id: create-snapshot
         uses: reactivecircus/android-emulator-runner@v2
         continue-on-error: true
@@ -237,6 +242,27 @@ jobs:
           name: arch-debug-androidtest-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
+
+  # 使われなくなったキャッシュ(古いランナーイメージの AVD など)を消し、上限10GBに収める。
+  # この実行が使った分のアクセス日時が更新された後に消すため、テストの後に動かす。
+  prune-caches:
+    needs: [assemble, instrumentation]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - name: Delete caches unused for 24 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/prune-caches.sh
 
   # 検証済みの APK を版ごとの正式リリースとして公開する。
   # main の先頭コミットだけが対象で、タグ v1.1.<移行後の第一親の件数> をそのコミットに作成する。

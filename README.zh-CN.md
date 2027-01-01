@@ -90,7 +90,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### CI 与测试流水线
 
-[.github/workflows/build.yml](.github/workflows/build.yml) 会在每次 push / PR 时自动执行以下任务：
+[.github/workflows/build.yml](.github/workflows/build.yml) 会在每次 push / PR 时自动执行以下任务。草稿 PR 只运行 `assemble`，转为可评审（ready for review）时运行全部测试：
 
 | 任务 | 说明 |
 | :--- | :--- |

@@ -95,7 +95,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### CI / テストパイプライン
 
-[.github/workflows/build.yml](.github/workflows/build.yml) により、push / PR ごとに以下を自動実行します。
+[.github/workflows/build.yml](.github/workflows/build.yml) により、push / PR ごとに以下を自動実行します。ドラフト PR では `assemble` だけを動かし、レビュー可能に切り替えた時点で全テストを実行します。
 
 | ジョブ | 内容 |
 | :--- | :--- |
