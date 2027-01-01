@@ -27,7 +27,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 
 /**
@@ -151,14 +150,12 @@ class MainActivity : Activity() {
     internal lateinit var sidebarArchiveIcon: ArchiveBoxIconView
     internal lateinit var sidebarAddSpaceBtn: TextView
     internal lateinit var favBox: LinearLayout
-    internal lateinit var spaceContentBox: LinearLayout
     internal lateinit var spaceHeaderBox: LinearLayout
     internal lateinit var pinnedBox: LinearLayout
     internal lateinit var stockDropTray: TextView
     internal lateinit var spaceIndicatorBox: LinearLayout
-    internal lateinit var tabRecycler: RecyclerView
+    internal lateinit var tabRecycler: SidebarList
     internal lateinit var tabAdapter: TabListAdapter
-    internal lateinit var tabScrollWrap: FrameLayout
     internal lateinit var settingsController: SettingsController
     internal lateinit var findInPageController: FindInPageController
     internal lateinit var historyController: HistoryController

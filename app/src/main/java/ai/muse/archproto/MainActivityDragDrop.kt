@@ -164,7 +164,7 @@ private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     flowUnfiledDropRect()?.let { r ->
-        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+        zones += DropZone(r, DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -211,8 +211,8 @@ private fun MainActivity.buildFolderZones(): List<DropZone> {
     shelfFolderDropRect()?.let { r ->
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
-    if (uiReady && tabScrollWrap.isAttachedToWindow) {
-        zones += DropZone(flowViewport(), DropZoneKind.LIST, null, tabScrollWrap)
+    if (uiReady && tabRecycler.isAttachedToWindow) {
+        zones += DropZone(tabRecycler.flowViewport(), DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -354,7 +354,7 @@ private fun MainActivity.buildFavZones(dragged: FavoriteData): List<DropZone> {
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     flowUnfiledDropRect()?.let { r ->
-        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+        zones += DropZone(r, DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -475,13 +475,18 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
                 drag.flowSlotViews.isEmpty() && !drag.flowHasFolders
             }
             if (isEmptyList) {
-                tabScrollWrap.background = rounded(
+                val highlight = rounded(
                     ThemePaletteFactory.withAlpha(palette.accentColor, 0x20),
                     12,
                     palette.accentColor,
                     2
                 )
-                drag.dragHighlightRestore = { tabScrollWrap.background = null }
+                val bounds = tabRecycler.flowViewport()
+                val list = screenRect(tabRecycler)
+                bounds.offset(-list.left, -list.top)
+                highlight.bounds = bounds
+                tabRecycler.overlay.add(highlight)
+                drag.dragHighlightRestore = { tabRecycler.overlay.remove(highlight) }
             }
         }
         DropZoneKind.SHELF -> {
