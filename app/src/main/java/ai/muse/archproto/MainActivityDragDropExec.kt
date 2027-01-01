@@ -105,7 +105,11 @@ internal fun MainActivity.endDrag(rawX: Float, rawY: Float, startRawX: Float, st
             if (anchorIdx >= 0) finishReorder(state.reorderFavorite(fav, anchorIdx))
         }
         fav != null && zone != null -> {
-            executeTileToFlow(fav, flowTargetIdx)
+            val index = flowTargetIdx?.let { target ->
+                space.tabs.filter { !it.pinned && it.folderId == null }
+                    .visibleInsertionIndex(target, flowSnapshot)
+            }
+            executeTileToFlow(fav, index)
         }
 
         else -> Unit
