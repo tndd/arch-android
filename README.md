@@ -51,7 +51,7 @@
   - ログイン通知には端末のモデル番号が表示される場合があります。例えば [Samsung の型番表](https://www.samsung.com/jp/support/mobile-devices/about-discontinued-products-for-manufacturer-brand-repair/) で SM-F966Q は Galaxy Z Fold7 です。設定の「端末情報」と照合できます。Arch の通常表示では WebView 標準のユーザーエージェントを使います。
   - モデル番号を変えても [Google パスワード マネージャーのブラウザ承認](https://developer.android.com/identity/sign-in/privileged-apps) は得られません。端末に登録済みの Google アカウントの自動選択、パスキーでの本人確認、サイトの Cookie によるログイン維持はそれぞれ別の仕組みです。
 - **広告ブロック & ダークモード**
-  - 内蔵リストによる広告ブロックと、Android 標準の暗色化に対応
+  - 内蔵リストによる広告ブロックと、独自のスクリプトによる Web ページの暗色化に対応（サイト別に切り替え可能）
 - **Adaptive Icon 対応**
   - Mac 版 Arch と統一されたアイコンデザインを、Android の各ランチャー形状（円・角丸四角など）に最適化して収録
 

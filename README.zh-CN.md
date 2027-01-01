@@ -46,7 +46,7 @@
 - **通行密钥（WebAuthn）支持**
   - 通过 `androidx.webkit` 与 Android Credential Manager 支持 WebView 内的通行密钥认证
 - **广告拦截与深色模式**
-  - 内置规则列表广告拦截，并支持 Android 原生 WebView 深色化
+  - 内置规则列表广告拦截，并通过内置脚本实现网页深色化（可按网站切换）
 - **自适应图标（Adaptive Icon）**
   - 延续 macOS 版 Arch 的图标设计，并适配 Android 各启动器遮罩形状（圆形、圆角矩形等）
 
