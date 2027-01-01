@@ -134,8 +134,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(4)
-            bottomMargin = dp(12)
+            bottomMargin = dp(8)
         }
     }
     addressRow = LinearLayout(this).apply {
@@ -163,7 +162,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(10), 0, dp(4), 0)
-        minHeight = dp(TOUCH_TARGET_DP)
+        minHeight = dp(COMPACT_TOUCH_HEIGHT_DP)
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         setOnClickListener { openCommandBarForCurrentUrl() }
     }
@@ -171,7 +170,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressReloadStopBtn = AddressReloadIconView(this, muted).apply {
         contentDescription = "再読み込み"
         background = rippleBorderless(10)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(TOUCH_TARGET_DP))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(COMPACT_TOUCH_HEIGHT_DP))
         setOnClickListener {
             hapticTick(this)
             if (isWebViewInitialized()) {
@@ -189,7 +188,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
         background = rippleBorderless(10)
-        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP))
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP))
         setOnClickListener { showSettingsPage() }
     }
     addressRow.addView(addressSliderIcon)
@@ -200,7 +199,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         contentDescription = "2ペイン表示を切り替え"
         background = rounded(palette.tileBg, 10)
         visibility = if (canUseTwoPane()) View.VISIBLE else View.GONE
-        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP)).apply {
             leftMargin = dp(8)
         }
         addView(sidebarPinIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
@@ -219,7 +218,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
     }
     bar.addView(favBox)
 
@@ -271,7 +270,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         includeFontPadding = false
         setTextColor(muted)
         gravity = Gravity.CENTER_VERTICAL
-        minHeight = dp(44)
+        minHeight = dp(40)
         setPadding(dp(10), 0, 0, 0)
         compoundDrawablePadding = dp(4)
         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_feather_duster, 0, 0, 0)
@@ -287,7 +286,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = rippleBorderless(10)
-        minimumHeight = dp(TOUCH_TARGET_DP)
+        minimumHeight = dp(COMPACT_TOUCH_HEIGHT_DP)
         setPadding(dp(11), 0, dp(8), 0)
         setOnClickListener { addTab() }
     }
@@ -341,14 +340,14 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     // left = archive box, center = space indicators (hidden when only 1 space),
     // right = "+" to add a new space.
     val footer = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(-1, dp(TOUCH_TARGET_DP))
+        layoutParams = LinearLayout.LayoutParams(-1, dp(COMPACT_TOUCH_HEIGHT_DP))
     }
     installSidebarHorizontalSwipe(footer, consumeDown = false)
     sidebarArchiveIcon = ArchiveBoxIconView(this, muted).apply {
         contentDescription = "履歴とアーカイブ"
         setOnClickListener { openHistoryPageAnimated() }
     }
-    footer.addView(sidebarArchiveIcon, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)).apply {
+    footer.addView(sidebarArchiveIcon, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1).apply {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
     })
     spaceIndicatorBox = LinearLayout(this).apply {
@@ -367,7 +366,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         contentDescription = "スペースを追加"
         setOnClickListener { promptNewSpace() }
     }
-    footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP)).apply {
+    footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1).apply {
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
     })
     bar.addView(footer)

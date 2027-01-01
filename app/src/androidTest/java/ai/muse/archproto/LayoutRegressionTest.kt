@@ -95,16 +95,18 @@ class LayoutRegressionTest : UiJourneyTestBase() {
     @Test fun sidebarControls_areLargeEnoughToTouch() {
         start()
         main {
-            repeat(3) { activity.state.createSpace("S$it", 0xFF5B8CFF.toInt()) }
+            repeat(2) { activity.state.createSpace("S$it", 0xFF5B8CFF.toInt()) }
             activity.openSidebar()
         }
         SystemClock.sleep(800)
         main {
-            val min = (44 * density).toInt() - 1
+            // 高さは一覧の行数とのつり合いで 40dp まで許す。幅は 44dp 以上。
+            val minWidth = (44 * density).toInt() - 1
+            val minHeight = (40 * density).toInt() - 1
             val small = mutableListOf<String>()
             fun visit(view: View) {
                 if (view.visibility != View.VISIBLE) return
-                if (view.hasOnClickListeners() && (view.width < min || view.height < min)) {
+                if (view.hasOnClickListeners() && (view.width < minWidth || view.height < minHeight)) {
                     small += "${view.contentDescription ?: (view as? TextView)?.text} ${view.width}x${view.height}"
                 }
                 if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))

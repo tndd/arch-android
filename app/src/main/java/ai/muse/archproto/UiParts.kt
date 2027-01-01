@@ -13,6 +13,9 @@ import android.widget.TextView
 /** 指で押す要素の最小の大きさ。アイコンや文字が小さくても、反応する範囲はこれを下回らない。 */
 internal const val TOUCH_TARGET_DP = 48
 
+/** サイドバーの行の高さ。タブ一覧の行数を減らさないよう、幅は [TOUCH_TARGET_DP] のまま高さだけ抑える。 */
+internal const val COMPACT_TOUCH_HEIGHT_DP = 44
+
 /** 文字サイズ（sp）。新しい画面でもこの段階から選ぶ。 */
 internal object TextSize {
     const val CAPTION = 11f

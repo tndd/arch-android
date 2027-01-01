@@ -327,7 +327,7 @@ internal fun MainActivity.rebuildSpaceHeader() {
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     })
     spaceHeaderBox.addView(MoreDotsIconView(this, muted).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(TOUCH_TARGET_DP))
+        layoutParams = LinearLayout.LayoutParams(dp(TOUCH_TARGET_DP), dp(COMPACT_TOUCH_HEIGHT_DP))
         contentDescription = "スペースメニュー"
         setOnClickListener { showSpaceActionsMenu() }
     })
