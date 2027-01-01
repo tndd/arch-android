@@ -2,6 +2,7 @@ package ai.muse.archproto
 
 import android.util.Xml
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import java.io.File
 import org.junit.runner.Description
 import org.junit.runner.Result
@@ -15,6 +16,20 @@ class ResultListener : RunListener() {
 
     override fun testFinished(description: Description) { completed += description }
     override fun testAssumptionFailure(failure: Failure) { skipped++ }
+
+    /**
+     * 失敗した時点の画面と UI 階層を残す。終了後に端末側から撮ると、
+     * ランナーが Activity を閉じた後のホーム画面しか写らないため、ここで保存する。
+     * ファイルは `scripts/run-gesture-tests.sh` が回収する。
+     */
+    override fun testFailure(failure: Failure) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val dir = instrumentation.targetContext.filesDir
+        val device = UiDevice.getInstance(instrumentation)
+        // 保存に失敗しても、本来のテスト結果は変えない。
+        runCatching { device.takeScreenshot(File(dir, "failure.png")) }
+        runCatching { device.dumpWindowHierarchy(File(dir, "failure.ui.xml")) }
+    }
 
     override fun testRunFinished(result: Result) {
         val dir = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
