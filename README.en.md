@@ -90,7 +90,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### CI & Testing Pipeline
 
-[.github/workflows/build.yml](.github/workflows/build.yml) runs automatically on every push and pull request:
+[.github/workflows/build.yml](.github/workflows/build.yml) runs automatically on every push to `main` and every pull request. Draft PRs run only `assemble`; marking one ready for review runs the full suite:
 
 | Job | Description |
 | :--- | :--- |
