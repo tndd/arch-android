@@ -95,4 +95,40 @@ class PageGestureTest {
         assertTrue(gesture.pulling)
         assertFalse(gesture.armed)
     }
+
+    private fun asking() = PageGesture(1f, startedAtTop = false, blocked = false, asksPage = true)
+
+    private fun PageGesture.horizontal(dx: Float) = move(dx, 0f, false, false, newTabBlocked = false)
+
+    @Test
+    fun horizontalSwipeWaitsForThePageBeforeStarting() {
+        val gesture = asking()
+        gesture.horizontal(15f)
+        assertEquals(PageSwipeMode.ASKING_PAGE, gesture.mode)
+        assertFalse(gesture.readyToAsk(15f))
+        gesture.horizontal(30f)
+        assertTrue(gesture.readyToAsk(30f))
+        assertEquals(1, gesture.direction)
+        assertTrue(gesture.answer(claimed = false))
+        assertEquals(PageSwipeMode.OPEN_SIDEBAR, gesture.mode)
+    }
+
+    @Test
+    fun claimedSwipeStaysWithThePage() {
+        val gesture = asking()
+        gesture.horizontal(-30f)
+        assertEquals(-1, gesture.direction)
+        assertFalse(gesture.answer(claimed = true))
+        assertEquals(PageSwipeMode.IGNORED, gesture.mode)
+        // 遅れて届いた返事は使わない。
+        assertFalse(gesture.answer(claimed = false))
+        assertEquals(PageSwipeMode.IGNORED, gesture.mode)
+    }
+
+    @Test
+    fun blockedNewTabSwipeDoesNotAskThePage() {
+        val gesture = asking()
+        gesture.move(-30f, 0f, false, false, newTabBlocked = true)
+        assertEquals(PageSwipeMode.IGNORED, gesture.mode)
+    }
 }

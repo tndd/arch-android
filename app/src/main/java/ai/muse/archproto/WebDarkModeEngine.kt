@@ -1,6 +1,7 @@
 package ai.muse.archproto
 
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * 依存ゼロの軽量 Dark Reader 風ダークモードエンジン（API 26〜34 全対応・JVM単体テスト可能）。
@@ -13,6 +14,31 @@ import org.json.JSONObject
  * - `window.__archDarkModeApply(enabled)` によりリロードなしで即時 ON/OFF 切替が可能。
  */
 internal object WebDarkModeEngine {
+
+    // `<html>` にかけるフィルタ。システムバーの色も [filteredColor] で同じ変換をする。
+    private const val INVERT = 0.92f
+    private const val BRIGHTNESS = 0.98f
+    private const val CONTRAST = 0.96f
+
+    /**
+     * ページ上の色 [argb] が、暗色化フィルタを通して画面に出る色を返す。
+     * `getComputedStyle` はフィルタ前の色を返すため、バーの色にはこの変換が要る。
+     */
+    fun filteredColor(argb: Int): Int {
+        fun invert(channel: Int): Float = INVERT + (channel / 255f) * (1f - 2f * INVERT)
+        val r = invert((argb ushr 16) and 0xFF)
+        val g = invert((argb ushr 8) and 0xFF)
+        val b = invert(argb and 0xFF)
+        fun finish(channel: Float): Int {
+            val lit = channel.coerceIn(0f, 1f) * BRIGHTNESS
+            return ((lit * CONTRAST + 0.5f * (1f - CONTRAST)).coerceIn(0f, 1f) * 255f).roundToInt()
+        }
+        // hue-rotate(180deg) の行列（CSS Filter Effects の定義）。
+        val red = finish(-0.574f * r + 1.430f * g + 0.144f * b)
+        val green = finish(0.426f * r + 0.430f * g + 0.144f * b)
+        val blue = finish(0.426f * r + 1.430f * g - 0.856f * b)
+        return (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+    }
 
     internal fun serializeOverridesJson(domainOverrides: Map<String, Boolean>): String {
         val obj = JSONObject()
@@ -137,7 +163,7 @@ internal object WebDarkModeEngine {
             st.id = STYLE_ID;
             st.textContent = [
               'html[data-arch-dark="1"] {',
-              '  filter: invert(0.92) hue-rotate(180deg) brightness(0.98) contrast(0.96) !important;',
+              '  filter: invert($INVERT) hue-rotate(180deg) brightness($BRIGHTNESS) contrast($CONTRAST) !important;',
               '  background-color: #ffffff !important;',
               '  color-scheme: dark !important;',
               '  min-height: 100vh;',

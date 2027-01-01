@@ -44,7 +44,7 @@ internal class WebViewPoolManager(
     private val loadingTabIds = mutableSetOf<Long>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val darkDocStartScripts = mutableMapOf<Long, ScriptHandler>()
-    private val ytAdDocStartScripts = mutableMapOf<Long, ScriptHandler>()
+    private val adDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val mediaBridgeTokens = mutableMapOf<Long, String>()
     private val renderCrashTracker = mutableMapOf<Long, Pair<Long, Int>>()
     private val tabStateStore = TabWebStateStore(activity.filesDir)
@@ -133,14 +133,14 @@ internal class WebViewPoolManager(
         }
     }
 
-    private fun syncDocumentStartYtAdScript(tabId: Long, wv: WebView) {
+    private fun syncDocumentStartAdScript(tabId: Long, wv: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        ytAdDocStartScripts.remove(tabId)?.remove()
+        adDocStartScripts.remove(tabId)?.remove()
         if (!activity.isStateInitialized() || !activity.state.adBlock) return
         try {
-            ytAdDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
+            adDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
                 wv,
-                AdBlocker.youtubeDocumentStartScript,
+                AdBlocker.documentStartScript,
                 setOf("*")
             )
         } catch (_: Exception) {
@@ -149,7 +149,7 @@ internal class WebViewPoolManager(
 
     fun applyAdBlockSetting() {
         for ((id, wv) in poolReadOnlyView) {
-            syncDocumentStartYtAdScript(id, wv)
+            syncDocumentStartAdScript(id, wv)
         }
     }
 
@@ -297,7 +297,13 @@ internal class WebViewPoolManager(
             }
             syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
             syncDocumentStartDarkScript(tabId, this)
-            syncDocumentStartYtAdScript(tabId, this)
+            syncDocumentStartAdScript(tabId, this)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(this, PageSwipeClaim.SCRIPT, setOf("*"))
+                } catch (_: Exception) {
+                }
+            }
             setDownloadListener { url, ua, cd, mime, _ ->
                 handleDownload(this, ownerOf(this) ?: tabId, url, ua, cd, mime)
             }
@@ -404,9 +410,13 @@ internal class WebViewPoolManager(
                 view.evaluateJavascript(WebDarkModeEngine.buildApplyJs(true), null)
             }
         }
-        if (activity.state.adBlock && AdBlocker.isYouTubeHost(Uri.parse(url).host)) {
-            view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+        if (activity.state.adBlock) {
+            val host = Uri.parse(url).host
+            if (AdBlocker.isYouTubeHost(host)) view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
+            if (AdBlocker.isGoogleHost(host)) view.evaluateJavascript(AdBlocker.googleSearchAdHideScript, null)
         }
+        // 読み込み開始時の注入に対応しない WebView 向け。二重には登録されない。
+        view.evaluateJavascript(PageSwipeClaim.SCRIPT, null)
         if (activity.state.backgroundPlayback) {
             val tabId = ownerOf(view)
             val token = tabId?.let { mediaBridgeTokens[it] } ?: ""
@@ -432,7 +442,7 @@ internal class WebViewPoolManager(
         } catch (_: Exception) {
         }
         try {
-            ytAdDocStartScripts.remove(tabId)?.remove()
+            adDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
         mediaBridgeTokens.remove(tabId)
@@ -492,7 +502,7 @@ internal class WebViewPoolManager(
             }
             try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             try { darkDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
-            try { ytAdDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
+            try { adDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             mediaBridgeTokens.remove(tabId)
             suppressHistoryTabs.remove(tabId)
             loadingTabIds.remove(tabId)
@@ -529,10 +539,10 @@ internal class WebViewPoolManager(
             try { handler.remove() } catch (_: Exception) {}
         }
         darkDocStartScripts.clear()
-        for (handler in ytAdDocStartScripts.values) {
+        for (handler in adDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
-        ytAdDocStartScripts.clear()
+        adDocStartScripts.clear()
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)

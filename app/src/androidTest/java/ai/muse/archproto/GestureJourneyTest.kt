@@ -29,14 +29,10 @@ import org.junit.Test
  *   the address pill): a fast down-move-up is all those handlers read.
  * - A hand-injected MotionEvent stream for the drags, in two shapes.
  *   The long-press shape holds still past the framework timeout
- *   first, then travels in small steps: the tab list's
- *   ItemTouchHelper arms on the long-press, and a finger that moves
- *   before the timeout turns the press into a scroll instead. The
- *   press-and-move shape starts travelling at once: since v16 the
- *   tiles and the shelf rows arm on the movement threshold alone
- *   (10dp), the long-press having been retired as a gate on the
- *   app's most frequent round trip, so a hold would test a start
- *   the spec no longer has.
+ *   first, then travels in small steps: rows, folders and tiles are
+ *   picked up by the long press (#138). The press-and-move shape
+ *   starts travelling at once and must NOT pick anything up: that
+ *   movement belongs to scrolling.
  *
  * Waiting is always "poll until the state/screen says so", never a
  * fixed sleep long enough to hope. Every test starts from the seed
@@ -223,15 +219,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
     }
 
-    /**
-     * Press and move at once — no hold. This is how the tiles and
-     * the shelf rows start their drags since v16: the movement
-     * threshold (10dp) is the only gate. The stream still travels
-     * in small steps so the handlers see a finger-like path.
-     * Callers dragging a shelf row keep the path dominantly
-     * vertical: that is the direction those rows read as a pickup,
-     * horizontal travel being the swipe-reveal's.
-     */
+    /** Press and move at once — no hold. This is a scroll, never a drag. */
     private fun pressMoveDrag(x1: Int, y1: Int, x2: Int, y2: Int) {
         val downTime = SystemClock.uptimeMillis()
         inject(MotionEvent.ACTION_DOWN, x1.toFloat(), y1.toFloat(), downTime)
@@ -349,6 +337,32 @@ class GestureJourneyTest : UiJourneyTestBase() {
         )
     }
 
+    @Test
+    fun quickVerticalSwipe_onTabRows_scrollsWithoutReordering() {
+        launchOfflineSidebarFixture(extraTabs = 30)
+        val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
+        val order = tabsOf(before).map { it.getLong("id") }
+        awaitCondition("first row visible") { findSidebarText("github orion") != null }
+
+        val list = tabRecycler().visibleBounds
+        pressMoveDrag(list.centerX(), list.bottom - rowHPx / 2, list.centerX(), list.top + rowHPx / 2)
+
+        awaitCondition("list scrolled past the first row") { findSidebarText("github orion") == null }
+        assertFalse(
+            "a quick swipe must not move rows",
+            stateBecomes(1_500) { s -> tabsOf(s).map { it.getLong("id") } != order }
+        )
+    }
+
+    @Test
+    fun folderLongPress_withoutMoving_opensMenu() {
+        launchOfflineSidebarFixture(flowFolder = "Reading")
+        val header = awaitObject("folder header") { device.findObject(By.text("Reading")) }
+        val center = header.visibleBounds.let { Point(it.centerX(), it.centerY()) }
+        longPressDrag(center.x, center.y, center.x, center.y)
+        awaitObject("folder menu") { device.findObject(By.text("フォルダを編集")) }
+    }
+
     // ---- 3. Tab dragged onto the favorites grid moves (same as swipe) -------
 
     @Test
@@ -380,8 +394,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     // ---- 4. Favorite tile dragged onto the list moves & preserves tabId -----
-    // The tile's drag starts on movement alone since v16 (no
-    // long-press gate), so this uses the press-and-move stream.
 
     @Test
     fun favoriteDrag_ontoList_movesToTab() {
@@ -396,7 +408,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = claude.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val rv = tabRecycler().visibleBounds
-        pressMoveDrag(src.x, src.y, rv.centerX(), rv.centerY())
+        longPressDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
         val after = awaitState("favorite moved to a tab") { s ->
             val newTab = tabsOf(s).singleOrNull { it.getLong("id") !in beforeIds }
@@ -651,7 +663,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
             awaitObject("archive action") { device.findObject(By.desc("アーカイブ")) }.click()
             awaitObject("archived badge on history row") { device.findObject(By.desc("アーカイブ済み")) }
             awaitObject("history kept after archive") { device.findObject(By.text(fixtureTitle)) }
-            // #108: 右側 ✕ ボタンで削除し、Undo で復元する。
+            // #141: 右スワイプで削除ボタンを出して削除し、Undo で復元する。
+            device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
             awaitObject("delete history button") { device.findObject(By.desc("履歴を削除")) }.click()
             awaitObject("undo removal") { device.findObject(By.text("元に戻す")) }.click()
             awaitObject("restored history") { device.findObject(By.text(fixtureTitle)) }
@@ -703,7 +716,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }
         val src = gemini.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val target = stockRowCenter()
-        pressMoveDrag(src.x, src.y, target.x, target.y)
+        longPressDrag(src.x, src.y, target.x, target.y)
 
         val after = awaitState("gemini stocked, tile consumed") { s ->
             URL_GEMINI !in favoriteUrls(s) &&
@@ -728,7 +741,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val src = stockRowCenter()
         val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
         val target = Point(src.x, gmail.visibleBounds.centerY())
-        pressMoveDrag(src.x, src.y, target.x, target.y)
+        longPressDrag(src.x, src.y, target.x, target.y)
 
         val after = awaitState("stock moved to tile without copy") { s ->
             URL_ARCH in favoriteUrls(s) && URL_ARCH !in tabUrls(s)
@@ -752,7 +765,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val muse = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = yt.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         val dst = muse.visibleBounds.let { Point(it.centerX(), it.centerY()) }
-        pressMoveDrag(src.x, src.y, dst.x, dst.y)
+        longPressDrag(src.x, src.y, dst.x, dst.y)
 
         val after = awaitState("grid reordered") { s ->
             favoriteUrls(s) == listOf(URL_GMAIL, URL_GEMINI, URL_CLAUDE, URL_YOUTUBE)
@@ -787,7 +800,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         } else {
             listOf(URL_ARCH, URL_MOON)
         }
-        pressMoveDrag(topPt.x, topPt.y, botPt.x, botPt.y + (rowHPx * 0.35f).toInt())
+        longPressDrag(topPt.x, topPt.y, botPt.x, botPt.y + (rowHPx * 0.35f).toInt())
 
         val after = awaitState("shelf reordered") { s ->
             tabsOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("url") } == expectedOrder
@@ -833,7 +846,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         // Drag Moon (flow index 1) into folder "Work".
         val workHeader = awaitObject("Work folder header") { device.findObject(By.text("Work")) }
         val moonSrc = rowCenter(1)
-        pressMoveDrag(
+        longPressDrag(
             moonSrc.x, moonSrc.y,
             workHeader.visibleBounds.centerX(), workHeader.visibleBounds.centerY()
         )
@@ -858,6 +871,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
 
         val downTime = SystemClock.uptimeMillis()
         inject(MotionEvent.ACTION_DOWN, googlePt.x.toFloat(), googlePt.y.toFloat(), downTime)
+        SystemClock.sleep(900)
         val steps = 24
         for (i in 1..steps) {
             inject(
@@ -885,7 +899,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         // Both tabs must stay in Work with reversed order [Moon, Google].
         val googleInWork = awaitObject("Google in Work") { findSidebarText("google -") }.visibleBounds
         val moonInWork = awaitObject("Moon in Work") { findSidebarText("Moon") }.visibleBounds
-        pressMoveDrag(
+        longPressDrag(
             googleInWork.centerX(), googleInWork.centerY(),
             moonInWork.centerX(), moonInWork.centerY() + (rowHPx * 0.25f).toInt()
         )
@@ -913,7 +927,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val moonToPull = awaitObject("Moon to pull out") { findSidebarText("Moon") }.visibleBounds
         val rv = tabRecycler().visibleBounds
         val dropY = (rv.bottom - rowHPx).coerceAtLeast(rv.top + rowHPx / 2)
-        pressMoveDrag(
+        longPressDrag(
             moonToPull.centerX(), moonToPull.centerY(),
             rv.centerX(), dropY
         )
@@ -940,7 +954,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         // File Moon into Alpha so we verify child tabs follow the folder across sections.
         val alphaHeader = awaitObject("Alpha header") { device.findObject(By.text("Alpha")) }.visibleBounds
         val moonSrc = rowCenter(1)
-        pressMoveDrag(moonSrc.x, moonSrc.y, alphaHeader.centerX(), alphaHeader.centerY())
+        longPressDrag(moonSrc.x, moonSrc.y, alphaHeader.centerX(), alphaHeader.centerY())
         awaitState("Moon in Alpha") { s ->
             tabsOf(s).any { it.getString("url") == URL_MOON && !it.isNull("folderId") && it.getLong("folderId") == alphaId }
         }
@@ -948,7 +962,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         // Drag Alpha downward past Beta to reorder Stock folders [Alpha, Beta] -> [Beta, Alpha].
         val alphaBounds = awaitObject("Alpha header for reorder") { device.findObject(By.text("Alpha")) }.visibleBounds
         val betaBounds = awaitObject("Beta header for reorder") { device.findObject(By.text("Beta")) }.visibleBounds
-        pressMoveDrag(
+        longPressDrag(
             alphaBounds.centerX(), alphaBounds.centerY(),
             betaBounds.centerX(), betaBounds.centerY() + (rowHPx * 0.2f).toInt()
         )
@@ -959,7 +973,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         // Drag Alpha down into Flow section; both Alpha and its child Moon become unpinned.
         val alphaNow = awaitObject("Alpha header for Flow move") { device.findObject(By.text("Alpha")) }.visibleBounds
         val rv = tabRecycler().visibleBounds
-        pressMoveDrag(
+        longPressDrag(
             alphaNow.centerX(), alphaNow.centerY(),
             rv.centerX(), rv.top + rowHPx / 2
         )
@@ -984,7 +998,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val src = rowCenter(1)
         val moonUrl = unpinnedUrls(awaitState("flow rows") { true })[1]
 
-        dragToStockTray(src, target, holdBeforeMoveMs = 900)
+        dragToStockTray(src, target)
 
         val after = awaitState("tab stocked") { s ->
             tabsOf(s).any { it.getString("url") == moonUrl && it.optBoolean("pinned", false) }
@@ -1037,7 +1051,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val stocked = tabsOf(before).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
         val movedUrl = unpinnedUrls(before)[1]
 
-        dragToStockTray(rowCenter(1), target, holdBeforeMoveMs = 900)
+        dragToStockTray(rowCenter(1), target)
 
         val expected = stocked + movedUrl
         awaitState("tab appended to collapsed Stock") { s ->
@@ -1060,10 +1074,10 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     /** 受け皿の上で指を止め、表示を確認してから離す。 */
-    private fun dragToStockTray(src: Point, dst: Point, holdBeforeMoveMs: Long = 0) {
+    private fun dragToStockTray(src: Point, dst: Point) {
         val downTime = SystemClock.uptimeMillis()
         inject(MotionEvent.ACTION_DOWN, src.x.toFloat(), src.y.toFloat(), downTime)
-        if (holdBeforeMoveMs > 0) SystemClock.sleep(holdBeforeMoveMs)
+        SystemClock.sleep(900)
         val steps = 28
         for (i in 1..steps) {
             inject(
@@ -1088,7 +1102,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
 
     private fun launchOfflineSidebarFixture(
         emptyStock: Boolean = false,
-        flowFolder: String? = null
+        flowFolder: String? = null,
+        extraTabs: Int = 0
     ): MainActivity {
         val context = instrumentation.targetContext
         val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
@@ -1113,6 +1128,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
             space.folders += folder
             space.tabs.single { it.url == URL_MOON }.folderId = folder.id
         }
+        repeat(extraTabs) { space.tabs += TabData(seed.newId(), "about:blank", "Extra ${it + 1}") }
         java.io.File(context.filesDir, "arch-state.json").writeText(seed.toJson().toString())
         val intent = context.packageManager.getLaunchIntentForPackage(PKG)!!
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

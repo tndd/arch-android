@@ -31,6 +31,9 @@ internal object HistoryTimelineBuilder {
         val isArchived: Boolean = isArchive
     )
 
+    /** 保存されている1件の訪問を指す。 */
+    data class RecordKey(val url: String, val time: Long)
+
     data class QuickSiteCard(
         val title: String,
         val host: String,
@@ -73,6 +76,27 @@ internal object HistoryTimelineBuilder {
             val topLine: TimelineLineStyle,
             val bottomLine: TimelineLineStyle,
             val query: String,
+            val faviconVersion: Int,
+            /** まとまりを開いた中の行。 */
+            val nested: Boolean = false,
+            /** この行がまとめている訪問。同じ題名が続いた分は1行になる。 */
+            val records: List<RecordKey> = listOf(RecordKey(url, time))
+        ) : LibraryItem()
+
+        /** 連続する同じホストの訪問をまとめた行。[url] と題名の並びは新しい順。 */
+        data class DomainGroup(
+            val itemKey: String,
+            val title: String,
+            val url: String,
+            val host: String,
+            val timeLabel: String,
+            val records: List<RecordKey>,
+            val expanded: Boolean,
+            val level: Int,
+            val firstInDay: Boolean,
+            val lastInDay: Boolean,
+            val topLine: TimelineLineStyle,
+            val bottomLine: TimelineLineStyle,
             val faviconVersion: Int
         ) : LibraryItem()
 
@@ -90,6 +114,18 @@ internal object HistoryTimelineBuilder {
         }
         return raw?.takeIf { it.isNotBlank() }
             ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/').ifBlank { url }
+    }
+
+    /**
+     * まとまりの題名。題名の違うものを「、」で並べ、全部に共通する末尾（` - Google 検索` など）は省く。
+     */
+    fun groupTitle(titles: List<String>): String {
+        val distinct = titles.distinct()
+        if (distinct.size == 1) return distinct.first()
+        val first = distinct.first()
+        val suffix = first.lastIndexOf(" - ").takeIf { it > 0 }?.let { first.substring(it) }
+        val shared = suffix?.takeIf { s -> distinct.all { it.endsWith(s) && it.length > s.length } }
+        return distinct.joinToString("、") { if (shared != null) it.removeSuffix(shared) else it }
     }
 
     /**
@@ -115,7 +151,9 @@ internal object HistoryTimelineBuilder {
         rawQuery: String,
         nowMillis: Long,
         faviconVersionProvider: (String) -> Int = { 0 },
-        showShelf: Boolean = true
+        showShelf: Boolean = true,
+        groupByHost: Boolean = false,
+        expandedGroups: Set<String> = emptySet()
     ): List<LibraryItem> {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         fun matches(rec: RawRecord): Boolean =
@@ -169,16 +207,50 @@ internal object HistoryTimelineBuilder {
             else -> TimelineLineStyle.NONE
         }
 
+        // まとめるのは履歴の通常表示だけ。区切りはホストの変化と日付で、時間の空きでは区切らない。
+        val grouping = groupByHost && !isArchive && q.isEmpty()
+        fun groupHost(rec: RawRecord) = extractHost(rec.url).lowercase(Locale.ROOT).removePrefix("www.")
+        fun titleOf(rec: RawRecord) = rec.title.ifBlank { extractHost(rec.url) }
+        fun clock(time: Long) = if (time > 0L) timeFmt.format(Date(time)) else "--:--"
+        /** [from] から、[same] が続く範囲の最後の添字。 */
+        fun runEnd(from: Int, limit: Int, same: (Int) -> Boolean): Int {
+            var end = from
+            while (end < limit && same(end + 1)) end++
+            return end
+        }
+
+        /** [from]..[to] の訪問を1行にする。通常の行は1件、まとまりの中では同じ題名の分。 */
+        fun entry(from: Int, to: Int, top: TimelineLineStyle, nested: Boolean, lastInDay: Boolean) {
+            val cur = bucketed[from]
+            val host = extractHost(cur.record.url)
+            items += LibraryItem.TimelineEntry(
+                itemKey = "${if (isArchive) "a" else "h"}|${cur.record.time}|${cur.record.url}|$from",
+                title = titleOf(cur.record),
+                url = cur.record.url,
+                host = host,
+                time = cur.record.time,
+                timeLabel = clock(cur.record.time),
+                isArchive = isArchive,
+                isArchived = cur.record.isArchived,
+                session = cur.session,
+                level = runScale.level(sizes.getValue(cur.session)),
+                firstInDay = !nested && bucketed.getOrNull(from - 1)?.bucketKey != cur.bucketKey,
+                lastInDay = lastInDay,
+                topLine = top,
+                bottomLine = line(bucketed[to], bucketed.getOrNull(to + 1)),
+                query = rawQuery.trim(),
+                faviconVersion = faviconVersionProvider(host),
+                nested = nested,
+                records = (from..to).map { RecordKey(bucketed[it].record.url, bucketed[it].record.time) }
+            )
+        }
+
         var lastBucketKey: String? = null
-        for (i in bucketed.indices) {
+        var i = 0
+        while (i < bucketed.size) {
             val cur = bucketed[i]
             val prev = bucketed.getOrNull(i - 1)
-            val next = bucketed.getOrNull(i + 1)
-
             val topLine = line(prev, cur)
-            val bottomLine = line(cur, next)
-            val session = cur.session
-            val level = runScale.level(sizes.getValue(session))
             if (cur.bucketKey != lastBucketKey) {
                 lastBucketKey = cur.bucketKey
                 // If this date header splits a <1h cross-midnight session, run the solid line right past it.
@@ -194,34 +266,61 @@ internal object HistoryTimelineBuilder {
                         cur.bucketKey.startsWith("$year-") -> dayFmt.format(Date(cur.record.time))
                         else -> otherYearFmt.format(Date(cur.record.time))
                     },
-                    level = level,
+                    level = runScale.level(sizes.getValue(cur.session)),
                     dayLevel = dayScale.level(days.getValue(cur.bucketKey)),
                     count = bucketCounts[cur.bucketKey] ?: 1,
-                    session = session,
+                    session = cur.session,
                     passThroughLine = headerPassThrough
                 )
             }
 
-            val host = extractHost(cur.record.url)
-            val timeLabel = if (cur.record.time > 0L) timeFmt.format(Date(cur.record.time)) else "--:--"
-            items += LibraryItem.TimelineEntry(
-                itemKey = "${if (isArchive) "a" else "h"}|${cur.record.time}|${cur.record.url}|$i",
-                title = cur.record.title.ifBlank { host },
-                url = cur.record.url,
-                host = host,
-                time = cur.record.time,
-                timeLabel = timeLabel,
-                isArchive = isArchive,
-                isArchived = cur.record.isArchived,
-                session = session,
-                level = level,
-                firstInDay = prev?.bucketKey != cur.bucketKey,
-                lastInDay = next?.bucketKey != cur.bucketKey,
-                topLine = topLine,
-                bottomLine = bottomLine,
-                query = rawQuery.trim(),
-                faviconVersion = faviconVersionProvider(host)
-            )
+            val end = if (!grouping) i else runEnd(i, bucketed.lastIndex) {
+                bucketed[it].bucketKey == cur.bucketKey && groupHost(bucketed[it].record) == groupHost(cur.record)
+            }
+            val lastInDay = bucketed.getOrNull(end + 1)?.bucketKey != cur.bucketKey
+            if (end == i) {
+                entry(i, i, topLine, nested = false, lastInDay = lastInDay)
+            } else {
+                val run = bucketed.subList(i, end + 1)
+                val oldest = run.last().record
+                // 新しい訪問が上に足されても開いたままになるよう、一番古い訪問で識別する。
+                val key = "g|${groupHost(cur.record)}|${oldest.time}|${oldest.url}"
+                val expanded = key in expandedGroups
+                val host = extractHost(cur.record.url)
+                val newest = clock(cur.record.time)
+                val first = clock(oldest.time)
+                items += LibraryItem.DomainGroup(
+                    itemKey = key,
+                    title = groupTitle(run.map { titleOf(it.record) }),
+                    url = cur.record.url,
+                    host = host,
+                    timeLabel = if (first == newest) newest else "$first–$newest",
+                    records = run.map { RecordKey(it.record.url, it.record.time) },
+                    expanded = expanded,
+                    level = runScale.level(sizes.getValue(cur.session)),
+                    firstInDay = prev?.bucketKey != cur.bucketKey,
+                    lastInDay = lastInDay && !expanded,
+                    topLine = topLine,
+                    // 開いている時は線を中の行へつなぐ。
+                    bottomLine = if (expanded) TimelineLineStyle.SOLID
+                    else line(bucketed[end], bucketed.getOrNull(end + 1)),
+                    faviconVersion = faviconVersionProvider(host)
+                )
+                if (expanded) {
+                    var from = i
+                    while (from <= end) {
+                        // 区間の切れ目の点線を残すため、同じ題名でも区間をまたいではまとめない。
+                        val to = runEnd(from, end) {
+                            bucketed[it].session == bucketed[from].session &&
+                                titleOf(bucketed[it].record) == titleOf(bucketed[from].record)
+                        }
+                        val top = if (from == i) TimelineLineStyle.SOLID else line(bucketed[from - 1], bucketed[from])
+                        entry(from, to, top, nested = true, lastInDay = to == end && lastInDay)
+                        from = to + 1
+                    }
+                }
+            }
+            i = end + 1
         }
 
         return items

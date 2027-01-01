@@ -36,6 +36,16 @@ class SystemBarTintTest {
     }
 
     @Test
+    fun parseProbeJson_followsDarkModeFilterWhenPageIsDarkened() {
+        val raw = "{\"top\":\"#eaecf0\",\"bottom\":\"#ffffff\",\"darkened\":true}"
+        val parsed = SystemBarTintParser.parseProbeJson(raw)!!
+
+        assertEquals(0xFF26282B.toInt(), parsed.topColor)
+        assertEquals(0xFF181818.toInt(), parsed.bottomColor)
+        assertFalse(SystemBarTintParser.shouldUseLightBarIcons(parsed.topColor!!))
+    }
+
+    @Test
     fun shouldUseLightBarIcons_switchesOnLuminanceThreshold() {
         assertTrue(SystemBarTintParser.shouldUseLightBarIcons(0xFFFFFFFF.toInt()))
         assertTrue(SystemBarTintParser.shouldUseLightBarIcons(0xFFF3F4F6.toInt()))

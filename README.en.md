@@ -38,15 +38,17 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
   - Quickly jump to open tabs grouped by Space, enter URLs, or browse search suggestions
   - Swipe left-to-right on the command bar to smoothly return to the previous tab
 - **Intuitive Drag-and-Drop & Swipe Actions**
-  - Reorder tabs smoothly with `RecyclerView` + `ItemTouchHelper`
+  - Long-press a tab, folder, or favorite, then move it to reorder; moving right away scrolls the list. Release a long-pressed folder without moving to edit it
   - Drag items between the tab list, Favorites grid, and Stock shelf
+  - Where a page uses horizontal swipes (image viewers, carousels), the page wins; swipes that start at a screen edge always control the app
   - Swipe rows to pin, rename, or archive tabs
 - **History Navigation**
   - Swipe the address pill to open and close the history view
+  - Consecutive visits to the same domain collapse into one row; tap to expand, swipe right to delete
 - **Passkey (WebAuthn) Support**
   - Supports WebAuthn / passkeys inside WebView via `androidx.webkit` and Android Credential Manager
 - **Ad Blocking & Dark Mode**
-  - Built-in filter list ad blocking and Android's native WebView darkening
+  - Built-in filter list ad blocking (including sponsored results on Google Search) and the app's own web dark mode, which inverts page colors
 - **Adaptive Icon**
   - Shares the Arch for macOS visual identity, adapted for Android launcher masks (circle, squircle, rounded square, etc.)
 

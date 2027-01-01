@@ -2,6 +2,7 @@ package ai.muse.archproto
 
 internal enum class PageSwipeMode {
     UNDECIDED,
+    ASKING_PAGE,
     OPEN_SIDEBAR,
     NEW_PAGE_DRAG,
     PAGE_SCROLLING,
