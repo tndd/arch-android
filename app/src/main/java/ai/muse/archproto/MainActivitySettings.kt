@@ -5,6 +5,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -161,6 +163,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             quickCard.translationY = quickCard.height.toFloat().coerceAtLeast(activity.dpF(260))
             quickCard.animate().translationY(0f).setDuration(220)
                 .setInterpolator(DecelerateInterpolator())
+                .withEndAction { notifyPanelShown() }
                 .start()
         }
         activity.hideKeyboard()
@@ -205,6 +208,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             .alpha(1f)
             .setDuration(220)
             .setInterpolator(DecelerateInterpolator())
+            .withEndAction { notifyPanelShown() }
             .start()
         activity.hideKeyboard()
         activity.syncSystemBarAppearance(animate = true)
@@ -226,6 +230,20 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
                 activity.syncSystemBarAppearance(animate = true)
             }
             .start()
+    }
+
+    /**
+     * 開くアニメーション中は、透明または画面外の要素が支援技術から見えない。
+     * 表示し終えても通知は自動では出ないため、古い画面内容が残らないように知らせる。
+     * 見えなかった要素は親の子一覧にも無いので、親である root から全体を更新する。
+     */
+    private fun notifyPanelShown() {
+        val manager = activity.getSystemService(AccessibilityManager::class.java)
+        if (manager?.isEnabled != true) return
+        @Suppress("DEPRECATION") // 引数付きコンストラクタは API 30 以降
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+        activity.root.sendAccessibilityEventUnchecked(event)
     }
 
     fun dismissActive(): Boolean {
