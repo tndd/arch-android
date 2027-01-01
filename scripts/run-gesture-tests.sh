@@ -60,7 +60,62 @@ capture_failure() {
   fi
 }
 
+# 起動直後のエミュレーターに「System UI isn't responding」が出ると、閉じるまで後続の
+# テストが続けて失敗する。ウィンドウ名とボタンの ID は端末の言語に依らない。
+systemui_anr_shown() {
+  local windows
+  windows="$(diagnostic shell dumpsys window windows 2>/dev/null)" || return 1
+  [[ "$windows" == *"Application Not Responding: com.android.systemui}"* ]]
+}
+
+# ダイアログが消えただけでは固まったままのことがあるので、応答も確かめる。
+systemui_responds() {
+  local dump
+  dump="$(diagnostic shell dumpsys -t 10 activity service com.android.systemui/.SystemUIService 2>/dev/null)" || return 1
+  [[ "$dump" == *"SERVICE com.android.systemui/"* && "$dump" != *"Failure while dumping"* ]]
+}
+
+tap_anr_wait() {
+  local xml pattern='resource-id="android:id/aerr_wait"[^>]*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"'
+  diagnostic shell uiautomator dump /sdcard/arch-anr.xml >/dev/null 2>&1 || return 0
+  xml="$(diagnostic exec-out cat /sdcard/arch-anr.xml 2>/dev/null)" || return 0
+  [[ "$xml" =~ $pattern ]] || return 0
+  diagnostic shell input tap "$(((BASH_REMATCH[1] + BASH_REMATCH[3]) / 2))" \
+    "$(((BASH_REMATCH[2] + BASH_REMATCH[4]) / 2))" >/dev/null 2>&1 || true
+}
+
+# 「待機」を押し、ダイアログが無く応答もある状態が3回続くまで待つ。
+recover_from_systemui_anr() {
+  systemui_anr_shown || return 0
+  echo "System UI isn't responding が表示されています。「待機」を押して回復を待ちます(最長120秒)。" >&2
+  local deadline=$((SECONDS + 120)) healthy=0
+  while ((SECONDS < deadline)); do
+    if systemui_anr_shown; then
+      healthy=0
+      tap_anr_wait
+    elif systemui_responds; then
+      healthy=$((healthy + 1))
+      if ((healthy >= 3)); then
+        echo "System UI が回復しました。テストを始めます。" >&2
+        return 0
+      fi
+    else
+      healthy=0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+restart_hint="エミュレーターを再起動し、起動後しばらく待ってから実行し直してください。"
+if ! recover_from_systemui_anr; then
+  diagnostic exec-out screencap -p > "$LOG_DIR/systemui-anr.png" 2>/dev/null || true
+  echo "ERROR: System UI が応答しないため、テストを実行せず終了します。$restart_hint" >&2
+  exit 1
+fi
+
 failed_logs=()
+abort_reason=""
 idx=0
 for test_name in "${TESTS[@]}"; do
   idx=$((idx + 1))
@@ -85,6 +140,11 @@ for test_name in "${TESTS[@]}"; do
   fi
   failed_logs+=("$log_file")
   capture_failure "$prefix"
+  # このまま続けても同じ原因で失敗するので打ち切る。再試行はせず、失敗は失敗のまま残す。
+  if systemui_anr_shown; then
+    abort_reason="System UI isn't responding が表示されたため、残り $((${#TESTS[@]} - idx)) 件を実行せず終了しました。$restart_hint"
+    break
+  fi
 done
 
 if [ "${#failed_logs[@]}" -gt 0 ]; then
@@ -93,6 +153,9 @@ if [ "${#failed_logs[@]}" -gt 0 ]; then
     echo "--- $f ---" >&2
     cat "$f" >&2
   done
+  if [[ -n "$abort_reason" ]]; then
+    echo "ERROR: $abort_reason" >&2
+  fi
   exit 1
 fi
 
