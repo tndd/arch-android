@@ -43,6 +43,7 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
   - Swipe rows to pin, rename, or archive tabs
 - **History Navigation**
   - Swipe the address pill to open and close the history view
+  - Consecutive visits to the same domain collapse into one row; tap to expand, swipe right to delete
 - **Passkey (WebAuthn) Support**
   - Supports WebAuthn / passkeys inside WebView via `androidx.webkit` and Android Credential Manager
 - **Ad Blocking & Dark Mode**

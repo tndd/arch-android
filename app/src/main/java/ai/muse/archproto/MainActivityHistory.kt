@@ -37,6 +37,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
     private val adapter: HistoryAdapter
 
     private val expandedShelves = mutableSetOf<HistoryTabMode>()
+    private val expandedGroups = mutableSetOf<String>()
     private var query = ""
     private var mode = HistoryTabMode.HISTORY
     var isOpen = false
@@ -146,7 +147,10 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             ::toggleArchiveHistoryEntry,
             ::deleteHistoryEntry,
             ::deleteArchiveEntry,
-            ::showEntryContextMenu
+            ::showEntryContextMenu,
+            ::deleteHistoryRecords,
+            ::toggleGroup,
+            ::showGroupMenu
         )
         recycler = RecyclerView(activity).apply {
             layoutManager = LinearLayoutManager(activity)
@@ -351,7 +355,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 private fun touchesSwipeableHistoryRow(rv: RecyclerView, e: MotionEvent): Boolean {
                     if (mode != HistoryTabMode.HISTORY) return false
                     val child = rv.findChildViewUnder(e.x, e.y) as? android.view.ViewGroup ?: return false
-                    return child.childCount >= 2 && (child.getChildAt(1) as? HistorySwipeRow)?.archiveEnabled == true
+                    return child.childCount >= 2 && child.getChildAt(1) is HistorySwipeRow
                 }
 
                 private fun containsScrollableHorizontalView(view: View, rawX: Float, rawY: Float): Boolean {
@@ -536,12 +540,37 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 activity.copyTextToClipboard("URL", entry.url)
             },
             "削除" to {
-                if (entry.isArchive) deleteArchiveEntry(entry.url, entry.time)
-                else deleteHistoryEntry(entry.url, entry.time)
+                when {
+                    entry.isArchive -> deleteArchiveEntry(entry.url, entry.time)
+                    entry.records.size > 1 -> deleteHistoryRecords(entry.records)
+                    else -> deleteHistoryEntry(entry.url, entry.time)
+                }
             }
         )
         activity.showDarkMenuDialog(entry.title, actions.map { it.first }) { which ->
             actions[which].second()
+        }
+    }
+
+    private fun toggleGroup(key: String) {
+        if (!expandedGroups.add(key)) expandedGroups.remove(key)
+        refresh()
+    }
+
+    private fun showGroupMenu(group: HistoryTimelineBuilder.LibraryItem.DomainGroup) {
+        val actions = listOf<Pair<String, () -> Unit>>(
+            (if (group.expanded) "閉じる" else "開く") to { toggleGroup(group.itemKey) },
+            "${group.records.size} 件を削除" to { deleteHistoryRecords(group.records) }
+        )
+        activity.showDarkMenuDialog(group.host, actions.map { it.first }) { which ->
+            actions[which].second()
+        }
+    }
+
+    private fun deleteHistoryRecords(records: List<HistoryTimelineBuilder.RecordKey>) {
+        val keys = records.toHashSet()
+        removeHistory({ "$it 件の履歴を削除しました" }) {
+            HistoryTimelineBuilder.RecordKey(it.url, it.time) in keys
         }
     }
 
@@ -568,7 +597,9 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             isArchive = isArchive,
             rawQuery = query,
             nowMillis = System.currentTimeMillis(),
-            faviconVersionProvider = favVer
+            faviconVersionProvider = favVer,
+            groupByHost = true,
+            expandedGroups = expandedGroups
         )
         adapter.submit(built)
     }

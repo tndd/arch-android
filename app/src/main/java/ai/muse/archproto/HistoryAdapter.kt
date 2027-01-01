@@ -26,7 +26,10 @@ internal class HistoryAdapter(
     private val toggleArchiveHistoryEntry: (String, String, Long) -> Unit,
     private val deleteHistoryEntry: (String, Long) -> Unit,
     private val deleteArchiveEntry: (String, Long) -> Unit,
-    private val showEntryContextMenu: (HistoryTimelineBuilder.LibraryItem.TimelineEntry) -> Unit
+    private val showEntryContextMenu: (HistoryTimelineBuilder.LibraryItem.TimelineEntry) -> Unit,
+    private val deleteHistoryRecords: (List<HistoryTimelineBuilder.RecordKey>) -> Unit,
+    private val toggleGroup: (String) -> Unit,
+    private val showGroupMenu: (HistoryTimelineBuilder.LibraryItem.DomainGroup) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     // ---- Highlight helper --------------------------------------------------
 
@@ -75,6 +78,8 @@ internal class HistoryAdapter(
                         b is HistoryTimelineBuilder.LibraryItem.DateHeader -> a.bucketKey == b.bucketKey
                     a is HistoryTimelineBuilder.LibraryItem.TimelineEntry &&
                         b is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> a.itemKey == b.itemKey
+                    a is HistoryTimelineBuilder.LibraryItem.DomainGroup &&
+                        b is HistoryTimelineBuilder.LibraryItem.DomainGroup -> a.itemKey == b.itemKey
                     a is HistoryTimelineBuilder.LibraryItem.EmptyState &&
                         b is HistoryTimelineBuilder.LibraryItem.EmptyState -> true
                     else -> false
@@ -92,6 +97,7 @@ internal class HistoryAdapter(
         is HistoryTimelineBuilder.LibraryItem.QuickShelf -> VIEW_SHELF
         is HistoryTimelineBuilder.LibraryItem.DateHeader -> VIEW_DATE
         is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> VIEW_ENTRY
+        is HistoryTimelineBuilder.LibraryItem.DomainGroup -> VIEW_ENTRY
         is HistoryTimelineBuilder.LibraryItem.EmptyState -> VIEW_EMPTY
     }
 
@@ -122,6 +128,7 @@ internal class HistoryAdapter(
             is HistoryTimelineBuilder.LibraryItem.QuickShelf -> (holder as ShelfHolder).bind(item)
             is HistoryTimelineBuilder.LibraryItem.DateHeader -> (holder as DateHeaderHolder).bind(item)
             is HistoryTimelineBuilder.LibraryItem.TimelineEntry -> (holder as EntryHolder).bind(item)
+            is HistoryTimelineBuilder.LibraryItem.DomainGroup -> (holder as EntryHolder).bind(item)
             is HistoryTimelineBuilder.LibraryItem.EmptyState -> (holder as EmptyHolder).bind(item)
         }
     }
@@ -370,6 +377,17 @@ internal class HistoryAdapter(
         card.addView(fav)
         card.addView(texts)
         card.addView(restoreBtn)
+        val countBadge = TextView(activity).apply {
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(activity.dp(7), activity.dp(1), activity.dp(7), activity.dp(1))
+            visibility = View.GONE
+        }
+        card.addView(countBadge)
+        card.addView(
+            ChevronIconView(activity, activity.muted).apply { visibility = View.GONE },
+            LinearLayout.LayoutParams(activity.dp(22), activity.dp(22))
+        )
         cardWrap.addView(card, FrameLayout.LayoutParams(-1, -2))
         row.addView(rail)
         row.addView(cardWrap)
@@ -388,31 +406,28 @@ internal class HistoryAdapter(
         private val hostText: TextView = meta.getChildAt(0) as TextView
         private val timeText: TextView = meta.getChildAt(1) as TextView
         private val restoreBtn: TextView = card.getChildAt(3) as TextView
+        private val countBadge: TextView = card.getChildAt(4) as TextView
+        private val chevron: View = card.getChildAt(5)
         private val archiveSwipeBtn: FrameLayout = cardWrap.getChildAt(0) as FrameLayout
         private val deleteSwipeBtn: TextView = cardWrap.getChildAt(1) as TextView
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
             val palette = activity.themePalette
-            cardWrap.reset()
-            cardWrap.archiveEnabled = !item.isArchive
-            cardWrap.onReveal = {
-                if (revealed !== cardWrap) closeSwipe()
-                revealed = cardWrap
-            }
-            val top = if (item.firstInDay) activity.dpF(16) else 0f
-            val bottom = if (item.lastInDay) activity.dpF(16) else 0f
-            card.background = GradientDrawable().apply {
-                setColor(ThemePaletteFactory.withAlpha(palette.tileBg, 0x80))
-                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            }
+            bindRow(!item.isArchive, item.firstInDay, item.lastInDay)
+            rail.showDot = !item.nested
             rail.topLine = item.topLine
             rail.bottomLine = item.bottomLine
             rail.accentColor = historyColor(item.level)
+            // まとまりの中はアイコンの分だけ下げ、見出しの文字にそろえる。
+            fav.visibility = if (item.nested) View.INVISIBLE else View.VISIBLE
+            countBadge.visibility = View.GONE
+            chevron.visibility = View.GONE
 
             archiveBadge.visibility = if (!item.isArchive && item.isArchived) View.VISIBLE else View.GONE
             timeText.text = " · ${item.timeLabel}"
             fav.bind(item.url, if (activity.uiReady) activity.faviconCache else null)
-            titleText.text = highlightQuery(item.title, item.query, palette.accentColor)
+            val repeat = if (item.records.size > 1) "  ×${item.records.size}" else ""
+            titleText.text = TextUtils.concat(highlightQuery(item.title, item.query, palette.accentColor), repeat)
             hostText.text = highlightQuery(item.host, item.query, palette.accentColor)
 
             if (item.isArchive) {
@@ -436,8 +451,11 @@ internal class HistoryAdapter(
             deleteSwipeBtn.contentDescription = if (item.isArchive) "アーカイブを削除" else "履歴を削除"
             deleteSwipeBtn.setOnClickListener {
                 closeSwipe()
-                if (item.isArchive) deleteArchiveEntry(item.url, item.time)
-                else deleteHistoryEntry(item.url, item.time)
+                when {
+                    item.isArchive -> deleteArchiveEntry(item.url, item.time)
+                    item.records.size > 1 -> deleteHistoryRecords(item.records)
+                    else -> deleteHistoryEntry(item.url, item.time)
+                }
             }
             card.setOnClickListener {
                 if (revealed != null) {
@@ -451,6 +469,58 @@ internal class HistoryAdapter(
                 activity.hapticTick(card)
                 showEntryContextMenu(item)
                 true
+            }
+        }
+
+        fun bind(item: HistoryTimelineBuilder.LibraryItem.DomainGroup) {
+            val palette = activity.themePalette
+            bindRow(false, item.firstInDay, item.lastInDay)
+            rail.showDot = true
+            rail.topLine = item.topLine
+            rail.bottomLine = item.bottomLine
+            rail.accentColor = historyColor(item.level)
+            archiveBadge.visibility = View.GONE
+            restoreBtn.visibility = View.GONE
+            fav.visibility = View.VISIBLE
+            fav.bind(item.url, if (activity.uiReady) activity.faviconCache else null)
+            titleText.text = item.title
+            hostText.text = item.host
+            timeText.text = " · ${item.timeLabel}"
+            countBadge.visibility = View.VISIBLE
+            countBadge.text = "${item.records.size}件"
+            countBadge.setTextColor(palette.accentColor)
+            countBadge.background = activity.rounded(ThemePaletteFactory.withAlpha(palette.accentColor, 0x2B), 9)
+            chevron.visibility = View.VISIBLE
+            chevron.rotation = if (item.expanded) 180f else 0f
+            chevron.contentDescription = if (item.expanded) "まとまりを閉じる" else "まとまりを開く"
+
+            deleteSwipeBtn.contentDescription = "まとめて削除"
+            deleteSwipeBtn.setOnClickListener {
+                closeSwipe()
+                deleteHistoryRecords(item.records)
+            }
+            card.setOnClickListener {
+                if (revealed != null) closeSwipe() else toggleGroup(item.itemKey)
+            }
+            card.setOnLongClickListener {
+                activity.hapticTick(card)
+                showGroupMenu(item)
+                true
+            }
+        }
+
+        private fun bindRow(archiveEnabled: Boolean, firstInDay: Boolean, lastInDay: Boolean) {
+            cardWrap.reset()
+            cardWrap.archiveEnabled = archiveEnabled
+            cardWrap.onReveal = {
+                if (revealed !== cardWrap) closeSwipe()
+                revealed = cardWrap
+            }
+            val top = if (firstInDay) activity.dpF(16) else 0f
+            val bottom = if (lastInDay) activity.dpF(16) else 0f
+            card.background = GradientDrawable().apply {
+                setColor(ThemePaletteFactory.withAlpha(activity.themePalette.tileBg, 0x80))
+                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
             }
         }
     }
