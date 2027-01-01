@@ -332,6 +332,7 @@ private fun SettingsController.siteZoomRow(site: SiteContext): View {
     )
     row.addView(zoomStepperPill(
         currentZoom = zoom,
+        trackColor = cardSurfaceColor(0x6E),
         highlighted = custom,
         onDecrease = { setZoom(zoom - TEXT_ZOOM_STEP) },
         onIncrease = { setZoom(zoom + TEXT_ZOOM_STEP) },

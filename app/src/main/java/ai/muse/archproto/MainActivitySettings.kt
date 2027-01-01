@@ -432,6 +432,7 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
         highlighted: Boolean,
         onDecrease: () -> Unit,
         onIncrease: () -> Unit,
+        trackColor: Int = pillTrackColor(),
         onResetTap: (() -> Unit)? = null
     ): LinearLayout {
         val palette = activity.themePalette
@@ -440,13 +441,13 @@ internal class SettingsController(internal val activity: MainActivity) : Overlay
             gravity = Gravity.CENTER_VERTICAL
             background = if (highlighted) {
                 activity.rounded(
-                    pillTrackColor(),
+                    trackColor,
                     10,
                     ThemePaletteFactory.withAlpha(palette.accentColor, 0x99),
                     1
                 )
             } else {
-                activity.rounded(pillTrackColor(), 10)
+                activity.rounded(trackColor, 10)
             }
             setPadding(activity.dp(4), activity.dp(3), activity.dp(4), activity.dp(3))
         }

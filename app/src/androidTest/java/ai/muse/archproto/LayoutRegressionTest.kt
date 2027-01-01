@@ -126,6 +126,16 @@ class LayoutRegressionTest : UiJourneyTestBase() {
         main {
             activity.showSettingsPage()
             val shown = texts(activity.settingsController.quickBody)
+            fun checkZoomTrack() {
+                val buttons = ArrayList<View>()
+                activity.settingsController.quickBody.findViewsWithText(
+                    buttons, "倍率を上げる", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION
+                )
+                val track = buttons.single().parent as View
+                val bg = track.background as android.graphics.drawable.GradientDrawable
+                assertEquals(activity.settingsController.cardSurfaceColor(0x6E), bg.color?.defaultColor)
+            }
+            checkZoomTrack()
             val global = shown.indexOf("全体")
             assertEquals(0, shown.indexOf("このサイト"))
             assertTrue(shown.indexOf("ダークモード") in 1 until global)
