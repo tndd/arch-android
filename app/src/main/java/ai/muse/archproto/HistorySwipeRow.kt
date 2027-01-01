@@ -7,47 +7,56 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
 
-/** 左方向を行で処理して右端のアーカイブボタンを露出する。縦はリストに渡す。 */
+/**
+ * 左右のスワイプを行で処理して、左端の削除ボタンか右端のアーカイブボタンを露出する。縦はリストに渡す。
+ * 子は順に、アーカイブボタン、削除ボタン、行の本体。
+ */
 internal class HistorySwipeRow(context: Context) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var startX = 0f
     private var startY = 0f
     private var initial = 0f
     private var ignored = false
-    private val action get() = getChildAt(0)
-    private val content get() = getChildAt(1)
-    private val distance get() = action.width.toFloat() + 8 * resources.displayMetrics.density
-    var swipeEnabled: Boolean = true
+    private var swiping = false
+    private val archive get() = getChildAt(0)
+    private val delete get() = getChildAt(1)
+    private val content get() = getChildAt(2)
+    private fun distance(button: View) = button.width.toFloat() + 8 * resources.displayMetrics.density
+
+    /** false の行は左スワイプを受けない（画面を閉じる操作に譲る）。 */
+    var archiveEnabled: Boolean = true
     var onReveal: () -> Unit = {}
 
     fun reset() {
         content.animate().cancel()
         content.translationX = 0f
-        action.translationX = 0f
-        action.visibility = View.INVISIBLE
+        archive.translationX = 0f
+        archive.visibility = View.INVISIBLE
+        delete.translationX = 0f
+        delete.visibility = View.INVISIBLE
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!swipeEnabled) return false
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 startX = ev.x
                 startY = ev.y
                 initial = content.translationX
                 ignored = false
+                swiping = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> ignored = true
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - startX
                 val dy = abs(ev.y - startY)
                 if (dy > slop && dy >= abs(dx)) ignored = true
-                val openingLeft = dx < -slop && abs(dx) > dy * 1.5f
-                val closingRight = initial < 0f && dx > slop && abs(dx) > dy * 1.5f
-                if (!ignored && (openingLeft || closingRight)) {
+                val horizontal = abs(dx) > slop && abs(dx) > dy * 1.5f
+                val left = dx < 0 && (archiveEnabled || initial > 0f)
+                if (!ignored && horizontal && (left || dx > 0)) {
                     parent.requestDisallowInterceptTouchEvent(true)
                     content.animate().cancel()
-                    if (openingLeft) onReveal()
-                    action.visibility = View.VISIBLE
+                    onReveal()
+                    swiping = true
                     return true
                 }
             }
@@ -56,22 +65,40 @@ internal class HistorySwipeRow(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (!swipeEnabled || action.visibility != View.VISIBLE) return false
-        val offset = (initial + ev.x - startX).coerceIn(-distance, 0f)
+        if (!swiping) return false
+        // 開いている側から反対側へは一度閉じてから。1回の指の動きで両方は出さない。
+        val min = if (initial > 0f || !archiveEnabled) 0f else -distance(archive)
+        val max = if (initial < 0f) 0f else distance(delete)
+        val offset = (initial + ev.x - startX).coerceIn(min, max)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                content.translationX = offset
-                action.translationX = offset + distance
-            }
+            MotionEvent.ACTION_MOVE -> show(offset)
             MotionEvent.ACTION_UP -> {
-                if (offset > -distance / 2f) reset()
-                else {
-                    action.translationX = 0f
-                    content.animate().translationX(-distance).setDuration(120).start()
+                swiping = false
+                when {
+                    offset <= -distance(archive) / 2f -> settle(-distance(archive))
+                    offset >= distance(delete) / 2f -> settle(distance(delete))
+                    else -> reset()
                 }
             }
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> reset()
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                swiping = false
+                reset()
+            }
         }
         return true
+    }
+
+    private fun show(offset: Float) {
+        content.translationX = offset
+        archive.visibility = if (offset < 0f) View.VISIBLE else View.INVISIBLE
+        archive.translationX = offset + distance(archive)
+        delete.visibility = if (offset > 0f) View.VISIBLE else View.INVISIBLE
+        delete.translationX = offset - distance(delete)
+    }
+
+    private fun settle(target: Float) {
+        show(target)
+        content.translationX = initial
+        content.animate().translationX(target).setDuration(120).start()
     }
 }

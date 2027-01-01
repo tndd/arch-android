@@ -154,4 +154,100 @@ class HistoryTimelineModelTest {
         assertTrue(filtered.filterIsInstance<HistoryTimelineBuilder.LibraryItem.QuickShelf>().isEmpty())
         assertEquals(1, filtered.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>().size)
     }
+
+    private fun at(hour: Int, minute: Int, day: Int = 26): Long = Calendar.getInstance().apply {
+        set(2026, Calendar.DECEMBER, day, hour, minute, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private fun visit(title: String, url: String, time: Long) =
+        HistoryTimelineBuilder.RawRecord(title, url, time, false)
+
+    private fun grouped(
+        records: List<HistoryTimelineBuilder.RawRecord>,
+        expanded: Set<String> = emptySet(),
+        query: String = "",
+        isArchive: Boolean = false
+    ) = HistoryTimelineBuilder.build(
+        records = records,
+        isArchive = isArchive,
+        rawQuery = query,
+        nowMillis = at(23, 0),
+        showShelf = false,
+        groupByHost = true,
+        expandedGroups = expanded
+    ).filterNot { it is HistoryTimelineBuilder.LibraryItem.DateHeader }
+
+    private val roaming = listOf(
+        visit("マグロ - Google 検索", "https://www.google.com/search?q=a", at(21, 52)),
+        visit("マグロ - Google 検索", "https://www.google.com/search?q=a&s=1", at(21, 51)),
+        visit("刺身 - Google 検索", "https://google.com/search?q=b", at(21, 50)),
+        visit("ビンナガ", "https://ja.wikipedia.org/wiki/x", at(21, 47)),
+        visit("旬 - Google 検索", "https://www.google.com/search?q=c", at(21, 40)),
+        visit("天気 - Google 検索", "https://www.google.com/search?q=d", at(21, 10))
+    )
+
+    @Test
+    fun domainGroups_breakOnlyWhereHostChanges() {
+        val items = grouped(roaming)
+        assertEquals(3, items.size)
+        val first = items[0] as HistoryTimelineBuilder.LibraryItem.DomainGroup
+        assertEquals("マグロ、刺身", first.title)
+        assertEquals("www.google.com", first.host)
+        assertEquals("21:50–21:52", first.timeLabel)
+        assertEquals(3, first.records.size)
+        assertTrue(items[1] is HistoryTimelineBuilder.LibraryItem.TimelineEntry)
+        // 30分の空きがあっても、間に別のサイトがなければ1つ。
+        val last = items[2] as HistoryTimelineBuilder.LibraryItem.DomainGroup
+        assertEquals("21:10–21:40", last.timeLabel)
+        assertEquals(TimelineLineStyle.SOLID, first.bottomLine)
+    }
+
+    @Test
+    fun expandedGroup_keepsRailConnectedAndMergesRepeatedTitles() {
+        val keys = grouped(roaming).filterIsInstance<HistoryTimelineBuilder.LibraryItem.DomainGroup>()
+            .map { it.itemKey }.toSet()
+        val items = grouped(roaming, expanded = keys)
+        val header = items[0] as HistoryTimelineBuilder.LibraryItem.DomainGroup
+        assertTrue(header.expanded)
+        assertEquals(TimelineLineStyle.SOLID, header.bottomLine)
+
+        val children = items.subList(1, 3).map { it as HistoryTimelineBuilder.LibraryItem.TimelineEntry }
+        assertTrue(children.all { it.nested })
+        assertEquals(listOf(2, 1), children.map { it.records.size })
+        assertEquals(TimelineLineStyle.SOLID, children[0].topLine)
+        assertEquals(TimelineLineStyle.SOLID, children[1].bottomLine)
+
+        // 中の行の間が空いた所は点線のまま、途切れない。
+        val tail = items.takeLast(2).map { it as HistoryTimelineBuilder.LibraryItem.TimelineEntry }
+        assertEquals(TimelineLineStyle.DASHED, tail[0].bottomLine)
+        assertEquals(TimelineLineStyle.DASHED, tail[1].topLine)
+    }
+
+    @Test
+    fun domainGroups_splitByDayAndAreOffForSearchAndArchive() {
+        val acrossDays = listOf(
+            visit("a", "https://example.com/a", at(0, 1, day = 26)),
+            visit("b", "https://example.com/b", at(23, 59, day = 25))
+        )
+        assertTrue(grouped(acrossDays).all { it is HistoryTimelineBuilder.LibraryItem.TimelineEntry })
+        assertTrue(grouped(roaming, query = "google").all { it is HistoryTimelineBuilder.LibraryItem.TimelineEntry })
+        assertEquals(roaming.size, grouped(roaming, isArchive = true).size)
+    }
+
+    @Test
+    fun groupKey_staysWhenNewerVisitJoins() {
+        val before = grouped(roaming)[0] as HistoryTimelineBuilder.LibraryItem.DomainGroup
+        val newer = visit("新着 - Google 検索", "https://www.google.com/search?q=e", at(21, 55))
+        val after = grouped(listOf(newer) + roaming)[0] as HistoryTimelineBuilder.LibraryItem.DomainGroup
+        assertEquals(before.itemKey, after.itemKey)
+        assertEquals(4, after.records.size)
+    }
+
+    @Test
+    fun groupTitle_dropsOnlySharedSuffix() {
+        assertEquals("同じ - X", HistoryTimelineBuilder.groupTitle(listOf("同じ - X", "同じ - X")))
+        assertEquals("a、b", HistoryTimelineBuilder.groupTitle(listOf("a - X", "b - X")))
+        assertEquals("a - X、b - Y", HistoryTimelineBuilder.groupTitle(listOf("a - X", "b - Y")))
+    }
 }

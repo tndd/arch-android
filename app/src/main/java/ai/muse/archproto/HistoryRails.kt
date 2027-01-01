@@ -51,6 +51,15 @@ internal class TimelineRailView(context: Context) : View(context) {
             }
         }
 
+    /** まとまりの中の行は点を打たず、線だけを通す。 */
+    var showDot: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     private val density = resources.displayMetrics.density
     private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -93,10 +102,14 @@ internal class TimelineRailView(context: Context) : View(context) {
         val cy = topContentOffsetPx + (h - topContentOffsetPx) / 2f
         val dotR = 5.5f * density
         val glowR = 8f * density
-        val gap = 0f
+        if (!showDot) {
+            drawSegment(canvas, topLine, cx, 0f, cy)
+            drawSegment(canvas, bottomLine, cx, cy, h)
+            return
+        }
 
-        drawSegment(canvas, topLine, cx, 0f, cy - dotR - gap)
-        drawSegment(canvas, bottomLine, cx, cy + dotR + gap, h)
+        drawSegment(canvas, topLine, cx, 0f, cy - dotR)
+        drawSegment(canvas, bottomLine, cx, cy + dotR, h)
 
         val isolated = topLine == TimelineLineStyle.NONE && bottomLine == TimelineLineStyle.NONE
         glowPaint.color = ThemePaletteFactory.withAlpha(accentColor, if (isolated) 0x26 else 0x38)

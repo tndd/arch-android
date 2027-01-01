@@ -1,13 +1,15 @@
 package ai.muse.archproto
 
 /**
- * Multi-layered ad & tracker blocker supporting general sites and YouTube:
+ * Multi-layered ad & tracker blocker supporting general sites, Google Search and YouTube:
  * 1. Network layer ([shouldBlockRequest]): blocks third-party ad/tracker hosts,
  *    YouTube first-party ad endpoints, and ad-tagged googlevideo streams.
  * 2. Page layer ([youtubeAdBlockScript]): hides YouTube mobile/desktop ad DOM
  *    slots, strips ad payloads (`adPlacements`, `playerAds`, `adSlots`) from
  *    `ytInitialPlayerResponse` / `fetch` / `XHR` / `JSON.parse`, and fast-skips
  *    any ad that still enters `.ad-showing` state on the HTML5 player.
+ * 3. Page layer ([googleSearchAdHideScript]): hides sponsored blocks that Google
+ *    Search renders as first-party HTML, which the network layer cannot block.
  */
 internal object AdBlocker {
 
@@ -56,6 +58,37 @@ internal object AdBlocker {
         }
         return false
     }
+
+    /** `www.google.com` や `google.co.jp`。`mail.google.com` などのサブドメインは含めない。 */
+    private const val GOOGLE_HOST_PATTERN = "^(www\\.)?google\\.(com|[a-z]{2}|com?\\.[a-z]{2})$"
+    private val googleHostRegex = Regex(GOOGLE_HOST_PATTERN)
+
+    fun isGoogleHost(host: String?): Boolean =
+        host != null && googleHostRegex.matches(host.trim().lowercase().trimEnd('.'))
+
+    /**
+     * 検索結果の広告枠（テキスト広告とショッピング広告）を隠す。クラス名は変わりやすいので
+     * ID と data 属性で指定する。同じ文書内の移動でも効くよう、パスでは絞らない。
+     */
+    val googleSearchAdHideScript: String = """
+        (function() {
+          if (!/$GOOGLE_HOST_PATTERN/.test(location.hostname)) return;
+          function add() {
+            if (document.getElementById('arch-google-adblock-css')) return true;
+            var root = document.head || document.documentElement;
+            if (!root) return false;
+            var style = document.createElement('style');
+            style.id = 'arch-google-adblock-css';
+            style.textContent = '#tads,#tadsb,#bottomads,[data-text-ad],[data-dsktp-pla-or-su]{display:none!important}';
+            root.appendChild(style);
+            return true;
+          }
+          if (!add()) {
+            new MutationObserver(function(_, observer) { if (add()) observer.disconnect(); })
+              .observe(document, { childList: true });
+          }
+        })();
+    """.trimIndent()
 
     fun isYouTubeHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
@@ -405,4 +438,7 @@ internal object AdBlocker {
           $youtubeAdBlockScript
         })();
     """.trimIndent()
+
+    /** 広告ブロックが有効な時に、全ページの読み込み開始時へ登録するスクリプト。各部は自分でホストを確かめる。 */
+    val documentStartScript: String = googleSearchAdHideScript + "\n" + youtubeDocumentStartScript
 }

@@ -668,6 +668,60 @@ class PageScrollTest : UiJourneyTestBase() {
     }
 
     @Test
+    fun horizontalSwipe_yieldsOnlyWhereThePageUsesIt() {
+        val f = ScrollFixture()
+        f.load("claims", """
+            <div id="claim" style="height:25vh">Swiped by the page</div>
+            <div id="row" style="height:25vh;overflow-x:auto"><div style="width:300vw">Wide row</div></div>
+            <div style="height:50vh">Plain area</div>
+            <script>
+                document.getElementById('claim').addEventListener('touchmove',
+                    function(e) { e.preventDefault(); }, { passive: false });
+            </script>
+        """.trimIndent())
+        // この WebView はプール外なので、読み込み後に同じスクリプトを入れる。
+        f.js(PageSwipeClaim.SCRIPT)
+
+        /** 画面の割合で指を横に動かし、サイドバーが開いたかを返してから閉じる。 */
+        fun opensSidebar(y: Float, fromX: Float, toX: Float): Boolean {
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int, fraction: Float) = instrumentation.runOnMainSync {
+                val view = f.view
+                val x = view.width * (fromX + (toX - fromX) * fraction)
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, view.height * y, 0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN, 0f)
+            for (i in 1..20) {
+                SystemClock.sleep(16)
+                touch(MotionEvent.ACTION_MOVE, i / 20f)
+            }
+            touch(MotionEvent.ACTION_UP, 1f)
+            SystemClock.sleep(600)
+            var open = false
+            instrumentation.runOnMainSync {
+                open = f.activity.sidebarOpen
+                if (open) f.activity.closeSidebar()
+            }
+            if (open) {
+                SystemClock.sleep(600)
+                f.awaitVisualState()
+            }
+            return open
+        }
+
+        assertTrue("plain area opens the sidebar", opensSidebar(0.75f, 0.25f, 0.85f))
+        assertFalse("the page prevents the touch", opensSidebar(0.12f, 0.25f, 0.85f))
+        assertTrue("edge swipe always belongs to the app", opensSidebar(0.12f, 0.02f, 0.7f))
+        assertTrue("a row at its start cannot scroll further back", opensSidebar(0.37f, 0.25f, 0.85f))
+        assertFalse("a row scrolls forward", opensSidebar(0.37f, 0.75f, 0.2f))
+        awaitCondition("row scrolled") { f.js("document.getElementById('row').scrollLeft > 0") == "true" }
+        SystemClock.sleep(800)
+        assertFalse("a scrolled row scrolls back", opensSidebar(0.37f, 0.25f, 0.85f))
+    }
+
+    @Test
     fun rootScroll_staysStillAtBothEdges() {
         val f = ScrollFixture()
         f.load("root", """<style>html,body{height:auto;overflow:visible}</style><div style="height:400vh">Rows</div>""",

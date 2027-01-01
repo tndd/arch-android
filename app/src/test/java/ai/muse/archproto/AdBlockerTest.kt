@@ -54,4 +54,20 @@ class AdBlockerTest {
         assertTrue(MediaBridge.script.contains("scheduleScan"))
         assertTrue(MediaBridge.script.contains("clearInterval(pollTimer)"))
     }
+
+    @Test
+    fun isGoogleHost_matchesSearchHostsOnly() {
+        listOf("google.com", "www.google.com", "www.google.co.jp", "google.de", "www.google.com.au").forEach {
+            assertTrue(it, AdBlocker.isGoogleHost(it))
+        }
+        listOf("mail.google.com", "maps.google.co.jp", "google.example.com", "notgoogle.com", "google.com.evil.test", null).forEach {
+            assertFalse(it.toString(), AdBlocker.isGoogleHost(it))
+        }
+    }
+
+    @Test
+    fun documentStartScript_coversGoogleSearchAndYouTube() {
+        assertTrue(AdBlocker.documentStartScript.contains("#tads"))
+        assertTrue(AdBlocker.documentStartScript.contains("ytd-ad-slot-renderer"))
+    }
 }

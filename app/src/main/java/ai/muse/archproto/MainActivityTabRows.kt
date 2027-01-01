@@ -21,8 +21,7 @@ internal fun MainActivity.buildSwipeRowWrap(
     onRename: () -> Unit,
     onPin: () -> Unit,
     onFav: () -> Unit,
-    resolveTab: () -> TabData?,
-    claimParentOnDown: Boolean
+    resolveTab: () -> TabData?
 ): FrameLayout {
     val wrap = FrameLayout(this).apply {
         setBackgroundColor(Color.TRANSPARENT)
@@ -58,7 +57,7 @@ internal fun MainActivity.buildSwipeRowWrap(
     )
     swipeArea.addView(face, FrameLayout.LayoutParams(-1, tabRowH))
     wrap.addView(swipeArea, FrameLayout.LayoutParams(-1, tabRowH))
-    installUnifiedTabRowSwipe(face, resolveTab = resolveTab, claimParentOnDown = claimParentOnDown)
+    installUnifiedTabRowSwipe(face, resolveTab = resolveTab)
     return wrap
 }
 
@@ -208,17 +207,15 @@ internal fun MainActivity.settleSwipeRow(face: View, revealW: Int, archiveW: Int
 }
 
 /**
- * Unified horizontal swipe + vertical drag-start touch listener shared by both
+ * Unified horizontal swipe + long-press drag touch listener shared by both
  * pinned shelf rows and RecyclerView flow/folder tab rows.
  * - Horizontal movement (> 6dp) reveals left (stock/grid) or right (archive/rename) buttons.
- * - Vertical movement (> 6dp) immediately starts a unified tab drag across shelf/flow/grid.
- * - [claimParentOnDown] claims the stream up front for RecyclerView rows so vertical drags
- *   never lose the race to RecyclerView's scroll touchSlop.
+ * - Vertical movement is left to the list so it can scroll.
+ * - A long press picks the row up; moving it then drags across shelf/flow/grid.
  */
 internal fun MainActivity.installUnifiedTabRowSwipe(
     face: View,
-    resolveTab: () -> TabData?,
-    claimParentOnDown: Boolean
+    resolveTab: () -> TabData?
 ) {
     val revealW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
     val archiveW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
@@ -228,6 +225,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
     var decided = false
     var horizontal = false
     var dragging = false
+    var armed = false
     var trackingTouch = false
     val velocity = HorizontalSwipeTracker()
 
@@ -258,6 +256,20 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
 
     fun swipeEnd(vx: Float = 0f) = settleSwipeRow(face, revealW, archiveW, vx)
 
+    face.setOnLongClickListener {
+        if (horizontal || activeSheetOverlay != null || dragInProgress || resolveTab() == null) {
+            return@setOnLongClickListener false
+        }
+        armed = true
+        if (face.translationX != 0f) {
+            face.translationX = 0f
+            setRowSwipeLayersVisible(face, false)
+            if (openSwipeView === face) openSwipeView = null
+        }
+        liftForDrag(face)
+        true
+    }
+
     face.setOnTouchListener { v, ev ->
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -271,9 +283,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 decided = false
                 horizontal = false
                 dragging = false
-                if (claimParentOnDown) {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
+                armed = false
                 false
             }
             MotionEvent.ACTION_MOVE -> {
@@ -289,25 +299,27 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                         dragMove(ev.rawX, ev.rawY)
                         true
                     }
-                    !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                    armed -> {
                         val tab = resolveTab()
-                        if (tab != null) {
+                        if (tab != null && (abs(dx) > dpF(6) || abs(dy) > dpF(6))) {
+                            armed = false
                             decided = true
                             dragging = true
-                            v.cancelLongPress()
+                            v.isPressed = false
                             v.animate().cancel()
-                            if (v.translationX != 0f) {
-                                v.translationX = 0f
-                                setRowSwipeLayersVisible(v, false)
-                                if (openSwipeView === v) openSwipeView = null
-                            }
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            v.scaleX = 1f; v.scaleY = 1f
                             beginTabDrag(v, tab, downRawX, downRawY)
                             dragMove(ev.rawX, ev.rawY)
                             true
                         } else {
                             false
                         }
+                    }
+                    !decided && abs(dy) > dpF(6) && abs(dy) > abs(dx) -> {
+                        // 縦の移動は一覧のスクロールに任せる。
+                        decided = true
+                        v.cancelLongPress()
+                        false
                     }
                     else -> {
                         if (!decided && abs(dx) > dpF(6) && abs(dx) >= abs(dy)) {
@@ -347,6 +359,8 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                         true
                     }
                     else -> {
+                        armed = false
+                        settleLifted(v)
                         endTouch()
                         false
                     }
@@ -354,6 +368,8 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
             }
             MotionEvent.ACTION_CANCEL -> {
                 velocity.release()
+                armed = false
+                settleLifted(v)
                 when {
                     dragging -> {
                         dragging = false

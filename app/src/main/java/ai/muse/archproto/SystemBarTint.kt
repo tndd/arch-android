@@ -66,7 +66,8 @@ internal object SystemBarTintParser {
             var docBg = visibleBg(document.body) || visibleBg(document.documentElement);
             var top = metaTop || visibleBg(topEl) || docBg;
             var bottom = visibleBg(bottomEl) || docBg || top;
-            return JSON.stringify({ top: top || '', bottom: bottom || '' });
+            var darkened = document.documentElement.getAttribute('data-arch-dark') === '1';
+            return JSON.stringify({ top: top || '', bottom: bottom || '', darkened: darkened });
           } catch (e) {
             return '';
           }
@@ -135,8 +136,14 @@ internal object SystemBarTintParser {
         if (unquoted.isBlank()) return null
         return try {
             val obj = JSONObject(unquoted)
-            val top = parseCssColor(obj.optString("top", ""))
-            val bottom = parseCssColor(obj.optString("bottom", ""))
+            // 暗色化フィルタの適用中は、読んだ色ではなく画面に見える色に合わせる。
+            val darkened = obj.optBoolean("darkened", false)
+            fun visible(key: String): Int? {
+                val color = parseCssColor(obj.optString(key, "")) ?: return null
+                return if (darkened) WebDarkModeEngine.filteredColor(color) else color
+            }
+            val top = visible("top")
+            val bottom = visible("bottom")
             if (top == null && bottom == null) null else PageBarColors(top ?: bottom, bottom ?: top)
         } catch (_: Exception) {
             null
