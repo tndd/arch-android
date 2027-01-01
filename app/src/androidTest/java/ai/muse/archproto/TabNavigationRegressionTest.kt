@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
 import android.webkit.GeolocationPermissions
 import android.webkit.WebView
 import androidx.test.uiautomator.By
@@ -205,6 +206,41 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
         SystemClock.sleep(1000)
         assertTrue(main { urls().none { OfflineApplication.UNREACHABLE_HOST in it } })
         open(PAGE_A)
+    }
+
+    @Test fun switchingToNewTab_removesLoadErrorScreen() {
+        start()
+        main { activity.webView.loadUrl("https://${OfflineApplication.UNREACHABLE_HOST}/") }
+        awaitCondition("エラー表示") { main { activity.webErrorOverlay != null } }
+        main { activity.addTab() }
+        awaitCondition("検索画面") { main { activity.commandBarOverlay.isShown } }
+        main { assertNull("新規タブにエラー画面を残さない", activity.webErrorOverlay) }
+    }
+
+    @Test fun loadErrorScreen_keepsPageSwipesAndRetry() {
+        start()
+        main { activity.webView.loadUrl("https://${OfflineApplication.UNREACHABLE_HOST}/") }
+        awaitCondition("エラー表示") { main { activity.webErrorOverlay != null } }
+        SystemClock.sleep(800)
+        val first = main { activity.webErrorOverlay }
+        val retry = main {
+            val found = arrayListOf<View>()
+            first!!.findViewsWithText(found, "再読み込み", View.FIND_VIEWS_WITH_TEXT)
+            IntArray(2).also { found.single().getLocationOnScreen(it) }
+                .also { it[0] += found.single().width / 2; it[1] += found.single().height / 2 }
+        }
+        device.click(retry[0], retry[1])
+        awaitCondition("再読み込み") { main { activity.webErrorOverlay.let { it != null && it !== first } } }
+        SystemClock.sleep(800)
+        // 中央のカードを避けた高さで、通常のページと同じ横スワイプをする。
+        val w = device.displayWidth
+        val y = device.displayHeight / 4
+        device.swipe(w / 4, y, w * 9 / 10, y, 20)
+        awaitCondition("サイドバー") { main { activity.sidebarOpen } }
+        main { activity.closeSidebar() }
+        SystemClock.sleep(800)
+        device.swipe(w * 3 / 4, y, w / 10, y, 20)
+        awaitCondition("新規タブ") { main { activity.commandBarVisible && activity.webErrorOverlay == null } }
     }
 
     @Test fun intentFallback_opensInSourceTab() {

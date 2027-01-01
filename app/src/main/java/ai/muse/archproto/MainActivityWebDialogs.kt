@@ -206,7 +206,11 @@ internal fun MainActivity.showWebErrorOverlay(
         setBackgroundColor(palette.sidebarBottom)
         setPadding(dp(24), dp(24), dp(24), dp(24))
         elevation = dpF(5)
-        isClickable = true
+        // 下の WebView に届かないタッチを渡し、通常のページと同じスワイプ操作を使えるようにする。
+        setOnTouchListener { _, event ->
+            webView.dispatchTouchEvent(event)
+            true
+        }
     }
     val card = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL

@@ -154,6 +154,7 @@ class MainActivity : Activity() {
     internal lateinit var spaceContentBox: LinearLayout
     internal lateinit var spaceHeaderBox: LinearLayout
     internal lateinit var pinnedBox: LinearLayout
+    internal lateinit var stockDropTray: TextView
     internal lateinit var spaceIndicatorBox: LinearLayout
     internal lateinit var tabRecycler: RecyclerView
     internal lateinit var tabAdapter: TabListAdapter

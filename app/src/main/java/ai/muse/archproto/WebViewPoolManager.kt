@@ -639,6 +639,7 @@ internal class WebViewPoolManager(
     fun showTab(tab: TabData, quietInitialLoad: Boolean = true) {
         tab.lastActiveTime = System.currentTimeMillis()
         if (isNewTabUrl(tab.url)) {
+            activity.hideWebErrorOverlay()
             if (activity.readerMode.isReaderModeShown()) activity.readerMode.hideReaderMode()
             if (activity.isFindInPageShown()) activity.hideFindInPage()
             activity.resetPullRefreshIndicatorImmediate()

@@ -162,6 +162,9 @@ class PageScrollTest : UiJourneyTestBase() {
             steps: Int = 20, stepDelayMs: Long = 20L, viaWindow: Boolean = true,
             reverseTo: Float? = null,
             onMove: ((Float, Boolean) -> Unit)? = null,
+            // フリックの速度はイベント時刻から計算される。注入の遅れで指が止まった扱いに
+            // ならないよう、指定時は時刻を実時間でなくこの間隔で刻む。
+            eventIntervalMs: Long? = null,
             afterDown: () -> Unit = {}
         ): ScrollTrace {
             val location = IntArray(2)
@@ -182,9 +185,17 @@ class PageScrollTest : UiJourneyTestBase() {
                 val badge = activity.pullRefreshBadge
                 if (badge.visibility == android.view.View.VISIBLE) trace.badgeY = badge.translationY
             }
+            var eventCount = 0
+            fun eventTime(): Long {
+                val interval = eventIntervalMs ?: return SystemClock.uptimeMillis()
+                val time = downTime + interval * eventCount++
+                // 未来の時刻の入力は作れないので、追いつくまで待つ。
+                SystemClock.sleep(maxOf(0L, time - SystemClock.uptimeMillis()))
+                return time
+            }
             fun event(action: Int, y: Float) {
                 if (viaWindow) {
-                    val touch = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                    val touch = MotionEvent.obtain(downTime, eventTime(), action,
                         location[0] + width / 2f, location[1] + height * y, 0)
                     touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
                     try {
@@ -777,7 +788,7 @@ class PageScrollTest : UiJourneyTestBase() {
         // calling synchronous evaluateJavascript inside onMove (which stalls
         // the gap between the last MOVE and UP on SwiftShader and kills fling velocity).
         f.js("window.__releaseTop = -1; true")
-        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
+        val middle = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, eventIntervalMs = 10L)
         f.assertNoVisualBounce("inner fling in middle during touch", middle)
         var middleDisplacement = 0f
         val middleDeadline = SystemClock.uptimeMillis() + 2_000L
@@ -800,7 +811,7 @@ class PageScrollTest : UiJourneyTestBase() {
         f.putScrollTop(list, max - remaining)
 
         f.js("window.__releaseTop = -1; true")
-        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L)
+        val drag = f.swipe(0.80f, 0.35f, steps = 6, stepDelayMs = 5L, eventIntervalMs = 10L)
         f.assertNoVisualBounce("inner fling before release", drag)
         var minY = 0f
         val deadline = SystemClock.uptimeMillis() + 2_100L
