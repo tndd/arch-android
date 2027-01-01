@@ -244,7 +244,7 @@ internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
         rects += r
         tabs += t
     }
-    val wrapRect = if (uiReady && tabScrollWrap.isAttachedToWindow) screenRect(tabScrollWrap) else Rect()
+    val wrapRect = if (uiReady && tabScrollWrap.isAttachedToWindow) flowViewport() else Rect()
     drag.flowSlotViews = views
     drag.flowSlotRects = rects
     drag.flowSlotTabs = tabs

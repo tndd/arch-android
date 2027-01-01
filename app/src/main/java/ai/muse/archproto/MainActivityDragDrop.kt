@@ -212,7 +212,7 @@ private fun MainActivity.buildFolderZones(): List<DropZone> {
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     if (uiReady && tabScrollWrap.isAttachedToWindow) {
-        zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, tabScrollWrap)
+        zones += DropZone(flowViewport(), DropZoneKind.LIST, null, tabScrollWrap)
     }
     return zones
 }

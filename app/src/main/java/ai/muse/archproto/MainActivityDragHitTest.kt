@@ -88,7 +88,7 @@ internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
     r.offset(0, -offset)
     val top = maxOf(r.top, drag.shelfUnfiledTopY)
     val maxBottom = if (uiReady && tabScrollWrap.isAttachedToWindow) {
-        screenRect(tabScrollWrap).top - offset
+        flowViewport().top - offset
     } else {
         Int.MAX_VALUE
     }
@@ -125,9 +125,16 @@ private fun MainActivity.shelfInsertIndexAt(rawX: Float, adjY: Float): Int? {
     return n
 }
 
+/** 一覧のうち、グリッド・ストック・下部の操作列を除いたドロップ範囲。 */
+internal fun MainActivity.flowViewport(): Rect = screenRect(tabScrollWrap).apply {
+    val newTab = sidebarNewTabLabel.parent as View
+    if (newTab.isAttachedToWindow) top = maxOf(top, screenRect(newTab).bottom)
+    if (sidebarAddSpaceBtn.isAttachedToWindow) bottom = minOf(bottom, screenRect(sidebarAddSpaceBtn).top)
+}
+
 internal fun MainActivity.flowUnfiledDropRect(): Rect? {
     if (!uiReady || !tabScrollWrap.isAttachedToWindow) return null
-    val r = screenRect(tabScrollWrap)
+    val r = flowViewport()
     r.offset(0, -favExpansionOffsetY())
     val top = maxOf(r.top, drag.flowUnfiledTopY)
     if (r.bottom <= top) return null
@@ -176,7 +183,7 @@ internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) 
     if (drag.dragFolder != null) {
         val shelfRect = shelfFolderDropRect()
         val flowRect = if (uiReady && tabScrollWrap.isAttachedToWindow) {
-            screenRect(tabScrollWrap)
+            flowViewport()
         } else null
 
         val nextShelfFolder = folderSectionInsertIndexAt(
