@@ -166,12 +166,8 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setOnClickListener { openCommandBarForCurrentUrl() }
     }
     addressRow.addView(addressPillText)
-    addressReloadStopBtn = TextView(this).apply {
-        text = "↻"
+    addressReloadStopBtn = AddressReloadIconView(this, muted).apply {
         contentDescription = "再読み込み"
-        textSize = 16f
-        setTextColor(muted)
-        gravity = Gravity.CENTER
         background = rippleBorderless(10)
         layoutParams = LinearLayout.LayoutParams(dp(32), dp(34))
         setOnClickListener {
@@ -394,7 +390,7 @@ internal fun MainActivity.applySpaceThemeBackground() {
         addressLockIcon.tintColor = palette.textMuted
         addressPillText.setTextColor(palette.textMain)
         addressPillText.setHintTextColor(palette.textMuted)
-        addressReloadStopBtn.setTextColor(palette.textMuted)
+        addressReloadStopBtn.tintColor = palette.textMuted
         addressSliderIcon.knobColor = palette.tileBg
         addressSliderIcon.lineColor = ThemePaletteFactory.withAlpha(palette.textMuted, 0xC8)
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)
