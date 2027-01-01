@@ -48,7 +48,7 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
 - **Passkey (WebAuthn) Support**
   - Supports WebAuthn / passkeys inside WebView via `androidx.webkit` and Android Credential Manager
 - **Ad Blocking & Dark Mode**
-  - Built-in filter list ad blocking and Android's native WebView darkening
+  - Built-in filter list ad blocking (including sponsored results on Google Search) and the app's own web dark mode, which inverts page colors
 - **Adaptive Icon**
   - Shares the Arch for macOS visual identity, adapted for Android launcher masks (circle, squircle, rounded square, etc.)
 
