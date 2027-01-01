@@ -13,12 +13,15 @@ import androidx.test.uiautomator.UiDevice
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 /** A visible WebView with no automatic injection or network access. */
 class WebScriptTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var view: WebView
+
+    @Before fun resetState() = resetAppState()
 
     private fun page(body: String, baseUrl: String = "https://fixture.invalid/") {
         val activity = instrumentation.startActivitySync(

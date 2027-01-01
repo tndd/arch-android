@@ -6,9 +6,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class StateRestoreTest {
+    @Before fun resetState() = resetAppState()
+
     @Test
     fun interruptedHistoryClear_doesNotRestoreCompactCopy() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -45,7 +48,7 @@ class StateRestoreTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val file = File(context.filesDir, "arch-state.json")
-        assertFalse("test requires pm clear", file.exists())
+        assertFalse("保存状態が無いところから始める", file.exists())
         fun launch() = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

@@ -20,6 +20,7 @@ abstract class UiJourneyTestBase {
 
     @Before
     fun setUp() {
+        resetAppState()
         device = UiDevice.getInstance(instrumentation)
     }
 
