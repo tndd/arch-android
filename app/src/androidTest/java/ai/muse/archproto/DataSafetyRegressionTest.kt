@@ -59,12 +59,11 @@ class DataSafetyRegressionTest : UiJourneyTestBase() {
             source.getLocationOnScreen(xy)
             xy[0] + source.width / 2 to xy[1] + source.height / 2
         }
-        var opened = false
+        // 新しいウィンドウはすぐ閉じることがあり、表示中の WebView を見る方法では見逃す。
+        // タブを開くと必ず進む ID の連番で、開いたことを確かめる。
+        val nextId = main { activity.state.idSeq }
         device.click(center.first, center.second)
-        awaitCondition("新しいウィンドウ") {
-            opened = opened || main { activity.webView !== source }
-            opened
-        }
+        awaitCondition("新しいウィンドウ") { main { activity.state.idSeq > nextId } }
         awaitCondition("元のタブに戻る") {
             main { activity.space.tabs.map { it.id } == tabs && activity.webView === source }
         }
