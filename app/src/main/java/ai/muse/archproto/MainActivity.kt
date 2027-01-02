@@ -72,7 +72,8 @@ class MainActivity : Activity() {
 
     internal fun pageLookForUrl(url: String?): PageLook {
         val tone = if (isStateInitialized()) state.pageToneForUrl(url) else PageTone()
-        return tone.look(deviceDark = isSystemDarkMode())
+        val look = tone.look(deviceDark = isSystemDarkMode())
+        return if (isStateInitialized()) look.copy(dimPercent = state.dimPercent) else look
     }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

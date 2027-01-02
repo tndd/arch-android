@@ -55,6 +55,7 @@ class PageToneTest {
         val dark = PageLook(dark = true, adjust = true)
         assertEquals(PageLook.DARK_PAGE_COLOR, dark.barColor(white))
         assertEquals("黒い見出しは黒のまま", 0xFF000000.toInt(), dark.barColor(0xFF000000.toInt()))
-        assertEquals(0xFFDADADA.toInt(), PageLook(dark = false, adjust = true).barColor(white))
+        assertEquals(0xFFD9D9D9.toInt(), PageLook(dark = false, adjust = true).barColor(white))
+        assertEquals(0xFF808080.toInt(), PageLook(dark = false, adjust = true, dimPercent = 50).barColor(white))
     }
 }

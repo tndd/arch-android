@@ -41,35 +41,38 @@ data class PageTone(val mode: PageToneMode = PageToneMode.DARK, val enabled: Boo
  * 実際の見せ方。[dark] は `prefers-color-scheme` としてサイトに伝わる。
  * [adjust] のときだけ、暗い側は Android 標準の暗色化、明るい側は減光をかける。
  */
-data class PageLook(val dark: Boolean, val adjust: Boolean) {
+data class PageLook(val dark: Boolean, val adjust: Boolean, val dimPercent: Int = DEFAULT_DIM_PERCENT) {
     val darkens: Boolean get() = dark && adjust
     val dims: Boolean get() = !dark && adjust
 
     /** ページ上の色 [argb] に合わせるシステムバーの色。暗くしたページの横でバーだけが明るく残らないようにする。 */
     fun barColor(argb: Int): Int = when {
         darkens && brightness(argb) > DARK_MAX_BRIGHTNESS -> DARK_PAGE_COLOR
-        dims -> dimmed(argb, 1f)
+        dims -> dimmed(argb)
         else -> argb
     }
 
+    private fun dimmed(argb: Int): Int {
+        val v = dimColor(dimPercent, 1f) and 0xFF
+        fun channel(shift: Int) = ((argb ushr shift) and 0xFF) * v / 255
+        return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
+
     companion object {
-        /** 減光したときの白の明るさ。 */
-        private const val DIM_WHITE = 0xDA
+        /** 減光の強さ。白の明るさを下げる割合（%）。 */
+        const val DEFAULT_DIM_PERCENT = 15
+        const val MIN_DIM_PERCENT = 5
+        const val MAX_DIM_PERCENT = 50
+        const val DIM_PERCENT_STEP = 5
 
         /** 標準の暗色化で白い背景が変わる色。 */
         const val DARK_PAGE_COLOR = 0xFF121212.toInt()
         const val DARK_MAX_BRIGHTNESS = 110
 
         /** 乗算で重ねる色。[amount] は減光の進み具合（0〜1）。 */
-        fun dimColor(amount: Float): Int {
-            val v = 255 - ((255 - DIM_WHITE) * amount.coerceIn(0f, 1f)).toInt()
+        fun dimColor(percent: Int, amount: Float): Int {
+            val v = 255 - (255 * percent / 100f * amount.coerceIn(0f, 1f)).toInt()
             return (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
-
-        private fun dimmed(argb: Int, amount: Float): Int {
-            val v = dimColor(amount) and 0xFF
-            fun channel(shift: Int) = ((argb ushr shift) and 0xFF) * v / 255
-            return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
         }
 
         private fun brightness(argb: Int): Int =

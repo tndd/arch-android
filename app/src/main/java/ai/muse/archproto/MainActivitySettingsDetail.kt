@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.view.View
+import android.widget.SeekBar
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.provider.Settings
 import android.view.Gravity
@@ -123,6 +126,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             })
             addView(PageToneRow(activity, url = null, cardSurfaceColor(0x6E)))
         },
+        dimRow(),
         siteToneRow
     ))
 
@@ -306,6 +310,55 @@ internal fun SettingsController.showDomainDesktopManager() {
         if (activity.isWebViewInitialized()) activity.webView.reload()
         refreshDetailedSettings()
     }
+}
+
+/** ライトのページを暗くする強さ。指を離した時点でページに反映する。 */
+private fun SettingsController.dimRow(): View {
+    val step = PageLook.DIM_PERCENT_STEP
+    val row = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(6))
+    }
+    val value = TextView(activity).apply {
+        text = "${activity.state.dimPercent}%"
+        textSize = TextSize.LABEL
+        setTextColor(activity.muted)
+    }
+    row.addView(LinearLayout(activity).apply {
+        addView(TextView(activity).apply {
+            text = "ライトの減光"
+            textSize = TextSize.ITEM
+            setTextColor(activity.textMain)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(value)
+    })
+    val accent = ColorStateList.valueOf(activity.themePalette.accentColor)
+    row.addView(SeekBar(activity).apply {
+        contentDescription = "ライトの減光"
+        min = PageLook.MIN_DIM_PERCENT / step
+        max = PageLook.MAX_DIM_PERCENT / step
+        progress = activity.state.dimPercent / step
+        progressTintList = accent
+        thumbTintList = accent
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                val percent = progress * step
+                if (percent == activity.state.dimPercent) return
+                activity.state.dimPercent = percent
+                value.text = "$percent%"
+                activity.hapticTick(bar)
+                // 指で引いている間は反映を待つ。読み上げ操作などはその場で反映する。
+                if (!bar.isPressed) commit()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = commit()
+            private fun commit() {
+                activity.saveState()
+                activity.applyPageTone()
+            }
+        })
+    }, LinearLayout.LayoutParams(-1, activity.dp(TOUCH_TARGET_DP)))
+    return row
 }
 
 internal fun SettingsController.showSitePageToneManager() {

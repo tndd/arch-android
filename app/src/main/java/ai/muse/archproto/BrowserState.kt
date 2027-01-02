@@ -193,6 +193,7 @@ class BrowserState(
     var currentSpaceId: Long,
     @Volatile var adBlock: Boolean = true,
     internal var pageTone: PageTone = PageTone(),
+    var dimPercent: Int = PageLook.DEFAULT_DIM_PERCENT,
     var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,
