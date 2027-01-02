@@ -5,6 +5,16 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+def matching(inventory: list[str], patterns: list[str]) -> list[str]:
+    """名前のどれかを含むテストを台帳の順で返す。指定が無ければ全件。"""
+    unmatched = [pattern for pattern in patterns
+                 if not any(pattern in test_id for test_id in inventory)]
+    if unmatched:
+        raise ValueError(f"no test matches: {' '.join(unmatched)}")
+    return [test_id for test_id in inventory
+            if not patterns or any(pattern in test_id for pattern in patterns)]
+
+
 def select_shard(inventory: list[str], index: int, count: int) -> list[str]:
     if (not 1 <= count <= len(inventory) or not 0 <= index < count
             or len(inventory) != len(set(inventory))):
@@ -91,8 +101,11 @@ if __name__ == "__main__":
     inventory = Path(__file__).with_name("instrumentation.txt").read_text().splitlines()
     if any(not re.fullmatch(r"ai\.muse\.archproto\.\w+#\w+", name) for name in inventory):
         raise ValueError("invalid test ID")
-    if len(sys.argv) == 4 and sys.argv[1] == "--shard":
-        print("\n".join(select_shard(inventory, int(sys.argv[2]), int(sys.argv[3]))))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--shard":
+        selected = matching(inventory, sys.argv[4:])
+        print("\n".join(select_shard(selected, int(sys.argv[2]), int(sys.argv[3]))))
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--count":
+        print(len(matching(inventory, sys.argv[2:])))
     elif len(sys.argv) == 4 and sys.argv[1] == "--verify-shards":
         verify_shards(Path(sys.argv[2]), inventory, int(sys.argv[3]))
     elif len(sys.argv) == 2:

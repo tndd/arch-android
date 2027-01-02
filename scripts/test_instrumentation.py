@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from instrumentation import select_shard, verify_log, verify_shards, verify_xml
+from instrumentation import matching, select_shard, verify_log, verify_shards, verify_xml
 
 ID = "ai.muse.archproto.Journey#works"
 EVENT = """INSTRUMENTATION_STATUS: class=ai.muse.archproto.Journey
@@ -21,6 +21,13 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([len(shard) for shard in shards], [8, 8, 8, 7, 7])
         self.assertCountEqual([test_id for shard in shards for test_id in shard], ids)
         self.assertEqual(select_shard(ids, 0, 1), ids)
+
+    def test_filter_by_name(self):
+        ids = [ID, ID + "Other", "ai.muse.archproto.Else#thing"]
+        self.assertEqual(matching(ids, []), ids)
+        self.assertEqual(matching(ids, ["Else", "Other"]), ids[1:])
+        with self.assertRaises(ValueError):
+            matching(ids, ["works", "typo"])
 
     def test_invalid_shard_rejected(self):
         for inventory, index, count in (([ID], 0, 0), ([ID], -1, 1),
