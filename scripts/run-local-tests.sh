@@ -4,6 +4,8 @@
 # 例: bash scripts/run-local-tests.sh 2 Arch5021 stockDrag FolderDrag
 # テスト名を指定すると一致するものだけを流す。開発の途中はこれを使い、全件はマージ前に流す。
 # AVD は読み取り専用で起動するので、端末の中身は変わらない。
+# 他のプロジェクトや別の worktree のエミュレーターと同時に動く前提で、空いているポートを探し、
+# ログも実行ごとに分ける。自分が起動したもの以外には触らない。
 # 一覧の高さを CI にそろえた小画面にする。SCREEN=native で AVD 本来の画面にする。
 set -euo pipefail
 
@@ -14,16 +16,20 @@ PATTERNS=("${@:3}")
 SCREEN="${SCREEN:-ci}"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
-LOG_DIR="${LOG_DIR:-/tmp/gt-local}"
 [[ "$COUNT" =~ ^[1-8]$ ]] || { echo "台数は 1〜8 で指定してください: $COUNT" >&2; exit 2; }
 
 # 指定の誤りはビルドより前に知らせる。テストより多いエミュレーターは起動しない。
 MATCHED="$(uv run --project scripts --locked python scripts/instrumentation.py --count ${PATTERNS[@]+"${PATTERNS[@]}"})"
 if ((COUNT > MATCHED)); then COUNT="$MATCHED"; fi
-echo "対象 $MATCHED 件を $COUNT 台で流します。"
+LOG_DIR="${LOG_DIR:-$(mktemp -d /tmp/gt-local.XXXXXX)}"
+mkdir -p "$LOG_DIR"
+echo "対象 $MATCHED 件を $COUNT 台で流します。ログ: $LOG_DIR"
 
 ./gradlew -q assembleDebug assembleDebugAndroidTest
-mkdir -p "$LOG_DIR"
+# 実行中に同じ worktree でビルドし直しても、途中から別の APK にならないようにする。
+cp app/build/outputs/apk/debug/app-debug.apk \
+  app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$LOG_DIR/"
+adb start-server >/dev/null 2>&1
 
 # CI の AVD には画面内のナビゲーションバーが無い。残すと行の横スワイプが戻る操作になり、
 # 一覧も低くなるため、CI で通るテストが落ちる。
@@ -31,28 +37,75 @@ nav_args=()
 if [[ "$SCREEN" == ci ]]; then nav_args=(-prop qemu.hw.mainkeys=1); fi
 
 serials=()
-# 自分で起動したエミュレーターだけを止める。
+pids=()
+# 番号ではなくプロセスで止める。番号は他のエミュレーターに使い回されることがある。
 cleanup() {
-  local serial
-  for serial in ${serials[@]+"${serials[@]}"}; do
-    adb -s "$serial" emu kill >/dev/null 2>&1 || true
-  done
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-for ((i = 0; i < COUNT; i++)); do
-  port=$((5580 + i * 2))
-  if adb devices | grep -q "^emulator-$port[[:space:]]"; then
-    echo "emulator-$port はすでに使われています。" >&2
-    exit 1
-  fi
+port_is_free() {
+  ! lsof -nP -iTCP:"$1" -iTCP:"$(($1 + 1))" -sTCP:LISTEN -t >/dev/null 2>&1 &&
+    ! adb devices | grep -q "^emulator-$1[[:space:]]"
+}
+
+# 他のプロジェクトは 5554 から順に使うことが多いので、離れた 5600〜5680 から探す。
+# 開始位置をずらし、同時に始めた実行どうしが同じ番号を選びにくくする。
+next_port=$((5600 + (RANDOM % 41) * 2))
+pick_port() {
+  local tried
+  for ((tried = 0; tried < 41; tried++)); do
+    port="$next_port"
+    next_port=$((next_port >= 5680 ? 5600 : next_port + 2))
+    if port_is_free "$port"; then return 0; fi
+  done
+  echo "エミュレーターの空きポートがありません(5600〜5680)。" >&2
+  return 1
+}
+
+# 番号で待ち受けているのが自分のプロセスか確かめる。番号を先に取られたエミュレーターは
+# 終了せず、番号を持たないまま動き続けるので、生存だけでは見分けられない。
+wait_until_mine() {
+  local port="${1#emulator-}" pid="$2" deadline=$((SECONDS + 60))
+  while ((SECONDS < deadline)); do
+    kill -0 "$pid" 2>/dev/null || return 1
+    if lsof -nP -a -p "$pid" -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then return 0; fi
+    # 他のプロセスが持っているなら、待っても自分のものにはならない。
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then return 1; fi
+    sleep 1
+  done
+  return 1
+}
+
+start_emulator() {
+  local index="$1" port
+  pick_port || return 1
   "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -port "$port" -read-only \
     -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
     ${nav_args[@]+"${nav_args[@]}"} \
-    >"$LOG_DIR/emulator-$i.log" 2>&1 &
-  serials+=("emulator-$port")
+    >"$LOG_DIR/emulator-$index.log" 2>&1 &
+  pids[index]=$!
+  serials[index]="emulator-$port"
+}
+
+for ((i = 0; i < COUNT; i++)); do start_emulator "$i"; done
+for ((i = 0; i < COUNT; i++)); do
+  for attempt in 1 2 3; do
+    if wait_until_mine "${serials[i]}" "${pids[i]}"; then break; fi
+    if ((attempt == 3)); then
+      echo "エミュレーターを起動できません($LOG_DIR/emulator-$i.log)。" >&2
+      exit 1
+    fi
+    echo "${serials[i]} を使えないため、別のポートで起動し直します。" >&2
+    kill "${pids[i]}" 2>/dev/null || true
+    wait "${pids[i]}" 2>/dev/null || true
+    start_emulator "$i"
+  done
 done
+echo "使用する端末: ${serials[*]}"
 
 prepare() {
   local serial="$1" deadline=$((SECONDS + 300))
@@ -69,8 +122,8 @@ prepare() {
   adb -s "$serial" shell settings put global animator_duration_scale 1.0
   adb -s "$serial" uninstall ai.muse.archproto.test >/dev/null 2>&1 || true
   adb -s "$serial" uninstall ai.muse.archproto >/dev/null 2>&1 || true
-  adb -s "$serial" install -t app/build/outputs/apk/debug/app-debug.apk >/dev/null
-  adb -s "$serial" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
+  adb -s "$serial" install -t "$LOG_DIR/app-debug.apk" >/dev/null
+  adb -s "$serial" install -t "$LOG_DIR/app-debug-androidTest.apk" >/dev/null
   # 起動直後は System UI が固まりやすいので、少し落ち着くのを待つ。
   sleep 30
 }
