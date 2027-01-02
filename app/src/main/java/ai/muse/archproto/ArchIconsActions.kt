@@ -315,39 +315,6 @@ internal class ShieldIconView(
     }
 }
 
-/** Crescent moon icon for Dark Mode quick toggle chip. */
-internal class MoonIconView(
-    context: Context,
-    tint: Int
-) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tint
-        style = Paint.Style.STROKE
-        strokeWidth = 1.6f * resources.displayMetrics.density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val s = resources.displayMetrics.density
-        val r = 6.4f * s
-        val outer = RectF(cx - r, cy - r, cx + r, cy + r)
-        val path = Path().apply {
-            arcTo(outer, 52f, 224f, true)
-            quadTo(
-                cx - 1.2f * s,
-                cy + 1.2f * s,
-                cx + r * Math.cos(Math.toRadians(52.0)).toFloat(),
-                cy + r * Math.sin(Math.toRadians(52.0)).toFloat()
-            )
-        }
-        canvas.drawPath(path, paint)
-    }
-}
-
 /** Overflow three-dots icon for Space actions menu. */
 internal class MoreDotsIconView(
     context: Context,

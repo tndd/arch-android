@@ -88,16 +88,10 @@ internal fun MainActivity.promptRenameTab(tab: TabData) {
     }
 }
 
-/** 軽量 Dark Reader エンジンを全 WebView へリロード不要で即時反映する。 */
-internal fun MainActivity.applyDarkMode() {
-    if (isWebViewManagerInitialized()) {
-        webViewManager.applyDarkModeSettings()
-    }
-    if (uiReady && isWebViewInitialized() && !commandBarVisible) {
-        webView.postDelayed({
-            if (!isDestroyed && isWebViewInitialized()) probeWebSystemBarColors(webView)
-        }, 120L)
-    }
+/** ページの明暗の設定を、開いている全ページと上下のバーへ再読み込みなしで反映する。 */
+internal fun MainActivity.applyPageTone() {
+    if (isWebViewManagerInitialized()) webViewManager.applyPageTones()
+    if (uiReady && isWebViewInitialized() && !commandBarVisible) probeWebSystemBarColors(webView)
 }
 
 internal fun MainActivity.selectFavorite(fav: FavoriteData, settleDelayMs: Long = 0L) {

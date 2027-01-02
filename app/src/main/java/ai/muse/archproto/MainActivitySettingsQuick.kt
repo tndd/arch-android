@@ -109,16 +109,20 @@ private fun SettingsController.currentSite(): SiteContext? {
     return SiteContext(url, activity.state.activeDisplayTitle(), host, domain)
 }
 
-/** 「このサイト」はサイト別に保存される設定と操作だけ、「全体」は全サイトに効く設定だけを置く。 */
+/** 「このサイト」はサイト別に保存される設定と操作だけ、「全体」は全サイトに効く設定だけを置く。両方を変えられるページの明暗は間に置く。 */
 internal fun SettingsController.refreshQuickSheet() {
     quickBody.removeAllViews()
-    currentSite()?.let { site ->
+    val site = currentSite()
+    if (site != null) {
         quickBody.addView(sectionLabel("このサイト"))
         quickBody.addView(siteActionsCard(site))
-        quickBody.addView(cardGroup(siteZoomRow(site), siteDarkRow(site)).apply {
+        quickBody.addView(cardGroup(siteZoomRow(site)).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
         })
     }
+    quickBody.addView(cardGroup(PageToneRow(activity, site?.url, quickControlColor())).apply {
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) }
+    })
     quickBody.addView(sectionLabel("全体"))
     quickBody.addView(cardGroup(
         toggleRow("広告ブロック", "すべてのサイトに適用", activity.state.adBlock, ::setAdBlock),
@@ -346,30 +350,6 @@ private fun SettingsController.siteZoomRow(site: SiteContext): View {
             }
         } else null
     ))
-    return row
-}
-
-private fun SettingsController.siteDarkRow(site: SiteContext): View {
-    val palette = activity.themePalette
-    val enabled = activity.state.isDarkModeForUrl(site.url)
-    val custom = activity.state.domainDarkModeForUrl(site.url) != null
-    val row = siteSettingRow(
-        "ダークモード",
-        if (custom) "このサイト専用" else "全体の設定（${if (enabled) "ON" else "OFF"}）に連動",
-        custom
-    )
-    val toggle = ArcToggleView(
-        activity, palette.accentColor, palette.switchOffTrack, enabled, activity::hapticTick
-    ) {
-        activity.state.toggleDomainDarkMode(site.url)
-        activity.saveState()
-        activity.applyDarkMode()
-        refreshQuickSheet()
-    }
-    toggle.contentDescription = "このサイトのダークモード"
-    row.addView(toggle)
-    row.background = activity.rippleBorderless(10)
-    row.setOnClickListener { toggle.performClick() }
     return row
 }
 

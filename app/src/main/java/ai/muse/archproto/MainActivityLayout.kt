@@ -151,7 +151,7 @@ internal fun MainActivity.probeWebSystemBarColors(target: WebView) {
         syncSystemBarAppearance(animate = true)
         return
     }
-    target.evaluateJavascript(SystemBarTintParser.PROBE_JS) { raw ->
+    target.evaluateJavascript(SystemBarTintParser.probeJs(pageLookForUrl(url).darkens)) { raw ->
         if (isDestroyed || isFinishing || !isWebViewInitialized() || webView !== target) return@evaluateJavascript
         val parsed = SystemBarTintParser.parseProbeJson(raw)
         pageTopBarColor = parsed?.topColor
@@ -170,8 +170,10 @@ internal fun MainActivity.syncSystemBarAppearance(animate: Boolean = true) {
             isHistoryPageShown() ||
             activeSheetOverlay != null ||
             readerMode.isReaderModeShown()
-    val targetTop = if (overlayActive) palette.sidebarTop else (pageTopBarColor ?: palette.sidebarBottom)
-    val targetBottom = if (overlayActive) palette.sidebarBottom else (pageBottomBarColor ?: pageTopBarColor ?: palette.sidebarBottom)
+    val look = if (isWebViewInitialized()) (webView as? ArchWebView)?.pageLook else null
+    fun besidePage(color: Int?): Int = (color ?: palette.sidebarBottom).let { look?.barColor(it) ?: it }
+    val targetTop = if (overlayActive) palette.sidebarTop else besidePage(pageTopBarColor)
+    val targetBottom = if (overlayActive) palette.sidebarBottom else besidePage(pageBottomBarColor ?: pageTopBarColor)
 
     applySystemBarIconContrast(
         lightStatusBar = SystemBarTintParser.shouldUseLightBarIcons(targetTop),

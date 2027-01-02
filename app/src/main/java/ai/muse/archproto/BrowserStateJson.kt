@@ -19,7 +19,7 @@ internal fun serializeBrowserState(
     root.put("schemaVersion", BROWSER_STATE_SCHEMA_VERSION)
     root.put("currentSpaceId", state.currentSpaceId)
     root.put("adBlock", state.adBlock)
-    root.put("darkMode", state.darkMode)
+    root.put("pageTone", state.pageTone.toJson())
     root.put("appThemeMode", state.appThemeMode)
     root.put("backgroundPlayback", state.backgroundPlayback)
     root.put("rightEdgeForwardGesture", state.rightEdgeForwardGesture)
@@ -40,10 +40,10 @@ internal fun serializeBrowserState(
         for ((domain, enabled) in state.domainDesktopModes) obj.put(domain, enabled)
         root.put("domainDesktopModes", obj)
     }
-    if (state.domainDarkModes.isNotEmpty()) {
+    if (state.domainPageTones.isNotEmpty()) {
         val obj = JSONObject()
-        for ((domain, enabled) in state.domainDarkModes) obj.put(domain, enabled)
-        root.put("domainDarkModes", obj)
+        for ((domain, tone) in state.domainPageTones) obj.put(domain, tone.toJson())
+        root.put("domainPageTones", obj)
     }
     if (state.sitePermissions.isNotEmpty()) {
         val permsObj = JSONObject()
@@ -304,19 +304,17 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             }
         }
 
-        val defaultDark = root.optBoolean("darkMode", false)
-        val darkOverrides = mutableMapOf<String, Boolean>()
-        val darkObj = root.optJSONObject("domainDarkModes")
-        if (darkObj != null) {
-            val keys = darkObj.keys()
-            while (keys.hasNext()) {
-                val rawKey = keys.next()
-                val key = rawKey.trim().lowercase().removePrefix("www.")
-                if (key.isNotEmpty()) {
-                    val v = darkObj.optBoolean(rawKey, defaultDark)
-                    if (v != defaultDark) darkOverrides[key] = v
-                }
-            }
+        // 旧版の darkMode / domainDarkModes（ON/OFF だけ）は、ダークの ON/OFF として読む。
+        val pageTone = root.optJSONObject("pageTone")?.let(PageTone::fromJson)
+            ?: PageTone(enabled = root.optBoolean("darkMode", false))
+        val domainPageTones = mutableMapOf<String, PageTone>()
+        val tonesObj = root.optJSONObject("domainPageTones") ?: root.optJSONObject("domainDarkModes")
+        for (rawKey in tonesObj?.keys() ?: emptyList<String>().iterator()) {
+            val key = rawKey.trim().lowercase().removePrefix("www.")
+            if (key.isEmpty()) continue
+            val tone = tonesObj!!.optJSONObject(rawKey)
+            domainPageTones[key] = if (tone != null) PageTone.fromJson(tone)
+            else PageTone(enabled = tonesObj.optBoolean(rawKey, pageTone.enabled))
         }
 
         val sitePermissions = mutableMapOf<String, MutableMap<String, Boolean>>()
@@ -348,7 +346,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             spaces = spaces,
             currentSpaceId = root.optLong("currentSpaceId", spaces.first().id),
             adBlock = root.optBoolean("adBlock", true),
-            darkMode = defaultDark,
+            pageTone = pageTone,
             appThemeMode = appThemeMode,
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),
@@ -360,7 +358,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             textZoom = defaultZoom,
             domainTextZooms = domainZooms,
             domainDesktopModes = desktopOverrides,
-            domainDarkModes = darkOverrides,
+            domainPageTones = domainPageTones,
             sitePermissions = sitePermissions,
             searchEngine = root.optString("searchEngine", "google"),
             desktopMode = defaultDesktop,

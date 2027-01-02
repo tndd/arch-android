@@ -80,7 +80,7 @@ internal class ReaderModeController(private val activity: MainActivity) {
             val palette = themePalette
             val host = Uri.parse(baseUrl).host?.removePrefix("www.") ?: baseUrl
             val zoom = state.effectiveTextZoomForUrl(baseUrl)
-            val readerDark = isWebDarkModeEffectiveForUrl(baseUrl)
+            val readerDark = pageLookForUrl(baseUrl).darkens
             val html = ReaderModeHtml.build(
                 title = title,
                 sourceHost = host,

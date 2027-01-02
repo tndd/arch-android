@@ -101,11 +101,13 @@ internal class TabNavigationClient(
         }
         activity.applyTextZoomForWebView(view, url)
         activity.applyDesktopModeForWebView(view, url)
+        manager.applyPageTone(view, url)
         manager.injectScripts(view, url)
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
+        manager.applyPageTone(view, url)
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
         val backForward = view.copyBackForwardList()

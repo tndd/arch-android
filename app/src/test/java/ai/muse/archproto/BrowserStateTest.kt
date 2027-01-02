@@ -110,7 +110,8 @@ class BrowserStateTest {
         return BrowserState(
             spaces = mutableListOf(work, personal),
             currentSpaceId = 10L,
-            adBlock = false, darkMode = true, backgroundPlayback = false,
+            adBlock = false, pageTone = PageTone(PageToneMode.LIGHT, true),
+            domainPageTones = mutableMapOf("tone.example" to PageTone(PageToneMode.DEVICE, false)), backgroundPlayback = false,
             rightEdgeForwardGesture = false, autoCloseHours = 168,
             startupNewTabMinutes = 60, lastPausedAt = 1_700_000_123_456L,
             textZoom = 120, domainTextZooms = mutableMapOf("research.example" to 140),
@@ -171,7 +172,8 @@ class BrowserStateTest {
         assertEquals(60, restored.startupNewTabMinutes)
         assertEquals(1_700_000_123_456L, restored.lastPausedAt)
         assertFalse(restored.adBlock)
-        assertTrue(restored.darkMode)
+        assertEquals(PageTone(PageToneMode.LIGHT, true), restored.pageTone)
+        assertEquals(mapOf("tone.example" to PageTone(PageToneMode.DEVICE, false)), restored.domainPageTones)
         assertFalse(restored.backgroundPlayback)
         assertFalse(restored.rightEdgeForwardGesture)
         assertEquals(120, restored.textZoom)

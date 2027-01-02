@@ -70,14 +70,9 @@ class MainActivity : Activity() {
         }
     }
 
-    internal fun isWebDarkModeEffective(): Boolean {
-        if (!isStateInitialized()) return false
-        return state.darkMode
-    }
-
-    internal fun isWebDarkModeEffectiveForUrl(url: String?): Boolean {
-        if (!isStateInitialized()) return false
-        return state.isDarkModeForUrl(url)
+    internal fun pageLookForUrl(url: String?): PageLook {
+        val tone = if (isStateInitialized()) state.pageToneForUrl(url) else PageTone()
+        return tone.look(deviceDark = isSystemDarkMode())
     }
 
     internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -564,7 +559,7 @@ class MainActivity : Activity() {
         setupEdgeToEdge()
         runAutoCloseTabs()
         webViewManager.pruneTabStates(state.allValidTabIds())
-        applyDarkMode()
+        applyPageTone()
         val isExternalIntent = !launchIntentHandled && isExternalOpenIntent(intent)
         startupCheckedInCreate = true
         if (state.shouldOpenStartupNewTab(System.currentTimeMillis(), isViewIntent = isExternalIntent)) {
@@ -791,7 +786,7 @@ class MainActivity : Activity() {
         if (!::sidebar.isInitialized) return
         applyTwoPaneLayout()
         if (uiReady && isStateInitialized()) {
-            applyDarkMode()
+            applyPageTone()
             applySpaceThemeBackground()
             refreshSidebarDynamic()
             syncSystemBarAppearance(animate = false)

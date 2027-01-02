@@ -192,7 +192,7 @@ class BrowserState(
     val spaces: MutableList<SpaceData>,
     var currentSpaceId: Long,
     @Volatile var adBlock: Boolean = true,
-    var darkMode: Boolean = false,
+    internal var pageTone: PageTone = PageTone(),
     var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,
@@ -202,7 +202,7 @@ class BrowserState(
     var textZoom: Int = 100,
     val domainTextZooms: MutableMap<String, Int> = mutableMapOf(),
     val domainDesktopModes: MutableMap<String, Boolean> = mutableMapOf(),
-    val domainDarkModes: MutableMap<String, Boolean> = mutableMapOf(),
+    internal val domainPageTones: MutableMap<String, PageTone> = mutableMapOf(),
     val sitePermissions: MutableMap<String, MutableMap<String, Boolean>> = mutableMapOf(),
     var searchEngine: String = "google",
     var desktopMode: Boolean = false,
@@ -524,34 +524,24 @@ class BrowserState(
         domainDesktopModes.entries.removeAll { it.value == enabled }
     }
 
-    /** Effective Web dark mode for [url]: per-domain override if present, otherwise global [darkMode]. */
-    fun isDarkModeForUrl(url: String?): Boolean {
-        val domain = normalizeZoomDomain(url) ?: return darkMode
-        return domainDarkModes[domain] ?: darkMode
+    /** [url] に効くページの明暗。サイト別の設定があればそれ、なければ全体の設定。 */
+    internal fun pageToneForUrl(url: String?): PageTone = sitePageTone(url) ?: pageTone
+
+    /** [url] のサイト専用の明暗。全体に従っていれば null。 */
+    internal fun sitePageTone(url: String?): PageTone? = normalizeZoomDomain(url)?.let(domainPageTones::get)
+
+    /**
+     * [url] をサイト専用の設定にするか、全体に従わせるかを切り替える。
+     * 全体と同じ値でも残し、後から全体を変えてもサイトの設定が消えないようにする。
+     */
+    internal fun setSitePageToneEnabled(url: String?, siteOnly: Boolean) {
+        val domain = normalizeZoomDomain(url) ?: return
+        if (siteOnly) domainPageTones[domain] = pageToneForUrl(url) else domainPageTones.remove(domain)
     }
 
-    /** Explicit per-domain dark mode override for [url], or null if following global [darkMode]. */
-    fun domainDarkModeForUrl(url: String?): Boolean? {
-        val domain = normalizeZoomDomain(url) ?: return null
-        return domainDarkModes[domain]
-    }
-
-    /** Toggles Web dark mode for [url]'s domain, pruning when it matches global [darkMode]. */
-    fun toggleDomainDarkMode(url: String?): Boolean? {
-        val domain = normalizeZoomDomain(url) ?: return null
-        val next = !isDarkModeForUrl(url)
-        if (next == darkMode) {
-            domainDarkModes.remove(domain)
-        } else {
-            domainDarkModes[domain] = next
-        }
-        return next
-    }
-
-    /** Updates global Web dark mode and removes redundant per-domain overrides matching it. */
-    fun setDefaultDarkMode(enabled: Boolean) {
-        darkMode = enabled
-        domainDarkModes.entries.removeAll { it.value == enabled }
+    /** サイト専用の設定があればそれを、なければ全体の設定を変える。 */
+    internal fun updatePageTone(url: String?, tone: PageTone) {
+        if (sitePageTone(url) != null) domainPageTones[normalizeZoomDomain(url)!!] = tone else pageTone = tone
     }
 
     /** Newest first; a reload of the newest entry just refreshes it. */
@@ -644,7 +634,7 @@ class BrowserState(
             main.activeTabId = 2L
             return BrowserState(
                 mutableListOf(main), 1L,
-                adBlock = true, darkMode = false,
+                adBlock = true,
                 favorites = defaultFavorites(), idSeq = 100L
             )
         }
@@ -660,7 +650,7 @@ class BrowserState(
             main.activeTabId = 4L
             return BrowserState(
                 mutableListOf(main), 1L,
-                adBlock = true, darkMode = false,
+                adBlock = true,
                 favorites = defaultFavorites(), idSeq = 100L
             )
         }

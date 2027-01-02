@@ -79,12 +79,12 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
-    val customDarkCount = activity.state.domainDarkModes.size
-    val domainDarkRow = navRow(
-        title = "サイト別のダークモード",
-        valueText = if (customDarkCount == 0) "なし" else "${customDarkCount}件"
+    val siteToneCount = activity.state.domainPageTones.size
+    val siteToneRow = navRow(
+        title = "サイト別のページの明暗",
+        valueText = if (siteToneCount == 0) "なし" else "${siteToneCount}件"
     ) {
-        showDomainDarkModeManager()
+        showSitePageToneManager()
     }
 
     val themeModeValue = when (activity.state.appThemeMode) {
@@ -104,7 +104,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             else -> THEME_MODE_SYSTEM
         }
         activity.saveState()
-        activity.applyDarkMode()
+        activity.applyPageTone()
         activity.refreshSidebarDynamic()
     }
 
@@ -113,13 +113,17 @@ internal fun SettingsController.refreshDetailedSettings() {
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("Web ダークモード", "ライト専用ページを自動で暗色化（Dark Reader 風・即時反映）", activity.state.darkMode) { on ->
-            activity.state.setDefaultDarkMode(on)
-            activity.saveState()
-            activity.applyDarkMode()
-            refreshDetailedSettings()
+        LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply {
+                text = "ページの明暗"
+                textSize = TextSize.ITEM
+                setTextColor(activity.textMain)
+                setPadding(activity.dp(14), activity.dp(12), activity.dp(14), 0)
+            })
+            addView(PageToneRow(activity, url = null, cardSurfaceColor(0x6E)))
         },
-        domainDarkRow
+        siteToneRow
     ))
 
     // 2. Privacy & Media
@@ -304,26 +308,26 @@ internal fun SettingsController.showDomainDesktopManager() {
     }
 }
 
-internal fun SettingsController.showDomainDarkModeManager() {
-    val entries = activity.state.domainDarkModes.entries.sortedBy { it.key }
+internal fun SettingsController.showSitePageToneManager() {
+    val entries = activity.state.domainPageTones.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        activity.showInfoSnackbar("サイト別のダークモード設定はありません")
+        activity.showInfoSnackbar("サイト別のページの明暗の設定はありません")
         return
     }
-    val items = entries.map { (domain, enabled) ->
-        "$domain（${if (enabled) "常に ON" else "除外 (OFF)"}）— 全体設定に戻す"
+    val items = entries.map { (domain, tone) ->
+        "$domain（${if (tone.enabled) tone.mode.label else "OFF"}）— 全体設定に戻す"
     } + listOf("すべて消去")
-    activity.showDarkMenuDialog("サイト別のダークモード", items) { which ->
+    activity.showDarkMenuDialog("サイト別のページの明暗", items) { which ->
         if (which == entries.size) {
-            activity.state.domainDarkModes.clear()
-            activity.showInfoSnackbar("サイト別のダークモード設定をリセットしました")
+            activity.state.domainPageTones.clear()
+            activity.showInfoSnackbar("サイト別のページの明暗をリセットしました")
         } else {
             val d = entries[which].key
-            activity.state.domainDarkModes.remove(d)
+            activity.state.domainPageTones.remove(d)
             activity.showInfoSnackbar("$d を全体設定に戻しました")
         }
         activity.saveState()
-        activity.applyDarkMode()
+        activity.applyPageTone()
         refreshDetailedSettings()
     }
 }

@@ -44,7 +44,6 @@ internal class WebViewPoolManager(
     /** 読み込み中のタブと進捗（0〜99）。読み込み中でないタブは持たない。 */
     private val loadProgress = mutableMapOf<Long, Int>()
     private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
-    private val darkDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val adDocStartScripts = mutableMapOf<Long, ScriptHandler>()
     private val mediaBridgeTokens = mutableMapOf<Long, String>()
     private val renderCrashTracker = mutableMapOf<Long, Pair<Long, Int>>()
@@ -115,25 +114,6 @@ internal class WebViewPoolManager(
         }
     }
 
-    private fun syncDocumentStartDarkScript(tabId: Long, wv: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        darkDocStartScripts.remove(tabId)?.remove()
-        if (!activity.isStateInitialized()) return
-        val hasAnyDark = activity.state.darkMode || activity.state.domainDarkModes.values.any { it }
-        if (!hasAnyDark) return
-        try {
-            darkDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
-                wv,
-                WebDarkModeEngine.buildDocumentStartScript(
-                    defaultEnabled = activity.state.darkMode,
-                    domainOverrides = activity.state.domainDarkModes
-                ),
-                setOf("*")
-            )
-        } catch (_: Exception) {
-        }
-    }
-
     private fun syncDocumentStartAdScript(tabId: Long, wv: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         adDocStartScripts.remove(tabId)?.remove()
@@ -154,27 +134,18 @@ internal class WebViewPoolManager(
         }
     }
 
-    /** 全体・サイト別ダークモード設定をプール内全 WebView へリロード不要で即時反映する。 */
-    fun applyDarkModeSettings() {
-        if (!activity.isStateInitialized()) return
+    /** 全体・サイト別のページの明暗をプール内の全 WebView へ反映する。 */
+    fun applyPageTones() {
         for ((id, wv) in poolReadOnlyView) {
-            if (Build.VERSION.SDK_INT >= 33) {
-                wv.settings.isAlgorithmicDarkeningAllowed = false
-            }
-            syncDocumentStartDarkScript(id, wv)
-            val url = wv.url
-            if (!url.isNullOrBlank() && !isNewTabUrl(url) && !url.startsWith("about:")) {
-                val enabled = activity.state.isDarkModeForUrl(url)
-                wv.evaluateJavascript(WebDarkModeEngine.buildApplyJs(enabled), null)
-            }
+            val url = wv.url?.takeIf { it.isNotBlank() }
+                ?: activity.findTabById(id)?.url
+                ?: activity.state.findFavoriteByTabId(id)?.effectiveUrl
+            applyPageTone(wv, url)
         }
     }
 
-    fun applyDarkModeForWebView(wv: WebView, url: String?) {
-        if (!activity.isStateInitialized()) return
-        if (url.isNullOrBlank() || isNewTabUrl(url) || url.startsWith("about:")) return
-        val enabled = activity.state.isDarkModeForUrl(url)
-        wv.evaluateJavascript(WebDarkModeEngine.buildApplyJs(enabled), null)
+    fun applyPageTone(wv: WebView, url: String?) {
+        (wv as? ArchWebView)?.applyPageLook(activity.pageLookForUrl(url))
     }
 
     /**
@@ -263,7 +234,7 @@ internal class WebViewPoolManager(
         pool[tabId]?.let { return it }
         val bridgeToken = mediaBridgeTokens.getOrPut(tabId) { UUID.randomUUID().toString() }
         val wv = ArchWebView(
-            context = activity,
+            context = PageToneContext(activity),
             isActivityStopped = { pipMedia.lifecycle.isStopped },
             shouldKeepVisibleInBackground = { pipMedia.shouldKeepVisibleInBackground(tabId) }
         ).apply {
@@ -290,10 +261,7 @@ internal class WebViewPoolManager(
             if (activity.state.isDesktopModeForUrl(initialUrl)) {
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
-            if (Build.VERSION.SDK_INT >= 33) {
-                // 自前 Dark Reader エンジンとの二重反転を防ぐため Chromium 自動暗色化はオフにする。
-                settings.isAlgorithmicDarkeningAllowed = false
-            }
+            applyPageLook(activity.pageLookForUrl(initialUrl))
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(
                     settings,
@@ -301,7 +269,6 @@ internal class WebViewPoolManager(
                 )
             }
             syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
-            syncDocumentStartDarkScript(tabId, this)
             syncDocumentStartAdScript(tabId, this)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 try {
@@ -409,12 +376,6 @@ internal class WebViewPoolManager(
     }
 
     internal fun injectScripts(view: WebView, url: String) {
-        if (activity.isStateInitialized() && !isNewTabUrl(url) && !url.startsWith("about:")) {
-            val darkEnabled = activity.state.isDarkModeForUrl(url)
-            if (darkEnabled) {
-                view.evaluateJavascript(WebDarkModeEngine.buildApplyJs(true), null)
-            }
-        }
         if (activity.state.adBlock) {
             val host = Uri.parse(url).host
             if (AdBlocker.isYouTubeHost(host)) view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
@@ -443,7 +404,6 @@ internal class WebViewPoolManager(
         } catch (_: Exception) {
         }
         try {
-            darkDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
         try {
@@ -506,7 +466,6 @@ internal class WebViewPoolManager(
                 activity.navGestureController.clearTab(tabId)
             }
             try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
-            try { darkDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             try { adDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
             mediaBridgeTokens.remove(tabId)
             suppressHistoryTabs.remove(tabId)
@@ -540,10 +499,6 @@ internal class WebViewPoolManager(
             try { handler.remove() } catch (_: Exception) {}
         }
         mediaDocStartScripts.clear()
-        for (handler in darkDocStartScripts.values) {
-            try { handler.remove() } catch (_: Exception) {}
-        }
-        darkDocStartScripts.clear()
         for (handler in adDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
