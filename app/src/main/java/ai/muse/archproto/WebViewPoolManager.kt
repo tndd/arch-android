@@ -55,6 +55,9 @@ internal class WebViewPoolManager(
         poolProvider = { poolReadOnlyView },
         pauseAllWebViewsAndTimers = ::pauseAllWebViewsAndTimers
     )
+    internal val darkBgFilter = DarkBackgroundImageController { wv ->
+        ownerOf(wv) != null && !activity.isDestroyed && !activity.isFinishing
+    }
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -144,8 +147,22 @@ internal class WebViewPoolManager(
         }
     }
 
-    fun applyPageTone(wv: WebView, url: String?) {
-        (wv as? ArchWebView)?.applyPageLook(activity.pageLookForUrl(url))
+    fun applyPageTone(wv: WebView, url: String?, triggerDarkBgFilter: Boolean = true) {
+        val arch = wv as? ArchWebView ?: return
+        val prevDarkens = arch.pageLook?.darkens == true
+        val next = activity.pageLookForUrl(url)
+        arch.applyPageLook(next)
+        if (!next.darkens && prevDarkens) {
+            darkBgFilter.clear(wv)
+        } else if (triggerDarkBgFilter && next.darkens && !prevDarkens &&
+            !wv.url.isNullOrBlank() && !isNewTabUrl(wv.url)
+        ) {
+            darkBgFilter.scheduleApply(wv, withFollowUp = false)
+        }
+    }
+
+    internal fun applyDarkBackgroundFilter(wv: WebView) {
+        darkBgFilter.scheduleApply(wv, withFollowUp = true)
     }
 
     /**
@@ -399,11 +416,9 @@ internal class WebViewPoolManager(
             activity.navGestureController.clearTab(tabId)
         }
         pipMedia.onWebViewDisposed(tabId, wv)
+        darkBgFilter.onWebViewDisposed(wv)
         try {
             mediaDocStartScripts.remove(tabId)?.remove()
-        } catch (_: Exception) {
-        }
-        try {
         } catch (_: Exception) {
         }
         try {
@@ -495,6 +510,7 @@ internal class WebViewPoolManager(
 
     fun destroyAll() {
         pipMedia.onDestroyAll()
+        darkBgFilter.shutdown()
         for (handler in mediaDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
@@ -551,6 +567,11 @@ internal class WebViewPoolManager(
         }
         activity.showTabProgress(ownerOf(target)?.let(loadProgress::get))
         activity.probeWebSystemBarColors(target)
+        if ((target as? ArchWebView)?.pageLook?.darkens == true &&
+            !target.url.isNullOrBlank() && !isNewTabUrl(target.url)
+        ) {
+            darkBgFilter.scheduleApply(target, withFollowUp = false)
+        }
     }
 
     /**

@@ -23,6 +23,9 @@ internal class ArchWebView(
 
     var pageLook: PageLook? = null
         private set
+    internal val isDarkeningSupported: Boolean
+        get() = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING) ||
+            WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)
     private var dimAmount = 0f
     private var dimAnimator: ValueAnimator? = null
 
@@ -36,10 +39,23 @@ internal class ArchWebView(
             // テーマは設定が変わったときに読み直されるため、必ず一度変えてから目的の値にする。
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, !next.darkens)
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, next.darkens)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            @Suppress("DEPRECATION")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                WebSettingsCompat.setForceDarkStrategy(
+                    settings,
+                    WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING
+                )
+            }
+            @Suppress("DEPRECATION")
+            WebSettingsCompat.setForceDark(
+                settings,
+                if (next.darkens) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
+            )
         }
         val target = if (next.dims) 1f else 0f
         dimAnimator?.cancel()
-        if (previous == null || !isShown) {
+        if (previous == null || !isShown || dimAmount == target) {
             dimAmount = target
             invalidate()
             return
