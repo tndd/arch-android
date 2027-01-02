@@ -8,14 +8,26 @@ import android.net.Uri
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 private val SIDEBAR_INTERPOLATOR = DecelerateInterpolator(1.6f)
+
+private class SidebarSectionAdapter(private val section: View) :
+    RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    override fun getItemCount() = 1
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
+        object : RecyclerView.ViewHolder(section) {}
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
+}
 
 internal fun MainActivity.openSidebar() {
     if (isTwoPaneActive) {
@@ -218,18 +230,14 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
+        layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
     }
-    bar.addView(favBox)
-
-    // Space content container: header + shelf + Clear + New Tab + flow.
-    // Sits below the fixed address pill and favorites grid so switching
-    // spaces slides only the space content, matching desktop Arc.
+    // グリッドから下を同じ RecyclerView でスクロールし、タブ行の再利用を維持する。
     bar.clipChildren = false
-    spaceContentBox = LinearLayout(this).apply {
+    val header = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
-        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        layoutParams = RecyclerView.LayoutParams(-1, -2)
     }
 
     // Space header (rebuilt from state)
@@ -245,14 +253,14 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         gravity = Gravity.CENTER
         visibility = View.INVISIBLE
     }
-    spaceContentBox.addView(FrameLayout(this).apply {
+    header.addView(FrameLayout(this).apply {
         addView(spaceHeaderBox, FrameLayout.LayoutParams(-1, -2))
         addView(stockDropTray, FrameLayout.LayoutParams(-1, -1))
     })
 
     // Pinned rows (rebuilt from state)
     pinnedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    spaceContentBox.addView(pinnedBox)
+    header.addView(pinnedBox)
 
     // Divider with "Clear"
     val divider = LinearLayout(this).apply {
@@ -278,7 +286,7 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setOnClickListener { clearUnpinnedTabs() }
     }
     divider.addView(sidebarClearBtn)
-    spaceContentBox.addView(divider)
+    header.addView(divider)
 
     // Desktop Arc-style "+ New Tab" row directly under the Clear divider,
     // replacing the old floating blue button.
@@ -307,40 +315,13 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setPadding(dp(11), 0, 0, 0)
     }
     newTabRow.addView(sidebarNewTabLabel)
-    spaceContentBox.addView(newTabRow)
-
-    tabRecycler = RecyclerView(this).apply {
-        layoutManager = LinearLayoutManager(this@buildSidebar)
-        overScrollMode = View.OVER_SCROLL_NEVER
-        clipChildren = false
-        clipToPadding = false
-    }
-    tabAdapter = TabListAdapter(this)
-    tabRecycler.adapter = tabAdapter
-    tabScrollWrap = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-        clipChildren = false
-        addView(tabRecycler, FrameLayout.LayoutParams(-1, -1))
-        // 行の横の動きは切らずに、上下の見出しや下部のアイコンへのはみ出しだけを切る。
-        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            v.clipBounds = Rect(-v.width, 0, v.width * 2, v.height)
-        }
-    }
-    spaceContentBox.addView(tabScrollWrap)
-    bar.addView(spaceContentBox)
-
-    // Attach the same Axis-A horizontal swipe to empty areas inside
-    // the list, divider, new-tab row, and footer so swiping any empty
-    // space on the sidebar drives [History <-> Spaces <-> Close].
-    installSidebarHorizontalSwipe(tabRecycler, consumeDown = false)
-    installSidebarHorizontalSwipe(divider, consumeDown = false)
-    installSidebarHorizontalSwipe(newTabRow, consumeDown = false)
+    header.addView(newTabRow)
 
     // Minimal desktop-Arc sidebar footer:
     // left = archive box, center = space indicators (hidden when only 1 space),
     // right = "+" to add a new space.
     val footer = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(-1, dp(COMPACT_TOUCH_HEIGHT_DP))
+        layoutParams = RecyclerView.LayoutParams(-1, dp(COMPACT_TOUCH_HEIGHT_DP))
     }
     installSidebarHorizontalSwipe(footer, consumeDown = false)
     sidebarArchiveIcon = ArchiveBoxIconView(this, muted).apply {
@@ -369,7 +350,40 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
     footer.addView(sidebarAddSpaceBtn, FrameLayout.LayoutParams(dp(TOUCH_TARGET_DP), -1).apply {
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
     })
-    bar.addView(footer)
+    tabRecycler = SidebarList(this, favBox, header, footer).apply {
+        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        layoutManager = object : LinearLayoutManager(this@buildSidebar) {
+            override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+                super.onLayoutChildren(recycler, state)
+                // 短い一覧では末尾の操作列を下端に寄せ、空の一覧にもドロップ先を残す。
+                if (state.isPreLayout || state.itemCount == 0) return
+                val last = findViewByPosition(state.itemCount - 1) ?: return
+                if (last.bottom < height) last.offsetTopAndBottom(height - last.bottom)
+            }
+        }
+        overScrollMode = View.OVER_SCROLL_NEVER
+        clipChildren = false
+        clipToPadding = false
+        // 行の横の動きは切らずに、上下の見出しや下部のアイコンへのはみ出しだけを切る。
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.clipBounds = Rect(-v.width, 0, v.width * 2, v.height)
+        }
+    }
+    bar.addView(tabRecycler)
+    tabAdapter = TabListAdapter(this)
+    // Attach the same Axis-A horizontal swipe to empty areas inside
+    // the list, divider, new-tab row, and footer so swiping any empty
+    // space on the sidebar drives [History <-> Spaces <-> Close].
+    installSidebarHorizontalSwipe(tabRecycler, consumeDown = false)
+    installSidebarHorizontalSwipe(divider, consumeDown = false)
+    installSidebarHorizontalSwipe(newTabRow, consumeDown = false)
+
+    tabRecycler.adapter = ConcatAdapter(
+        SidebarSectionAdapter(favBox),
+        SidebarSectionAdapter(header),
+        tabAdapter,
+        SidebarSectionAdapter(footer)
+    )
     return bar
 }
 
@@ -467,24 +481,20 @@ internal fun MainActivity.rebuildSpaceIndicators() {
 internal fun MainActivity.switchSpaceAnimated(target: SpaceData, direction: Int) {
     if (target.id == state.currentSpaceId) return
     hapticTick(sidebar)
-    val w = (if (uiReady && spaceContentBox.width > 0) {
-        spaceContentBox.width
+    val w = (if (uiReady && tabRecycler.width > 0) {
+        tabRecycler.width
     } else sidebarWidth).toFloat().coerceAtLeast(dpF(240))
     val outX = if (direction >= 0) -w * 0.35f else w * 0.35f
     val inX = if (direction >= 0) w * 0.35f else -w * 0.35f
-    spaceContentBox.animate().cancel()
-    spaceContentBox.animate().translationX(outX).alpha(0f).setDuration(120)
-        .withEndAction {
-            state.selectSpace(target)?.let { nextTab ->
-                showTabWebView(nextTab, quietInitialLoad = true)
-                saveState()
-                refreshSidebarDynamic()
-            }
-            spaceContentBox.translationX = inX
-            spaceContentBox.alpha = 0f
-            spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(170).start()
+    tabRecycler.animateSpace(outX, 0f, 120) {
+        state.selectSpace(target)?.let { nextTab ->
+            showTabWebView(nextTab, quietInitialLoad = true)
+            saveState()
+            refreshSidebarDynamic()
         }
-        .start()
+        tabRecycler.slideTo(inX, 0f)
+        tabRecycler.animateSpace(0f, 1f, 170)
+    }
 }
 
 private fun MainActivity.openHistoryPageAnimated() {

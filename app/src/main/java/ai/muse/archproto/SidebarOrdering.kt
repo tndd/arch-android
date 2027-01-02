@@ -2,10 +2,19 @@ package ai.muse.archproto
 
 /** ドラッグ開始後に消えた項目を復活させず、画面外や途中で増えた項目も残す。 */
 private fun <T> List<T>.insertVisible(item: T, index: Int, snapshot: List<T>?): List<T> {
-    val remaining = toMutableSet().apply { remove(item) }
-    val visible = (snapshot ?: this).filterTo(mutableListOf()) { remaining.remove(it) }
-    visible.add(index.coerceIn(0, visible.size), item)
-    return visible + remaining
+    val remaining = filterNot { it == item }.toMutableList()
+    remaining.add(remaining.visibleInsertionIndex(index, snapshot), item)
+    return remaining
+}
+
+/** 表示範囲内の位置を前後の項目で全体の位置に変換し、画面外の順序を保つ。 */
+internal fun <T> List<T>.visibleInsertionIndex(index: Int, snapshot: List<T>?): Int {
+    if (snapshot.isNullOrEmpty()) return index.coerceIn(0, size)
+    val members = toHashSet()
+    val visible = snapshot.filter { members.remove(it) }
+    if (visible.isEmpty()) return index.coerceIn(0, size)
+    val next = visible.getOrNull(index.coerceAtLeast(0))
+    return if (next != null) indexOf(next) else indexOf(visible.last()) + 1
 }
 
 internal fun SpaceData.moveTab(

@@ -1,7 +1,11 @@
 package ai.muse.archproto
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Insets
+import android.graphics.drawable.ColorDrawable
+import android.graphics.Matrix
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -116,6 +120,57 @@ class LayoutRegressionTest : UiJourneyTestBase() {
         }
     }
 
+    @Test fun spaceSlide_keepsGridAndFooterStill() {
+        start()
+        main {
+            activity.openSidebar()
+            activity.tabAdapter.submit(mutableListOf())
+        }
+        awaitCondition("グリッドと操作列を表示") {
+            main {
+                activity.sidebar.translationX == 0f && activity.favBox.width > 0 &&
+                    activity.sidebarAddSpaceBtn.isAttachedToWindow && !activity.tabRecycler.isAnimating
+            }
+        }
+        main {
+            val list = activity.tabRecycler
+            // ソフトウェア描画で各領域の実際の描画位置を記録する。
+            val views = listOf(activity.favBox, activity.spaceHeaderBox, activity.sidebarAddSpaceBtn)
+            val original = views.map { it.foreground }
+            val positions = mutableMapOf<View, Float>()
+            views.forEach { view ->
+                view.foreground = object : ColorDrawable() {
+                    @Suppress("DEPRECATION")
+                    override fun draw(canvas: Canvas) {
+                        val matrix = Matrix()
+                        canvas.getMatrix(matrix)
+                        val origin = floatArrayOf(0f, 0f)
+                        matrix.mapPoints(origin)
+                        positions[view] = origin[0]
+                    }
+                }
+            }
+            val canvas = Canvas(Bitmap.createBitmap(list.width, list.height, Bitmap.Config.ARGB_8888))
+            fun drawPositions(): List<Float> {
+                positions.clear()
+                list.draw(canvas)
+                return views.map { checkNotNull(positions[it]) { "描画されなかった領域 $it" } }
+            }
+            val dx = list.width / 4f
+            try {
+                val before = drawPositions()
+                list.slideTo(dx)
+                assertEquals(listOf(before[0], before[1] + dx, before[2]), drawPositions())
+            } finally {
+                list.slideTo(0f)
+                views.forEachIndexed { index, view -> view.foreground = original[index] }
+            }
+            val flow = list.flowViewport()
+            assertEquals(screenRect(activity.sidebarNewTabLabel.parent as View).bottom, flow.top)
+            assertEquals(screenRect(activity.sidebarAddSpaceBtn).top, flow.bottom)
+        }
+    }
+
     @Test fun siteSheet_separatesSiteAndGlobalSettings() {
         start()
         fun texts(view: View, out: MutableList<String> = mutableListOf()): List<String> {
@@ -126,6 +181,16 @@ class LayoutRegressionTest : UiJourneyTestBase() {
         main {
             activity.showSettingsPage()
             val shown = texts(activity.settingsController.quickBody)
+            fun checkZoomTrack() {
+                val buttons = ArrayList<View>()
+                activity.settingsController.quickBody.findViewsWithText(
+                    buttons, "倍率を上げる", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION
+                )
+                val track = buttons.single().parent as View
+                val bg = track.background as android.graphics.drawable.GradientDrawable
+                assertEquals(activity.settingsController.cardSurfaceColor(0x6E), bg.color?.defaultColor)
+            }
+            checkZoomTrack()
             val global = shown.indexOf("全体")
             assertEquals(0, shown.indexOf("このサイト"))
             assertTrue(shown.indexOf("ダークモード") in 1 until global)

@@ -188,7 +188,7 @@ internal fun MainActivity.captureFavSlots(dragged: FavoriteData?) {
     val views = mutableListOf<View>()
     val rects = mutableListOf<Rect>()
     var from: Int? = null
-    if (uiReady) {
+    if (uiReady && favBox.isAttachedToWindow) {
         for (i in 0 until favBox.childCount) {
             val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
             for (j in 0 until rowBox.childCount) {
@@ -244,7 +244,7 @@ internal fun MainActivity.captureFlowSlots(dragged: TabData? = null) {
         rects += r
         tabs += t
     }
-    val wrapRect = if (uiReady && tabScrollWrap.isAttachedToWindow) screenRect(tabScrollWrap) else Rect()
+    val wrapRect = if (uiReady && tabRecycler.isAttachedToWindow) tabRecycler.flowViewport() else Rect()
     drag.flowSlotViews = views
     drag.flowSlotRects = rects
     drag.flowSlotTabs = tabs

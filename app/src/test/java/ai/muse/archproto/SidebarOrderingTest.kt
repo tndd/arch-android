@@ -18,6 +18,17 @@ class SidebarOrderingTest {
         assertEquals(active.id, state.activeDisplayTabId())
     }
 
+    @Test fun dragInMiddlePreservesOffscreenOrder() {
+        val rows = List(10) { TabData(state.newId(), "about:blank", "Row $it") }
+        space.tabs.clear()
+        space.tabs.addAll(rows)
+        assertTrue(space.moveTab(rows[4], false, null, 2, rows.subList(3, 6)))
+        assertEquals(rows.take(4) + rows[5] + rows[4] + rows.drop(6), space.tabs)
+        assertTrue(space.moveTab(rows[9], false, null, 1, rows.subList(1, 4)))
+        assertEquals(rows.take(2) + rows[9] + rows.subList(2, 4), space.tabs.take(5))
+        assertEquals(rows.subList(6, 9), space.tabs.takeLast(3))
+    }
+
     @Test fun folderMovesKeepChildrenAndSelection() {
         val folder = FolderData(state.newId(), "Read")
         val hidden = FolderData(state.newId(), "Other", pinned = false)

@@ -27,7 +27,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                 if (commit && activeSpaceIdx > 0) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx - 1], direction = -1)
                 } else {
-                    spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    tabRecycler.animateSpace(0f, 1f, 150)
                 }
             }
             SidebarSwipeMode.SPACE_NEXT -> {
@@ -36,7 +36,7 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                 if (commit && activeSpaceIdx < state.spaces.lastIndex) {
                     switchSpaceAnimated(state.spaces[activeSpaceIdx + 1], direction = 1)
                 } else {
-                    spaceContentBox.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                    tabRecycler.animateSpace(0f, 1f, 150)
                 }
             }
             SidebarSwipeMode.CLOSE_SIDEBAR -> {
@@ -90,14 +90,12 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                                     applyHistoryDrag(dx)
                                 } else {
                                     mode = SidebarSwipeMode.SPACE_PREV
-                                    spaceContentBox.animate().cancel()
-                                    spaceContentBox.translationX = dx * 0.65f
+                                    tabRecycler.slideTo(dx * 0.65f)
                                 }
                             } else {
                                 if (activeSpaceIdx < state.spaces.lastIndex) {
                                     mode = SidebarSwipeMode.SPACE_NEXT
-                                    spaceContentBox.animate().cancel()
-                                    spaceContentBox.translationX = dx * 0.65f
+                                    tabRecycler.slideTo(dx * 0.65f)
                                 } else if (!isTwoPaneActive) {
                                     mode = SidebarSwipeMode.CLOSE_SIDEBAR
                                     sidebar.animate().cancel()
@@ -122,11 +120,11 @@ internal fun MainActivity.installSidebarHorizontalSwipe(target: View, consumeDow
                         true
                     }
                     SidebarSwipeMode.SPACE_PREV -> {
-                        spaceContentBox.translationX = dx.coerceAtLeast(0f) * 0.65f
+                        tabRecycler.slideTo(dx.coerceAtLeast(0f) * 0.65f)
                         true
                     }
                     SidebarSwipeMode.SPACE_NEXT -> {
-                        spaceContentBox.translationX = dx.coerceAtMost(0f) * 0.65f
+                        tabRecycler.slideTo(dx.coerceAtMost(0f) * 0.65f)
                         true
                     }
                     SidebarSwipeMode.CLOSE_SIDEBAR -> {

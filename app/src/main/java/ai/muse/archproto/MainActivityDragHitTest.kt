@@ -71,7 +71,7 @@ internal fun MainActivity.styleStockDropTray(hovered: Boolean) {
 
 /** 受け皿の判定範囲。見出しの上端から区切り線まで(画面座標)。表示していなければ null。 */
 private fun MainActivity.stockDropTrayRect(): Rect? {
-    if (!uiReady || stockDropTray.visibility != View.VISIBLE) return null
+    if (!uiReady || !stockDropTray.isAttachedToWindow || stockDropTray.visibility != View.VISIBLE) return null
     val r = screenRect(spaceHeaderBox)
     r.bottom = screenRect(sidebarDividerLine).top
     return r
@@ -87,8 +87,8 @@ internal fun MainActivity.shelfUnfiledDropRect(): Rect? {
     // Shift back into snapshot coordinates so all comparisons use adjY consistently.
     r.offset(0, -offset)
     val top = maxOf(r.top, drag.shelfUnfiledTopY)
-    val maxBottom = if (uiReady && tabScrollWrap.isAttachedToWindow) {
-        screenRect(tabScrollWrap).top - offset
+    val maxBottom = if (uiReady && tabRecycler.isAttachedToWindow) {
+        tabRecycler.flowViewport().top - offset
     } else {
         Int.MAX_VALUE
     }
@@ -126,8 +126,8 @@ private fun MainActivity.shelfInsertIndexAt(rawX: Float, adjY: Float): Int? {
 }
 
 internal fun MainActivity.flowUnfiledDropRect(): Rect? {
-    if (!uiReady || !tabScrollWrap.isAttachedToWindow) return null
-    val r = screenRect(tabScrollWrap)
+    if (!uiReady || !tabRecycler.isAttachedToWindow) return null
+    val r = tabRecycler.flowViewport()
     r.offset(0, -favExpansionOffsetY())
     val top = maxOf(r.top, drag.flowUnfiledTopY)
     if (r.bottom <= top) return null
@@ -172,11 +172,11 @@ private fun MainActivity.folderSectionInsertIndexAt(
     return blocks.size
 }
 
-internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) {
+internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float, adjY: Float) {
     if (drag.dragFolder != null) {
         val shelfRect = shelfFolderDropRect()
-        val flowRect = if (uiReady && tabScrollWrap.isAttachedToWindow) {
-            screenRect(tabScrollWrap)
+        val flowRect = if (uiReady && tabRecycler.isAttachedToWindow) {
+            tabRecycler.flowViewport()
         } else null
 
         val nextShelfFolder = folderSectionInsertIndexAt(
@@ -219,7 +219,6 @@ internal fun MainActivity.updateCrossAreaDisplacement(rawX: Float, rawY: Float) 
         applySlotDisplacement(drag.favSlotViews, drag.favSlotRects, drag.favFromIdx, nextFav, gridColumns = 2)
     }
 
-    val adjY = rawY - favExpansionOffsetY()
     val folderHit = if (nextFav == null && drag.dragTab != null) {
         folderInsertTargetAt(rawX, adjY)
     } else null

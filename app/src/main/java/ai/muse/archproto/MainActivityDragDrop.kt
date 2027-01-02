@@ -73,7 +73,7 @@ private fun MainActivity.buildMorphGhostForFav(fav: FavoriteData, tileW: Int, ti
 
 internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
     if (drag.dragFolder != null) return 0f
-    if (!uiReady || favBox.width == 0) return 0f
+    if (!uiReady || !favBox.isAttachedToWindow || favBox.width == 0) return 0f
     val r = screenRect(favBox)
     if (r.contains(rawX.toInt(), rawY.toInt())) return 1f
     val dx = when {
@@ -128,10 +128,6 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     drag.dragGrabFracX = ((downRawX - loc[0]) / rowW).coerceIn(0f, 1f)
     drag.dragGrabFracY = ((downRawY - loc[1]) / rowH).coerceIn(0f, 1f)
 
-    captureFavSlots(null)
-    captureShelfSlots(if (tab.pinned && tab.folderId == null) tab else null)
-    captureFlowSlots(if (!tab.pinned && tab.folderId == null) tab else null)
-    captureTabFolderSlots(tab)
     showStockDropTrayIfNeeded()
 
     val ghost = buildMorphGhostForTab(tab, rowW)
@@ -144,8 +140,39 @@ internal fun MainActivity.beginTabDrag(face: View, tab: TabData, downRawX: Float
     drag.dragTab = tab
     drag.dragFav = null
     drag.dragFolder = null
-    drag.dragZones = buildTabZones(tab)
+    captureDragTargets()
     drag.dragZone = null
+}
+
+/** 開始時と自動スクロール終了時に同じ手順で移動先を取得する。 */
+internal fun MainActivity.captureDragTargets() {
+    val folder = drag.dragFolder
+    if (folder != null) {
+        captureFolderDragSlots(folder)
+        drag.draggedFolderChildViews.forEach { it.alpha = 0f }
+        drag.dragZones = buildFolderZones()
+        return
+    }
+    val tab = drag.dragTab
+    captureFavSlots(drag.dragFav)
+    captureShelfSlots(tab?.takeIf { it.pinned && it.folderId == null })
+    captureFlowSlots(tab?.takeIf { !it.pinned && it.folderId == null })
+    drag.dragZones = if (tab != null) {
+        captureTabFolderSlots(tab)
+        buildTabZones(tab)
+    } else {
+        buildFavZones(requireNotNull(drag.dragFav))
+    }
+}
+
+internal fun MainActivity.releaseDragTargets() {
+    clearDragHighlight()
+    resetAllDisplacements()
+    drag.dragZones = emptyList()
+    drag.dragZone = null
+    drag.dragSource?.alpha = 1f
+    drag.draggedFolderChildViews.forEach { it.alpha = 1f }
+    drag.draggedFolderChildViews = emptyList()
 }
 
 private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
@@ -164,7 +191,7 @@ private fun MainActivity.buildTabZones(tab: TabData): List<DropZone> {
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     flowUnfiledDropRect()?.let { r ->
-        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+        zones += DropZone(r, DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -193,17 +220,15 @@ internal fun MainActivity.beginFolderDrag(row: View, folder: FolderData, downRaw
     )
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(w, h))
-    captureFolderDragSlots(folder)
     showStockDropTrayIfNeeded()
     drag.dragSource = row
     drag.dragTab = null
     drag.dragFav = null
     drag.dragFolder = folder
-    drag.dragZones = buildFolderZones()
+    captureDragTargets()
     drag.dragZone = null
     positionDragGhost(downRawX, downRawY)
     row.alpha = 0f
-    drag.draggedFolderChildViews.forEach { it.alpha = 0f }
 }
 
 private fun MainActivity.buildFolderZones(): List<DropZone> {
@@ -211,8 +236,8 @@ private fun MainActivity.buildFolderZones(): List<DropZone> {
     shelfFolderDropRect()?.let { r ->
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
-    if (uiReady && tabScrollWrap.isAttachedToWindow) {
-        zones += DropZone(screenRect(tabScrollWrap), DropZoneKind.LIST, null, tabScrollWrap)
+    if (uiReady && tabRecycler.isAttachedToWindow) {
+        zones += DropZone(tabRecycler.flowViewport(), DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -322,9 +347,6 @@ private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: F
     val ghost = buildMorphGhostForFav(fav, tile.width, tile.height)
     drag.dragGhost = ghost
     root.addView(ghost, FrameLayout.LayoutParams(tile.width, tile.height))
-    captureFavSlots(fav)
-    captureShelfSlots(null)
-    captureFlowSlots(null)
     showStockDropTrayIfNeeded()
     positionDragGhost(downRawX, downRawY)
     tile.alpha = 0.0f
@@ -332,7 +354,7 @@ private fun MainActivity.beginFavDrag(tile: View, fav: FavoriteData, downRawX: F
     drag.dragFav = fav
     drag.dragTab = null
     drag.dragFolder = null
-    drag.dragZones = buildFavZones(fav)
+    captureDragTargets()
     drag.dragZone = null
 }
 
@@ -341,7 +363,8 @@ private fun MainActivity.buildFavZones(dragged: FavoriteData): List<DropZone> {
     for (block in collectPinnedFolderBlocks() + collectFlowFolderBlocks()) {
         zones += DropZone(block.rect, DropZoneKind.FOLDER, block.folder, block.headerView)
     }
-    for (i in 0 until favBox.childCount) {
+    val rowCount = if (favBox.isAttachedToWindow) favBox.childCount else 0
+    for (i in 0 until rowCount) {
         val rowBox = favBox.getChildAt(i) as? LinearLayout ?: continue
         for (j in 0 until rowBox.childCount) {
             val v = rowBox.getChildAt(j)
@@ -354,7 +377,7 @@ private fun MainActivity.buildFavZones(dragged: FavoriteData): List<DropZone> {
         zones += DropZone(r, DropZoneKind.SHELF, null, pinnedBox)
     }
     flowUnfiledDropRect()?.let { r ->
-        zones += DropZone(r, DropZoneKind.LIST, null, tabScrollWrap)
+        zones += DropZone(r, DropZoneKind.LIST, null, tabRecycler)
     }
     return zones
 }
@@ -430,7 +453,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
 
 // ---- Move / Highlight / Cleanup --------------------------------------------
 
-private fun MainActivity.positionDragGhost(rawX: Float, rawY: Float) {
+internal fun MainActivity.positionDragGhost(rawX: Float, rawY: Float) {
     val ghost = drag.dragGhost ?: return
     ghost.applyMorph(morphForPoint(rawX, rawY))
     ghost.x = rawX - drag.dragRootX - drag.dragGrabFracX * ghost.morphW
@@ -439,20 +462,19 @@ private fun MainActivity.positionDragGhost(rawX: Float, rawY: Float) {
 
 internal fun MainActivity.dragMove(rawX: Float, rawY: Float) {
     positionDragGhost(rawX, rawY)
-    updateCrossAreaDisplacement(rawX, rawY)
-    updateDragZone(rawX, rawY)
-}
-
-internal fun MainActivity.zoneAt(rawX: Float, rawY: Float): DropZone? {
+    // 表示範囲外に隠れた行を移動先にしない。グリッド拡張分は開始時の座標へ戻す。
+    val inside = tabRecycler.containsPointer(rawX, rawY)
+    val x = if (inside) rawX else -1f
     val adjY = rawY - favExpansionOffsetY()
-    return drag.dragZones.firstOrNull { z ->
+    updateCrossAreaDisplacement(x, rawY, adjY)
+    val zone = if (!inside) null else drag.dragZones.firstOrNull { z ->
         val y = if (z.kind == DropZoneKind.FAV || z.kind == DropZoneKind.TILE) rawY else adjY
-        z.rect.contains(rawX.toInt(), y.toInt())
+        z.rect.contains(x.toInt(), y.toInt())
     }
+    updateDragZone(zone)
 }
 
-private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
-    val zone = zoneAt(rawX, rawY)
+private fun MainActivity.updateDragZone(zone: DropZone?) {
     if (zone === drag.dragZone) return
     clearDragHighlight()
     drag.dragZone = zone
@@ -475,13 +497,18 @@ private fun MainActivity.updateDragZone(rawX: Float, rawY: Float) {
                 drag.flowSlotViews.isEmpty() && !drag.flowHasFolders
             }
             if (isEmptyList) {
-                tabScrollWrap.background = rounded(
+                val highlight = rounded(
                     ThemePaletteFactory.withAlpha(palette.accentColor, 0x20),
                     12,
                     palette.accentColor,
                     2
                 )
-                drag.dragHighlightRestore = { tabScrollWrap.background = null }
+                val bounds = tabRecycler.flowViewport()
+                val list = screenRect(tabRecycler)
+                bounds.offset(-list.left, -list.top)
+                highlight.bounds = bounds
+                tabRecycler.overlay.add(highlight)
+                drag.dragHighlightRestore = { tabRecycler.overlay.remove(highlight) }
             }
         }
         DropZoneKind.SHELF -> {
@@ -510,22 +537,16 @@ private fun MainActivity.clearDragHighlight() {
 
 internal fun MainActivity.cleanupDragViews() {
     drag.ghostDragActive = false
-    clearDragHighlight()
+    releaseDragTargets()
     hideStockDropTray()
-    resetAllDisplacements()
     drag.dragGhost?.let { root.removeView(it) }
     drag.dragGhost = null
-    drag.dragSource?.alpha = 1f
     drag.dragSource = null
-    drag.draggedFolderChildViews.forEach { it.alpha = 1f }
-    drag.draggedFolderChildViews = emptyList()
     drag.dragTab = null
     drag.dragFav = null
     drag.dragFolder = null
-    drag.dragZones = emptyList()
-    drag.dragZone = null
 }
 
 internal fun MainActivity.cancelDrag() {
-    cleanupDragViews()
+    if (!tabRecycler.takingOverDrag) cleanupDragViews()
 }

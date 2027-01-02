@@ -172,9 +172,17 @@ class GestureJourneyTest : UiJourneyTestBase() {
             device.findObject(By.clazz("androidx.recyclerview.widget.RecyclerView"))
         }
 
+    private fun flowBounds(): Rect {
+        val list = tabRecycler().visibleBounds
+        val newTab = awaitObject("new tab row") { device.findObject(By.text("新しいタブ")) }
+        list.top = requireNotNull(newTab.parent).visibleBounds.bottom
+        device.findObject(By.desc("スペースを追加"))?.let { list.bottom = it.visibleBounds.top }
+        return list
+    }
+
     /** Centre of the index-th visible row of the tab list. */
     private fun rowCenter(index: Int): Point {
-        val b = tabRecycler().visibleBounds
+        val b = flowBounds()
         return Point(b.centerX(), b.top + ((index + 0.5f) * rowHPx).toInt())
     }
 
@@ -342,16 +350,122 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     @Test
+    fun dragAtEdges_scrollsBothWaysAndDropsOnGrid() {
+        val activity = launchOfflineSidebarFixture(extraTabs = 30)
+        val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
+        val grid = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
+        // 小さい画面ではタブ行が下端の自動スクロール域にしか見えないため、グリッドの分だけ先に送る。
+        instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height) }
+        instrumentation.waitForIdleSync()
+        val src = rowCenter(1)
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
+        fun holdAtEdge(direction: Int) {
+            // 一覧の高さは表示直後に変わることがあるため、その時点の端を測り直して指を置き続ける。
+            // 急な移動の直後は Android が先読みした座標を届け、同じ座標を送る間は戻らないので 1px 揺らす。
+            var jitter = 0
+            awaitCondition("drag reaches edge $direction") {
+                var reached = false
+                val list = Rect()
+                instrumentation.runOnMainSync {
+                    assertTrue(activity.tabRecycler.getGlobalVisibleRect(list))
+                    reached = activity.dragInProgress && !activity.tabRecycler.canScrollVertically(direction) &&
+                        activity.tabRecycler.canScrollVertically(-direction)
+                }
+                if (!reached) {
+                    jitter = 1 - jitter
+                    val edge = if (direction > 0) list.bottom - 5 else list.top + 5
+                    send(MotionEvent.ACTION_MOVE, src.x, edge - direction * jitter)
+                }
+                reached
+            }
+        }
+        send(MotionEvent.ACTION_DOWN, src.x, src.y)
+        try {
+            SystemClock.sleep(900)
+            send(MotionEvent.ACTION_MOVE, src.x, src.y + rowHPx / 3)
+            holdAtEdge(1)
+            holdAtEdge(-1)
+            send(MotionEvent.ACTION_MOVE, grid.centerX(), grid.centerY())
+        } finally {
+            send(MotionEvent.ACTION_UP, grid.centerX(), grid.centerY())
+        }
+        val after = awaitState("Moon moved to grid") { URL_MOON in favoriteUrls(it) }
+        assertEquals(unpinnedUrls(before) - URL_MOON, unpinnedUrls(after))
+        assertEquals(1, favoriteUrls(after).count { it == URL_MOON })
+    }
+
+    @Test
+    fun dragFromTopEdge_waitsForMoveTowardEdge_andScrollsOutsideList() {
+        val activity = launchOfflineSidebarFixture(extraTabs = 30)
+        awaitState("long list") { unpinnedUrls(it).size > 30 }
+        instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height + rowHPx * 10) }
+        instrumentation.waitForIdleSync()
+        val list = Rect()
+        var start = 0
+        fun offset(): Int {
+            var value = 0
+            instrumentation.runOnMainSync { value = activity.tabRecycler.computeVerticalScrollOffset() }
+            return value
+        }
+        instrumentation.runOnMainSync {
+            assertTrue(activity.tabRecycler.getGlobalVisibleRect(list))
+            start = activity.tabRecycler.computeVerticalScrollOffset()
+        }
+        val density = activity.resources.displayMetrics.density
+        val x = list.centerX()
+        val pressY = list.top + (16 * density).toInt()
+        val insideY = list.top + (48 * density).toInt()
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
+        send(MotionEvent.ACTION_DOWN, pressY)
+        try {
+            SystemClock.sleep(900)
+            send(MotionEvent.ACTION_MOVE, insideY)
+            SystemClock.sleep(700)
+            var dragging = false
+            instrumentation.runOnMainSync { dragging = activity.dragInProgress }
+            assertTrue("row lifted", dragging)
+            assertEquals("moving away from the edge must not scroll", start, offset())
+            var jitter = 0
+            awaitCondition("list scrolls to the top while the pointer is above it") {
+                jitter = 1 - jitter
+                send(MotionEvent.ACTION_MOVE, list.top - 10 - jitter)
+                offset() == 0
+            }
+        } finally {
+            send(MotionEvent.ACTION_CANCEL, insideY)
+        }
+    }
+
+    @Test
     fun quickVerticalSwipe_onTabRows_scrollsWithoutReordering() {
-        launchOfflineSidebarFixture(extraTabs = 30)
+        val activity = launchOfflineSidebarFixture(extraTabs = 30)
+        val address = Rect()
+        fun visible(view: android.view.View) = view.isAttachedToWindow && view.getGlobalVisibleRect(Rect())
+        instrumentation.runOnMainSync {
+            assertTrue(activity.addressPillText.getGlobalVisibleRect(address))
+            assertTrue(visible(activity.favBox))
+            assertTrue(visible(activity.pinnedBox))
+        }
         val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
         val order = tabsOf(before).map { it.getLong("id") }
         awaitCondition("first row visible") { findSidebarText("github orion") != null }
 
+        // グリッドも一緒に流れるため、最初の行を画面外へ出すには一覧全体の高さを使う。
         val list = tabRecycler().visibleBounds
         pressMoveDrag(list.centerX(), list.bottom - rowHPx / 2, list.centerX(), list.top + rowHPx / 2)
 
         awaitCondition("list scrolled past the first row") { findSidebarText("github orion") == null }
+        awaitCondition("only the address stays fixed") {
+            var scrolled = false
+            instrumentation.runOnMainSync {
+                val after = Rect()
+                scrolled = activity.addressPillText.getGlobalVisibleRect(after) && after == address &&
+                    !visible(activity.favBox) && !visible(activity.pinnedBox)
+            }
+            scrolled
+        }
         assertFalse(
             "a quick swipe must not move rows",
             stateBecomes(1_500) { s -> tabsOf(s).map { it.getLong("id") } != order }
@@ -411,7 +525,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val requests = servePage(activity, claudeTabId, URL_CLAUDE, "Offline Muse")
         val claude = awaitObject("Muse tile") { device.findObject(By.desc("Muse")) }
         val src = claude.visibleBounds.let { Point(it.centerX(), it.centerY()) }
-        val rv = tabRecycler().visibleBounds
+        val rv = flowBounds()
         longPressDrag(src.x, src.y, rv.centerX(), rv.centerY())
 
         val after = awaitState("favorite moved to a tab") { s ->
@@ -441,7 +555,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val before = awaitState("stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
         val url = tabsOf(before).single { it.optBoolean("pinned") }.getString("url")
         val center = stockRowCenter()
-        val bounds = tabRecycler().visibleBounds
+        val bounds = flowBounds()
         device.swipe(maxOf(bounds.left + 8, center.x - 100), center.y, bounds.right - 8, center.y, 18)
         tapRevealedAction(center, MainActivity.SWIPE_DESC_UNSTOCK)
         val after = awaitState("unstocked") { url in unpinnedUrls(it) }
@@ -535,7 +649,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
      * would time out.
      */
     private fun revealAndTap(rowIndex: Int, rightward: Boolean, grid: Boolean = false) {
-        val b = tabRecycler().visibleBounds
+        val b = flowBounds()
         val center = Point(b.centerX(), b.top + ((rowIndex + 0.5f) * rowHPx).toInt())
         // The travel is clamped INSIDE the row's bounds. On the CI
         // emulator's small 320px-wide screen, the unclamped start of
@@ -930,7 +1044,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
             stable
         }
         val moonToPull = awaitObject("Moon to pull out") { findSidebarText("Moon") }.visibleBounds
-        val rv = tabRecycler().visibleBounds
+        val rv = flowBounds()
         val dropY = (rv.bottom - rowHPx).coerceAtLeast(rv.top + rowHPx / 2)
         longPressDrag(
             moonToPull.centerX(), moonToPull.centerY(),
@@ -977,7 +1091,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
 
         // Drag Alpha down into Flow section; both Alpha and its child Moon become unpinned.
         val alphaNow = awaitObject("Alpha header for Flow move") { device.findObject(By.text("Alpha")) }.visibleBounds
-        val rv = tabRecycler().visibleBounds
+        val rv = flowBounds()
         longPressDrag(
             alphaNow.centerX(), alphaNow.centerY(),
             rv.centerX(), rv.top + rowHPx / 2
@@ -1075,7 +1189,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
     private fun stockTrayPoint(): Point {
         val menu = awaitObject("space menu") { device.findObject(By.desc("スペースメニュー")) }.visibleBounds
         assertFalse("tray must be hidden before the drag", device.hasObject(By.text(STOCK_TRAY_TEXT)))
-        return Point(tabRecycler().visibleBounds.centerX(), menu.centerY())
+        return Point(flowBounds().centerX(), menu.centerY())
     }
 
     /** 受け皿の上で指を止め、表示を確認してから離す。 */
