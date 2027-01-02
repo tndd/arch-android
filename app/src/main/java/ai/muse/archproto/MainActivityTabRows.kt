@@ -18,7 +18,6 @@ internal fun MainActivity.buildSwipeRowWrap(
     isFav: Boolean,
     face: View,
     onArchive: () -> Unit,
-    onRename: () -> Unit,
     onPin: () -> Unit,
     onFav: () -> Unit,
     resolveTab: () -> TabData?
@@ -33,13 +32,10 @@ internal fun MainActivity.buildSwipeRowWrap(
         setBackgroundColor(Color.TRANSPARENT)
         clipChildren = true
     }
-    val rightActions = buildRightSwipeActions(
-        onArchive = onArchive,
-        onRename = onRename
-    )
+    val rightActions = buildRightSwipeActions(onArchive = onArchive)
     swipeArea.addView(
         rightActions,
-        FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTIONS_WIDTH_DP), tabRowH).apply {
+        FrameLayout.LayoutParams(dp(MainActivity.SWIPE_ACTION_BUTTON_WIDTH_DP), tabRowH).apply {
             gravity = Gravity.END
         }
     )
@@ -62,26 +58,16 @@ internal fun MainActivity.buildSwipeRowWrap(
 }
 
 internal fun MainActivity.buildRightSwipeActions(
-    onArchive: () -> Unit,
-    onRename: () -> Unit
+    onArchive: () -> Unit
 ): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     visibility = View.INVISIBLE
     addView(
         swipeActionButton(
             ArchiveBoxIconView(this@buildRightSwipeActions, Color.WHITE),
-            roundedSide(archiveRed, 12, 0, 0, 12),
+            roundedSide(archiveRed, 12, 12, 12, 12),
             MainActivity.SWIPE_DESC_ARCHIVE,
-            rightMarginDp = MainActivity.SWIPE_ACTION_GAP_DP,
             onClick = onArchive
-        )
-    )
-    addView(
-        swipeActionButton(
-            PencilIconView(this@buildRightSwipeActions, Color.WHITE),
-            roundedSide(renameSlate, 0, 12, 12, 0),
-            MainActivity.SWIPE_DESC_RENAME,
-            onClick = onRename
         )
     )
 }
@@ -218,7 +204,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
     resolveTab: () -> TabData?
 ) {
     val revealW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
-    val archiveW = dp(MainActivity.SWIPE_REVEAL_OFFSET_DP)
+    val archiveW = dp(MainActivity.SWIPE_ARCHIVE_OFFSET_DP)
     var downRawX = 0f
     var downRawY = 0f
     var startTx = 0f
@@ -260,13 +246,15 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
         if (horizontal || activeSheetOverlay != null || dragInProgress || resolveTab() == null) {
             return@setOnLongClickListener false
         }
-        armed = true
+        // 指を置いたままならメニューを出したまま持ち上げ、動かせば並び替えに移る。
+        armed = trackingTouch
         if (face.translationX != 0f) {
             face.translationX = 0f
             setRowSwipeLayersVisible(face, false)
             if (openSwipeView === face) openSwipeView = null
         }
-        liftForDrag(face)
+        if (armed) liftForDrag(face)
+        resolveTab()?.let { showTabMenu(it, face) }
         true
     }
 
@@ -287,7 +275,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                if ((activeSheetOverlay != null && !armed) || (dragInProgress && !dragging)) {
                     velocity.release()
                     return@setOnTouchListener false
                 }
@@ -305,6 +293,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                             armed = false
                             decided = true
                             dragging = true
+                            dismissActiveSheet()
                             v.isPressed = false
                             v.animate().cancel()
                             v.scaleX = 1f; v.scaleY = 1f

@@ -19,6 +19,7 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         private set
     private var card: View? = null
     private var isCentered: Boolean = false
+    private var isAnchored: Boolean = false
     private var onDismissCallback: (() -> Unit)? = null
 
     val isShown: Boolean
@@ -26,6 +27,8 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
 
     override fun applyInsets(topInset: Int, bottomInset: Int, imeInset: Int) {
         val activeOverlay = overlay ?: return
+        // 指の位置のメニューは画面の座標で置くので、余白で動かさない。
+        if (isAnchored) return
         val bottom = maxOf(bottomInset, imeInset)
         if (isCentered) {
             activeOverlay.setPadding(0, topInset, 0, bottom)
@@ -42,11 +45,12 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
     fun dismiss() {
         val currentOverlay = overlay ?: return
         val currentCard = card
-        val centered = isCentered
+        val centered = isCentered || isAnchored
         val dismissCb = onDismissCallback
         overlay = null
         card = null
         isCentered = false
+        isAnchored = false
         onDismissCallback = null
         // フェードアウト中（150-180ms）のタップを吸い込まないよう即座にクリック判定を切る。
         currentOverlay.isClickable = false
@@ -70,6 +74,27 @@ internal class SheetPresenter(private val activity: MainActivity) : OverlayPanel
         } else {
             activity.root.removeView(currentOverlay)
         }
+    }
+
+    /** 背景を暗くし、[place] が [FrameLayout] 上の座標へ置いた部品を出す。 */
+    fun showAnchored(menu: View, place: (FrameLayout) -> Unit) {
+        dismiss()
+        val menuOverlay = FrameLayout(activity).apply {
+            setBackgroundColor(activity.themePalette.scrimColor)
+            elevation = activity.dpF(28)
+            alpha = 0f
+            setOnClickListener { dismiss() }
+        }
+        activity.root.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
+        place(menuOverlay)
+        overlay = menuOverlay
+        card = menu
+        isAnchored = true
+        activity.syncSystemBarAppearance(animate = true)
+        menuOverlay.animate().alpha(1f).setDuration(120).start()
+        menu.scaleX = 0.94f
+        menu.scaleY = 0.94f
+        menu.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(DecelerateInterpolator()).start()
     }
 
     fun showCenterPopup(content: View, onDismiss: (() -> Unit)? = null) {

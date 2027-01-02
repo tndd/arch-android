@@ -194,41 +194,6 @@ internal class Grid2x2IconView(
     }
 }
 
-/** Simple pencil icon for renaming a tab. */
-internal class PencilIconView(
-    context: Context,
-    tint: Int = Color.WHITE
-) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tint
-        style = Paint.Style.STROKE
-        strokeWidth = 1.6f * resources.displayMetrics.density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val s = resources.displayMetrics.density
-        val path = Path().apply {
-            moveTo(cx - 6.5f * s, cy + 6.5f * s)
-            lineTo(cx - 5.2f * s, cy + 2.0f * s)
-            lineTo(cx + 3.2f * s, cy - 6.4f * s)
-            lineTo(cx + 6.4f * s, cy - 3.2f * s)
-            lineTo(cx - 2.0f * s, cy + 5.2f * s)
-            close()
-        }
-        canvas.drawPath(path, paint)
-        canvas.drawLine(
-            cx + 1.2f * s, cy - 4.4f * s,
-            cx + 4.4f * s, cy - 1.2f * s,
-            paint
-        )
-    }
-}
-
 internal class SearchIconView(
     context: Context,
     initialTint: Int

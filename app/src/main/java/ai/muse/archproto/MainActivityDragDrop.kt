@@ -253,13 +253,9 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
     row.setOnLongClickListener {
         val folder = resolveFolder() ?: return@setOnLongClickListener false
         if (activeSheetOverlay != null || dragInProgress) return@setOnLongClickListener false
-        if (touching) {
-            armed = true
-            liftForDrag(row)
-        } else {
-            // アクセシビリティ操作の長押しには指の移動が続かないため、すぐメニューを出す。
-            showFolderMenu(folder)
-        }
+        armed = touching
+        if (armed) liftForDrag(row)
+        showFolderPointMenu(folder, row)
         true
     }
 
@@ -274,7 +270,7 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                 false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                if ((activeSheetOverlay != null && !armed) || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
                 val moved = abs(ev.rawX - downRawX) > dpF(6) || abs(ev.rawY - downRawY) > dpF(6)
@@ -286,6 +282,7 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                     armed && moved -> {
                         val folder = resolveFolder() ?: return@setOnTouchListener false
                         dragging = true
+                        dismissActiveSheet()
                         armed = false
                         v.isPressed = false
                         v.animate().cancel()
@@ -311,7 +308,6 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                     armed -> {
                         armed = false
                         settleLifted(v)
-                        resolveFolder()?.let { showFolderMenu(it) }
                         false
                     }
                     else -> false
@@ -389,10 +385,13 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
     var armed = false
     var dragging = false
 
+    var touching = false
+
     tile.setOnLongClickListener {
         if (activeSheetOverlay != null || dragInProgress) return@setOnLongClickListener false
-        armed = true
-        liftForDrag(tile)
+        armed = touching
+        if (armed) liftForDrag(tile)
+        showTileMenu(fav, tile)
         true
     }
 
@@ -400,11 +399,12 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
+                touching = true
                 armed = false; dragging = false
                 false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                if ((activeSheetOverlay != null && !armed) || (dragInProgress && !dragging)) {
                     return@setOnTouchListener false
                 }
                 val moved = abs(ev.rawX - downRawX) > dpF(6) || abs(ev.rawY - downRawY) > dpF(6)
@@ -415,6 +415,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                     }
                     armed && moved -> {
                         dragging = true
+                        dismissActiveSheet()
                         armed = false
                         tile.isPressed = false
                         tile.animate().cancel()
@@ -430,6 +431,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                touching = false
                 armed = false
                 settleLifted(tile)
                 if (dragging) {
@@ -439,6 +441,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                 } else false
             }
             MotionEvent.ACTION_CANCEL -> {
+                touching = false
                 armed = false
                 settleLifted(tile)
                 if (dragging) {

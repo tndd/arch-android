@@ -357,57 +357,6 @@ internal class ReloadIconView(
 }
 
 /**
- * アドレス欄の再読込／停止ボタン。文字の「↻」はフォントの基線の都合で
- * 隣のアイコンより下にずれるため、中央を基準に描く。
- */
-internal class AddressReloadIconView(
-    context: Context,
-    tint: Int
-) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tint
-        style = Paint.Style.STROKE
-        strokeWidth = 1.4f * resources.displayMetrics.density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    var tintColor: Int = tint
-        set(value) {
-            if (field != value) {
-                field = value
-                paint.color = value
-                invalidate()
-            }
-        }
-    var stopping: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val s = resources.displayMetrics.density
-        if (stopping) {
-            val d = 4.5f * s
-            canvas.drawLine(cx - d, cy - d, cx + d, cy + d, paint)
-            canvas.drawLine(cx + d, cy - d, cx - d, cy + d, paint)
-            return
-        }
-        val r = 5.8f * s
-        canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -55f, 290f, false, paint)
-        val ax = cx + (Math.cos(Math.toRadians(-55.0)) * r).toFloat()
-        val ay = cy + (Math.sin(Math.toRadians(-55.0)) * r).toFloat()
-        canvas.drawLine(ax, ay, ax - 3.4f * s, ay - 0.3f * s, paint)
-        canvas.drawLine(ax, ay, ax + 0.3f * s, ay - 3.4f * s, paint)
-    }
-}
-
-/**
  * iOS-style 12-spoke radial activity indicator for pull-to-refresh.
  *
  * Shows staged clockwise tick reveal as [progress] advances from 0 to 1,

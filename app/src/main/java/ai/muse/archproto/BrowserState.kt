@@ -54,6 +54,14 @@ class TabData(
         }
     }
 
+    /** 移動したストックのタブを今のページでピンし直す。移動していなければ何もしない。 */
+    fun repin(): Boolean {
+        if (!hasDriftedFromPinnedUrl()) return false
+        pinnedUrl = url
+        pinnedTitle = title.takeIf { it.isNotBlank() }
+        return true
+    }
+
     /**
      * Moves this tab to unpinned Flow, optionally inside [targetFolderId],
      * clearing registered stock home metadata.
@@ -130,6 +138,12 @@ class FavoriteData(
 
     val displayTitle: String
         get() = currentTitle.ifBlank { name }
+
+    /** 登録したページから移動しているか。 */
+    fun hasDrifted(): Boolean {
+        val home = normalizeComparableUrl(url)
+        return home.isNotEmpty() && !isNewTabUrl(effectiveUrl) && normalizeComparableUrl(effectiveUrl) != home
+    }
 }
 
 /** One visited page (title / url / epoch millis), newest first. */

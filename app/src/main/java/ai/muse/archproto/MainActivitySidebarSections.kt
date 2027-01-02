@@ -332,7 +332,8 @@ internal fun MainActivity.rebuildSpaceHeader() {
     spaceHeaderBox.setPadding(0, 0, 0, 0)
     spaceHeaderBox.setOnClickListener { toggleStockSection() }
     spaceHeaderBox.setOnLongClickListener {
-        showSpaceManageMenu()
+        hapticTick(spaceHeaderBox)
+        showSpacePointMenu(spaceHeaderBox)
         true
     }
     spaceHeaderBox.addView(View(this).apply {

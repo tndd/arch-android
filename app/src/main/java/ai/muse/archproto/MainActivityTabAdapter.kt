@@ -346,12 +346,6 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         isFav = false,
         face = face,
         onArchive = { holder()?.tab?.let { archiveTab(it) } },
-        onRename = {
-            val h = holder() ?: return@buildSwipeRowWrap
-            val t = h.tab ?: return@buildSwipeRowWrap
-            closeSwipeRow(h.face)
-            promptRenameTab(t)
-        },
         onPin = { holder()?.tab?.let { togglePin(it, wrap) } },
         onFav = { holder()?.tab?.let { toggleFavorite(it, wrap) } },
         resolveTab = { holder()?.tab }

@@ -684,4 +684,30 @@ class BrowserStateTest {
         val withoutHistory = serializeBrowserState(parsed, includeHistory = false, includeArchive = false)
         assertEquals(0, withoutHistory.getJSONArray("history").length())
     }
+
+    @Test
+    fun repinMovesStockHomeToCurrentPageOnlyWhenDrifted() {
+        val tab = TabData(1L, "https://example.com/a", "A", pinned = true)
+        assertFalse(tab.repin())
+        tab.url = "https://example.com/b"
+        tab.title = "B"
+        assertTrue(tab.repin())
+        assertEquals("https://example.com/b", tab.pinnedUrl)
+        assertEquals("B", tab.pinnedTitle)
+        assertFalse(tab.hasDriftedFromPinnedUrl())
+    }
+
+    @Test
+    fun repinFavoriteRefusesAnotherTilesPage() {
+        val moved = FavoriteData("A", "https://example.com/a", tabId = 1L)
+        val other = FavoriteData("B", "https://example.org/", tabId = 2L)
+        val state = BrowserState(mutableListOf(SpaceData(10L, "S", 0)), 10L, favorites = mutableListOf(moved, other))
+        assertFalse(state.repinFavorite(moved))
+        moved.currentUrl = "https://example.org/"
+        assertFalse(state.repinFavorite(moved))
+        moved.currentUrl = "https://example.com/next"
+        assertTrue(state.repinFavorite(moved))
+        assertEquals("https://example.com/next", moved.url)
+        assertFalse(moved.hasDrifted())
+    }
 }
