@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# 専用エミュレーターを複数台起動し、画面テストを分担して実行する。
+# 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021]
+# AVD は読み取り専用で起動するので、端末の中身は変わらない。
+# 画面は CI と同じ 320x640。SCREEN=native で AVD 本来の画面にする。
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+COUNT="${1:-3}"
+AVD="${2:-Arch5021}"
+SCREEN="${SCREEN:-ci}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+LOG_DIR="${LOG_DIR:-/tmp/gt-local}"
+[[ "$COUNT" =~ ^[1-8]$ ]] || { echo "台数は 1〜8 で指定してください: $COUNT" >&2; exit 2; }
+
+./gradlew -q assembleDebug assembleDebugAndroidTest
+mkdir -p "$LOG_DIR"
+
+# CI の AVD には画面内のナビゲーションバーが無い。残すと行の横スワイプが戻る操作になり、
+# 一覧も低くなるため、CI で通るテストが落ちる。
+nav_args=()
+if [[ "$SCREEN" == ci ]]; then nav_args=(-prop qemu.hw.mainkeys=1); fi
+
+serials=()
+# 自分で起動したエミュレーターだけを止める。
+cleanup() {
+  local serial
+  for serial in ${serials[@]+"${serials[@]}"}; do
+    adb -s "$serial" emu kill >/dev/null 2>&1 || true
+  done
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+for ((i = 0; i < COUNT; i++)); do
+  port=$((5580 + i * 2))
+  if adb devices | grep -q "^emulator-$port[[:space:]]"; then
+    echo "emulator-$port はすでに使われています。" >&2
+    exit 1
+  fi
+  "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -port "$port" -read-only \
+    -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+    ${nav_args[@]+"${nav_args[@]}"} \
+    >"$LOG_DIR/emulator-$i.log" 2>&1 &
+  serials+=("emulator-$port")
+done
+
+prepare() {
+  local serial="$1" deadline=$((SECONDS + 300))
+  until [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+    ((SECONDS < deadline)) || { echo "$serial が起動しません。" >&2; return 1; }
+    sleep 3
+  done
+  if [[ "$SCREEN" == ci ]]; then
+    adb -s "$serial" shell 'wm size 320x640; wm density 160'
+  fi
+  # CI と同じく、公開サイトへつながらない状態にする。
+  adb -s "$serial" shell 'cmd connectivity airplane-mode enable; svc wifi disable'
+  adb -s "$serial" shell settings put global animator_duration_scale 1.0
+  adb -s "$serial" uninstall ai.muse.archproto.test >/dev/null 2>&1 || true
+  adb -s "$serial" uninstall ai.muse.archproto >/dev/null 2>&1 || true
+  adb -s "$serial" install -t app/build/outputs/apk/debug/app-debug.apk >/dev/null
+  adb -s "$serial" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
+  # 起動直後は System UI が固まりやすいので、少し落ち着くのを待つ。
+  sleep 30
+}
+
+run_shard() {
+  local index="$1" serial="${serials[$1]}"
+  prepare "$serial" || return 1
+  ANDROID_SERIAL="$serial" bash scripts/run-gesture-tests.sh "$LOG_DIR/shard-$index" "$index" "$COUNT"
+}
+
+start=$SECONDS
+workers=()
+for ((i = 0; i < COUNT; i++)); do
+  run_shard "$i" >"$LOG_DIR/shard-$i.log" 2>&1 &
+  workers+=($!)
+done
+
+status=0
+for ((i = 0; i < COUNT; i++)); do
+  if wait "${workers[i]}"; then
+    echo "分担 $((i + 1))/$COUNT: 成功"
+  else
+    status=1
+    echo "分担 $((i + 1))/$COUNT: 失敗($LOG_DIR/shard-$i.log)"
+    grep -E '^(ERROR|GESTURE TESTS FAILED|--- )' "$LOG_DIR/shard-$i.log" || tail -5 "$LOG_DIR/shard-$i.log"
+  fi
+done
+echo "所要時間: $((SECONDS - start)) 秒(ビルドを除く)"
+exit "$status"
