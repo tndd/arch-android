@@ -96,7 +96,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### CI / テストパイプライン
 
-[.github/workflows/build.yml](.github/workflows/build.yml) により、push / PR ごとに自動実行します。PR では `assemble` だけを動かし、残りは `main` への push と手動実行で動かします。画面テストはマージ前にローカルで `bash scripts/run-local-tests.sh` を実行して確認します。
+[.github/workflows/build.yml](.github/workflows/build.yml) により、push / PR ごとに自動実行します。PR では `assemble` だけを動かし、残りは `main` への push と手動実行で動かします。画面テストは、マージ前にローカルで変更に関係するものを `bash scripts/run-local-tests.sh 1 Arch5021 テスト名の一部...` で確認し、全件はマージ後の CI で確認します。
 
 | ジョブ | 内容 |
 | :--- | :--- |

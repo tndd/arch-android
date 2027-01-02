@@ -3,7 +3,7 @@
 # 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021] [テスト名の一部...]
 # 例: bash scripts/run-local-tests.sh 2 Arch5021 stockDrag FolderDrag
 # テスト名を指定すると一致するものだけを流す。@core は主要な操作の一覧(instrumentation-core.txt)。
-# 開発の途中は @core か関係するテストだけを流し、全件はマージ前に流す。
+# 手元では関係するテストか @core だけを流す。全件はマージ後に CI が流す。
 # AVD は読み取り専用で起動するので、端末の中身は変わらない。
 # 他のプロジェクトや別の worktree のエミュレーターと同時に動く前提で、空いているポートを探し、
 # ログも実行ごとに分ける。自分が起動したもの以外には触らない。

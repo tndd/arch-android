@@ -90,7 +90,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### CI 与测试流水线
 
-[.github/workflows/build.yml](.github/workflows/build.yml) 会在每次 push / PR 时自动执行。PR 只运行 `assemble`，其余任务在推送到 `main` 和手动运行时执行。合并前请在本地运行 `bash scripts/run-local-tests.sh` 验证仪器测试：
+[.github/workflows/build.yml](.github/workflows/build.yml) 会在每次 push / PR 时自动执行。PR 只运行 `assemble`，其余任务在推送到 `main` 和手动运行时执行。合并前请在本地用 `bash scripts/run-local-tests.sh 1 Arch5021 测试名...` 运行与改动相关的仪器测试；全部测试在合并后由 CI 运行：
 
 | 任务 | 说明 |
 | :--- | :--- |
