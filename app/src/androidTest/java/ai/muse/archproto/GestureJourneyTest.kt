@@ -354,7 +354,9 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val activity = launchOfflineSidebarFixture(extraTabs = 30)
         val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
         val grid = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
-        val list = tabRecycler().visibleBounds
+        // UiAutomator の範囲は実際の一覧より下へはみ出すことがあるため、アプリ側の座標を使う。
+        val list = Rect()
+        instrumentation.runOnMainSync { assertTrue(activity.tabRecycler.getGlobalVisibleRect(list)) }
         // 小さい画面ではタブ行が下端の自動スクロール域にしか見えないため、グリッドの分だけ先に送る。
         instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height) }
         instrumentation.waitForIdleSync()
