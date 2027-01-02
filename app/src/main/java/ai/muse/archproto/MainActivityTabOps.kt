@@ -100,7 +100,7 @@ internal fun MainActivity.applyDarkMode() {
     }
 }
 
-internal fun MainActivity.selectFavorite(fav: FavoriteData) {
+internal fun MainActivity.selectFavorite(fav: FavoriteData, settleDelayMs: Long = 0L) {
     val alreadyActive = state.activeFavoriteTabId == fav.tabId
     if (alreadyActive) {
         val home = fav.url
@@ -121,14 +121,13 @@ internal fun MainActivity.selectFavorite(fav: FavoriteData) {
             saveState()
             refreshSidebarDynamic()
         }
-        closeSidebar()
+        settleSelection(settleDelayMs)
         return
     }
     if (!state.selectFavorite(fav)) return
     showFavoriteWebView(fav, quietInitialLoad = false)
     saveState()
-    refreshSidebarDynamic()
-    closeSidebar()
+    settleSelection(settleDelayMs)
     animatePageFade()
 }
 
@@ -151,20 +150,19 @@ internal fun MainActivity.resetStockTabToHome(tab: TabData) {
     refreshSidebarDynamic()
 }
 
-internal fun MainActivity.selectTab(tab: TabData) {
+internal fun MainActivity.selectTab(tab: TabData, settleDelayMs: Long = 0L) {
     val alreadyActive = state.activeFavoriteTabId == -1L && space.activeTab()?.id == tab.id
     if (alreadyActive && tab.pinned) {
         if (tab.hasDriftedFromPinnedUrl()) {
             resetStockTabToHome(tab)
         }
-        closeSidebar()
+        settleSelection(settleDelayMs)
         return
     }
     if (!state.selectTab(space, tab)) return
     showTabWebView(tab, quietInitialLoad = true)
     saveState()
-    refreshSidebarDynamic()
-    closeSidebar()
+    settleSelection(settleDelayMs)
     animatePageFade()
 }
 

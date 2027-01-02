@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 専用エミュレーターを複数台起動し、画面テストを分担して実行する。
-# 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021]
+# 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021] [テスト名の一部...]
+# 例: bash scripts/run-local-tests.sh 2 Arch5021 stockDrag FolderDrag
+# テスト名を指定すると一致するものだけを流す。開発の途中はこれを使い、全件はマージ前に流す。
 # AVD は読み取り専用で起動するので、端末の中身は変わらない。
 # 一覧の高さを CI にそろえた小画面にする。SCREEN=native で AVD 本来の画面にする。
 set -euo pipefail
@@ -8,11 +10,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 COUNT="${1:-3}"
 AVD="${2:-Arch5021}"
+PATTERNS=("${@:3}")
 SCREEN="${SCREEN:-ci}"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 LOG_DIR="${LOG_DIR:-/tmp/gt-local}"
 [[ "$COUNT" =~ ^[1-8]$ ]] || { echo "台数は 1〜8 で指定してください: $COUNT" >&2; exit 2; }
+
+# 指定の誤りはビルドより前に知らせる。テストより多いエミュレーターは起動しない。
+MATCHED="$(uv run --project scripts --locked python scripts/instrumentation.py --count ${PATTERNS[@]+"${PATTERNS[@]}"})"
+if ((COUNT > MATCHED)); then COUNT="$MATCHED"; fi
+echo "対象 $MATCHED 件を $COUNT 台で流します。"
 
 ./gradlew -q assembleDebug assembleDebugAndroidTest
 mkdir -p "$LOG_DIR"
@@ -70,7 +78,7 @@ prepare() {
 run_shard() {
   local index="$1" serial="${serials[$1]}"
   prepare "$serial" || return 1
-  ANDROID_SERIAL="$serial" bash scripts/run-gesture-tests.sh "$LOG_DIR/shard-$index" "$index" "$COUNT"
+  ANDROID_SERIAL="$serial" bash scripts/run-gesture-tests.sh "$LOG_DIR/shard-$index" "$index" "$COUNT" ${PATTERNS[@]+"${PATTERNS[@]}"}
 }
 
 start=$SECONDS

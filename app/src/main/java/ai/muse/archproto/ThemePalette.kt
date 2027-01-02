@@ -240,6 +240,40 @@ internal object ThemePaletteFactory {
         return WHITE
     }
 
+    /** サイトのアイコンで最も目立つ色。白・黒・灰色だけのアイコンは null。 */
+    fun dominantColor(pixels: IntArray): Int? {
+        val weight = FloatArray(12)
+        val sums = Array(12) { FloatArray(3) }
+        var opaque = 0
+        val counts = IntArray(12)
+        for (color in pixels) {
+            if ((color ushr 24) < 128) continue
+            opaque++
+            val r = (color ushr 16) and 0xFF
+            val g = (color ushr 8) and 0xFF
+            val b = color and 0xFF
+            val max = maxOf(r, g, b)
+            val delta = max - minOf(r, g, b)
+            if (max < 60 || delta < max * 0.35f) continue
+            val hue = when (max) {
+                r -> ((g - b).toFloat() / delta + 6f) % 6f
+                g -> (b - r).toFloat() / delta + 2f
+                else -> (r - g).toFloat() / delta + 4f
+            }
+            val bucket = (hue * 2f).toInt().coerceIn(0, 11)
+            val w = delta / 255f
+            weight[bucket] += w
+            counts[bucket]++
+            sums[bucket][0] += r * w
+            sums[bucket][1] += g * w
+            sums[bucket][2] += b * w
+        }
+        val best = weight.indices.maxByOrNull { weight[it] } ?: return null
+        if (weight[best] <= 0f || counts[best] < opaque * 0.05f) return null
+        val (r, g, b) = sums[best].map { (it / weight[best]).roundToInt().coerceIn(0, 255) }
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     /** Subtle brand tint for favorite tiles based on host name (domain-boundary safe). */
     fun favoriteBrandTint(host: String): Int? {
         val h = host.trim().lowercase().removePrefix("www.").trimEnd('.')

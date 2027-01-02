@@ -76,6 +76,15 @@ class ThemePaletteTest {
     }
 
     @Test
+    fun dominantColor_picksTheSaturatedColorAndIgnoresNeutrals() {
+        val red = 0xFFE02020.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val clear = 0x000000FF
+        assertEquals(red, ThemePaletteFactory.dominantColor(intArrayOf(red, red, white, white, clear)))
+        assertEquals(null, ThemePaletteFactory.dominantColor(intArrayOf(white, 0xFF000000.toInt(), 0xFF808080.toInt())))
+    }
+
+    @Test
     fun favoriteBrandTint_recognizesCommonHosts() {
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("m.youtube.com"))
         assertNotNull(ThemePaletteFactory.favoriteBrandTint("mail.google.com"))

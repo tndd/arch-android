@@ -213,6 +213,10 @@ class MainActivity : Activity() {
     internal var activeRowTouchCount = 0
     internal var sidebarRefreshDeferred = false
     internal val dragInProgress: Boolean get() = drag.ghostDragActive
+    /** 波紋を見せてから閉じるための、予約中の処理。 */
+    internal var pendingSettle: Runnable? = null
+    internal var folderReveal: FolderReveal? = null
+    internal var folderAnimator: android.animation.ValueAnimator? = null
     internal val sidebarInteractionBusy: Boolean get() = dragInProgress || activeRowTouchCount > 0
 
     private var startupCheckedInCreate = false
