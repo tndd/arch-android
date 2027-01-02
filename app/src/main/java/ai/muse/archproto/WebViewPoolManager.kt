@@ -404,9 +404,6 @@ internal class WebViewPoolManager(
         } catch (_: Exception) {
         }
         try {
-        } catch (_: Exception) {
-        }
-        try {
             adDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
         }
