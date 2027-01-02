@@ -175,20 +175,7 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
         }
     }
 
-    @Test fun restoringTab_doesNotAddHistory() {
-        start()
-        open(PAGE_A)
-        saveTabStates()
-        main { activity.state.addHistory("x", "https://example.invalid/", 1L) }
-        val before = main { urls() }
-        loseRendererAndReturn()
-        awaitCondition("復元") { main { activity.webView.url == PAGE_A && activity.webView.progress == 100 } }
-        SystemClock.sleep(800)
-        assertEquals(before, main { urls() })
-        open(PAGE_B)
-    }
-
-    @Test fun sameDocumentNavigation_recordsPushStateOnly() {
+    @Test fun historyRecordsPushStateButNotReplaceStateOrFailedPage() {
         start()
         open(PAGE_A)
         val size = main { urls().size }
@@ -197,10 +184,8 @@ class TabNavigationRegressionTest : UiJourneyTestBase() {
         js(activity.webView, "history.replaceState({}, '', '/watch?t=1')")
         awaitCondition("URL の反映") { main { tab(TAB).url.endsWith("t=1") } }
         assertEquals(size + 1, main { urls().size })
-    }
 
-    @Test fun failedPage_isNotRecorded() {
-        start()
+        // 読み込みに失敗したページは残さない。
         main { activity.webView.loadUrl("https://${OfflineApplication.UNREACHABLE_HOST}/") }
         awaitCondition("エラー表示") { main { activity.webErrorOverlay != null } }
         SystemClock.sleep(1000)

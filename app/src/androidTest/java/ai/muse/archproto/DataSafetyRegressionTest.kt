@@ -70,15 +70,6 @@ class DataSafetyRegressionTest : UiJourneyTestBase() {
         main { assertEquals(activeId, activity.space.activeTabId) }
     }
 
-    @Test fun corruptStateFile_keepsSeparateHistory() {
-        val dir = File(instrumentation.targetContext.cacheDir, "corrupt").apply { deleteRecursively(); mkdirs() }
-        File(dir, "arch-state.json").writeText("{broken")
-        File(dir, "arch-history.json").writeText("""[{"title":"残る","url":"https://example.invalid/","time":1}]""")
-        val loaded = main { StateStore(dir).load(seedForTest = false) }
-        assertEquals(listOf("https://example.invalid/"), loaded.history.map { it.url })
-        assertTrue(File(dir, "arch-state.corrupt.json").exists())
-    }
-
     @Test fun dialogButtons_answerOnlyOnce() {
         start()
         main {

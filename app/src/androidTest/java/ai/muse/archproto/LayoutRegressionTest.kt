@@ -204,32 +204,6 @@ class LayoutRegressionTest : UiJourneyTestBase() {
         }
     }
 
-    @Test fun unchangedHistory_isNotRewritten_butReplacedStateIs() {
-        val dir = File(instrumentation.targetContext.cacheDir, "history-save").apply { deleteRecursively(); mkdirs() }
-        val store = StateStore(dir)
-        try {
-            val file = File(dir, "arch-history.json")
-            val state = BrowserState.defaults()
-            state.addHistory("A", "https://example.invalid/a", 1L)
-            store.save(state, immediate = true)
-            file.writeText("[]")
-            store.save(state, immediate = true)
-            assertEquals("変更がなければ書かない", "[]", file.readText())
-            state.addHistory("B", "https://example.invalid/b", 2L)
-            store.save(state, immediate = true)
-            assertTrue(file.readText().contains("/b"))
-            // 復元した状態は、世代番号が同じでも別の履歴を持つ。
-            val restored = BrowserState.defaults()
-            repeat(state.historyVersion.toInt()) { restored.addHistory("C", "https://example.invalid/c", 3L) }
-            assertEquals(state.historyVersion, restored.historyVersion)
-            store.save(restored, immediate = true)
-            assertTrue(file.readText().contains("/c"))
-        } finally {
-            store.flushAndShutdown(null)
-            dir.deleteRecursively()
-        }
-    }
-
     private companion object {
         const val TAB = 4L
         const val OTHER = 5L

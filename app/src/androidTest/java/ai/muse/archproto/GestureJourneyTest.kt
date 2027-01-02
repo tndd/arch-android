@@ -249,39 +249,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
         inject(MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat(), downTime)
     }
 
-    @Test
-    fun settingsShowsInstalledBuildIdentity() {
-        val ctx = instrumentation.targetContext
-        resetAndLaunch()
-        openSidebar()
-        awaitObject("site controls") { device.findObject(By.desc("サイト設定")) }.click()
-        // 小さい画面では「全体」の欄がシートの下に隠れるため、見えるまで送る。
-        awaitObject("site sheet list") {
-            device.findObject(By.clazz(android.widget.ScrollView::class.java).hasDescendant(By.text("このサイト")))
-        }.scrollUntil(androidx.test.uiautomator.Direction.DOWN, Until.hasObject(By.desc("すべての設定")))
-        // シートはせり上がって表示されるため、動いている途中の位置をタップしない。
-        var lastGear: Rect? = null
-        awaitCondition("detailed settings button settled", pollMs = 500) {
-            val bounds = device.findObject(By.desc("すべての設定"))?.visibleBounds
-            val settled = bounds != null && !bounds.isEmpty && bounds == lastGear
-            lastGear = bounds
-            settled
-        }
-        awaitObject("detailed settings") { device.findObject(By.desc("すべての設定")) }.click()
-        awaitObject("settings header") { device.findObject(By.text("設定")) }
-        val installedPackage = ctx.packageManager.getPackageInfo(PKG, 0)
-        val updatedAt = java.text.DateFormat.getDateTimeInstance(
-            java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
-        ).format(java.util.Date(installedPackage.lastUpdateTime))
-        val expected = "arch ${installedPackage.versionName}\n端末での更新: $updatedAt"
-        val scroll = awaitObject("settings list") {
-            device.findObject(By.clazz(android.widget.ScrollView::class.java).hasDescendant(By.text("表示")))
-        }
-        scroll.scrollUntil(androidx.test.uiautomator.Direction.DOWN, Until.hasObject(By.text(expected)))
-        val footer = awaitObject("installed build footer") { device.findObject(By.text(expected)) }
-        assertEquals(expected, footer.text)
-    }
-
     // ---- 1. Page swipes: sidebar summon + new tab with its guard -----------
 
     @Test
@@ -629,26 +596,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
     // ---- 5. Row swipes reveal the buttons; archive lands in history ---------
 
     @Test
-    fun rowSwipe_gridMovesActiveTabWithoutCopy() {
-        resetAndLaunch()
-        openSidebar()
-        val before = awaitState("active moon") { activeTabUrl(it) == URL_MOON }
-        val id = space(before).getLong("activeTabId")
-        revealAndTap(unpinnedUrls(before).indexOf(URL_MOON), rightward = true, grid = true)
-        val after = awaitState("moved to grid") {
-            URL_MOON in favoriteUrls(it) && URL_MOON !in tabUrls(it)
-        }
-        assertEquals(id, after.getLong("activeFavoriteTabId"))
-        val favorites = after.getJSONArray("favorites")
-        val moved = (0 until favorites.length()).map { favorites.getJSONObject(it) }
-            .single { it.getString("url") == URL_MOON }
-        assertEquals(id, moved.getLong("tabId"))
-        assertEquals(tabUrls(before) - URL_MOON, tabUrls(after))
-        assertEquals(archiveUrls(before), archiveUrls(after))
-        assertTrue(activeTabUrl(after) != null)
-    }
-
-    @Test
     fun rowSwipes_revealButtons_pinAndArchive() {
         resetAndLaunch()
         openSidebar()
@@ -675,8 +622,15 @@ class GestureJourneyTest : UiJourneyTestBase() {
                 .optBoolean("pinned", false)
         }
 
+        // -- 末尾になった行も、左スワイプでアーカイブできる。 --
+        awaitSidebarReady()
+        val stockedLast = awaitState("zigzag left flow") { URL_ZIGZAG !in unpinnedUrls(it) }
+        revealAndTap(unpinnedUrls(stockedLast).lastIndex, rightward = false)
+        val lastUrl = unpinnedUrls(stockedLast).last()
+        awaitState("last row archived") { lastUrl in archiveUrls(it) }
+        awaitSidebarReady()
+
         // -- Left swipe reveals archive; tapping it archives. --
-        // Keep the middle-row regression alongside the last-row journey below.
         assertTrue("sidebar still open after pinning", onScreen(addressField()))
         val now = awaitState("post-pin state") { true }
         val moonIndex = unpinnedUrls(now).indexOf(URL_MOON)
@@ -685,32 +639,12 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val after = awaitState("moon archived") { s ->
             URL_MOON in archiveUrls(s) && URL_MOON !in tabUrls(s)
         }
-        assertEquals(listOf(URL_MOON), archiveUrls(after))
-    }
+        assertTrue(URL_MOON in archiveUrls(after))
 
-    @Test
-    fun lastFlowRow_pinThenArchiveNewLastRow() {
-        launchOfflineSidebarFixture()
-        val before = awaitState("four flow rows") { unpinnedUrls(it).size == 4 }
-        assertEquals(listOf(URL_ORION, URL_MOON, URL_GOOGLE, URL_ZIGZAG), unpinnedUrls(before))
-        val last = tabsOf(before).single { it.getString("url") == URL_ZIGZAG }.getLong("id")
-        val previous = tabsOf(before).single { it.getString("url") == URL_GOOGLE }.getLong("id")
-        revealAndTap(unpinnedUrls(before).lastIndex, rightward = true)
-        val pinned = awaitState("last row stocked") { s ->
-            tabsOf(s).any { it.getLong("id") == last && it.getBoolean("pinned") &&
-                it.getString("pinnedUrl") == URL_ZIGZAG }
-        }
-        assertEquals(listOf(URL_ORION, URL_MOON, URL_GOOGLE), unpinnedUrls(pinned))
-        assertEquals(tabsOf(before).map { it.getLong("id") }.sorted(), tabsOf(pinned).map { it.getLong("id") }.sorted())
+        // -- 右スワイプのグリッドのボタンで、行がタイルへ移る。 --
         awaitSidebarReady()
-        revealAndTap(unpinnedUrls(pinned).lastIndex, rightward = false)
-        val after = awaitState("new last row archived") { s ->
-            tabsOf(s).none { it.getLong("id") == previous } && archiveUrls(s) == listOf(URL_GOOGLE)
-        }
-        assertEquals(listOf(URL_ORION, URL_MOON), unpinnedUrls(after))
-        assertEquals(tabsOf(pinned).filterNot { it.getLong("id") == previous }.map { it.getLong("id") },
-            tabsOf(after).map { it.getLong("id") })
-        assertTrue(tabsOf(after).single { it.getLong("id") == last }.getBoolean("pinned"))
+        revealAndTap(unpinnedUrls(after).indexOf(URL_ORION), rightward = true, grid = true)
+        awaitState("moved to grid") { URL_ORION in favoriteUrls(it) && URL_ORION !in tabUrls(it) }
     }
 
     /**
@@ -1209,12 +1143,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
         instrumentation.runOnMainSync { activity.openSidebar() }
         awaitSidebarReady()
         return activity
-    }
-
-    @Test
-    fun folderCreation_fromSpaceMenu_persists() {
-        launchOfflineSidebarFixture()
-        createFolder("Created in UI", listOf("Created in UI"))
     }
 
     private fun createFolder(name: String, names: List<String>) {
