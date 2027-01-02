@@ -101,17 +101,15 @@ internal class TabNavigationClient(
         }
         activity.applyTextZoomForWebView(view, url)
         activity.applyDesktopModeForWebView(view, url)
-        manager.darkBgFilter.onPageStarted(view)
-        manager.applyPageTone(view, url, triggerDarkBgFilter = false)
+        manager.pageTone.onPageStarted(view, url)
         manager.injectScripts(view, url)
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
-        manager.applyPageTone(view, url, triggerDarkBgFilter = false)
+        manager.pageTone.onDocumentCommitted(view, url)
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
-        if (!isNewTabUrl(url)) manager.applyDarkBackgroundFilter(view)
         val backForward = view.copyBackForwardList()
         val index = backForward.currentIndex
         val previousUrl = if (index > 0) backForward.getItemAtIndex(index - 1)?.url else null
@@ -215,7 +213,7 @@ internal class TabNavigationClient(
         if (isNewTabUrl(url)) return
         activity.applyTextZoomForWebView(view, url)
         manager.injectScripts(view, url)
-        manager.applyDarkBackgroundFilter(view)
+        manager.pageTone.onPageFinished(view, url)
         val tab = activity.findTabById(tabId)
         if (tab != null) {
             if (tab.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {

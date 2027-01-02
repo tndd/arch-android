@@ -55,9 +55,10 @@ internal class WebViewPoolManager(
         poolProvider = { poolReadOnlyView },
         pauseAllWebViewsAndTimers = ::pauseAllWebViewsAndTimers
     )
-    internal val darkBgFilter = DarkBackgroundImageController { wv ->
-        ownerOf(wv) != null && !activity.isDestroyed && !activity.isFinishing
-    }
+    internal val pageTone = PageToneController(
+        pageLookForUrl = activity::pageLookForUrl,
+        isWebViewAlive = { wv -> ownerOf(wv) != null && !activity.isDestroyed && !activity.isFinishing }
+    )
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -139,30 +140,9 @@ internal class WebViewPoolManager(
 
     /** 全体・サイト別のページの明暗をプール内の全 WebView へ反映する。 */
     fun applyPageTones() {
-        for ((id, wv) in poolReadOnlyView) {
-            val url = wv.url?.takeIf { it.isNotBlank() }
-                ?: activity.findTabById(id)?.url
-                ?: activity.state.findFavoriteByTabId(id)?.effectiveUrl
-            applyPageTone(wv, url)
+        pageTone.applyAll(poolReadOnlyView) { id ->
+            activity.findTabById(id)?.url ?: activity.state.findFavoriteByTabId(id)?.effectiveUrl
         }
-    }
-
-    fun applyPageTone(wv: WebView, url: String?, triggerDarkBgFilter: Boolean = true) {
-        val arch = wv as? ArchWebView ?: return
-        val prevDarkens = arch.pageLook?.darkens == true
-        val next = activity.pageLookForUrl(url)
-        arch.applyPageLook(next)
-        if (!next.darkens && prevDarkens) {
-            darkBgFilter.clear(wv)
-        } else if (triggerDarkBgFilter && next.darkens && !prevDarkens &&
-            !wv.url.isNullOrBlank() && !isNewTabUrl(wv.url)
-        ) {
-            darkBgFilter.scheduleApply(wv, withFollowUp = false)
-        }
-    }
-
-    internal fun applyDarkBackgroundFilter(wv: WebView) {
-        darkBgFilter.scheduleApply(wv, withFollowUp = true)
     }
 
     /**
@@ -278,7 +258,7 @@ internal class WebViewPoolManager(
             if (activity.state.isDesktopModeForUrl(initialUrl)) {
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
-            applyPageLook(activity.pageLookForUrl(initialUrl))
+            pageTone.applyInitial(this, initialUrl)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(
                     settings,
@@ -416,7 +396,7 @@ internal class WebViewPoolManager(
             activity.navGestureController.clearTab(tabId)
         }
         pipMedia.onWebViewDisposed(tabId, wv)
-        darkBgFilter.onWebViewDisposed(wv)
+        pageTone.onWebViewDisposed(wv)
         try {
             mediaDocStartScripts.remove(tabId)?.remove()
         } catch (_: Exception) {
@@ -510,7 +490,7 @@ internal class WebViewPoolManager(
 
     fun destroyAll() {
         pipMedia.onDestroyAll()
-        darkBgFilter.shutdown()
+        pageTone.shutdown()
         for (handler in mediaDocStartScripts.values) {
             try { handler.remove() } catch (_: Exception) {}
         }
@@ -567,11 +547,7 @@ internal class WebViewPoolManager(
         }
         activity.showTabProgress(ownerOf(target)?.let(loadProgress::get))
         activity.probeWebSystemBarColors(target)
-        if ((target as? ArchWebView)?.pageLook?.darkens == true &&
-            !target.url.isNullOrBlank() && !isNewTabUrl(target.url)
-        ) {
-            darkBgFilter.scheduleApply(target, withFollowUp = false)
-        }
+        pageTone.onTabShown(target)
     }
 
     /**
