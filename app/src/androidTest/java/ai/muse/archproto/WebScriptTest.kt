@@ -96,6 +96,36 @@ class WebScriptTest {
     }
 
     @Test
+    fun shortsSequence_dropsOnlyAdEntries() {
+        page("""
+            <script>
+              // 通信はせず、ショートの次の動画一覧と同じ形の応答を返す。
+              const entry=(id,extra)=>({command:{reelWatchEndpoint:Object.assign({videoId:id},extra)}});
+              window.sequence=JSON.stringify({entries:[
+                entry('first'),
+                entry('ad',{adClientParams:{isAd:true}}),
+                entry('notAd',{adClientParams:{isAd:false}}),
+                entry('last')
+              ]});
+              window.fetch=()=>Promise.resolve(
+                new Response(sequence,{headers:{'content-type':'application/json'}}));
+              window.ids=list=>list.map(e=>e.command.reelWatchEndpoint.videoId).join();
+            </script>
+        """)
+        js(AdBlocker.youtubeAdBlockScript)
+        js("""
+            fetch(new Request('https://m.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false'))
+              .then(r=>r.json()).then(d=>window.fetched=ids(d.entries));
+        """)
+        await("window.fetched==='first,notAd,last'")
+        // 別の応答に包まれて届く場合は JSON.parse の側で取り除く。
+        assertEquals(
+            "\"first,notAd,last\"",
+            js("ids(JSON.parse('{\"reelWatchSequenceResponse\":'+sequence+'}').reelWatchSequenceResponse.entries)")
+        )
+    }
+
+    @Test
     fun mediaEvents_drivePlaybackReportsAndPipLayout() {
         page("""
             <main><video id="clip" muted playsinline width="160"></video><aside id="caption">Caption</aside></main>
