@@ -1,8 +1,6 @@
 package ai.muse.archproto
 
 import android.annotation.SuppressLint
-import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -14,12 +12,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
-import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.util.Collections
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ForkJoinPool
 
@@ -43,9 +38,7 @@ internal class WebViewPoolManager(
     private val suppressHistoryTabs = mutableSetOf<Long>()
     /** 読み込み中のタブと進捗（0〜99）。読み込み中でないタブは持たない。 */
     private val loadProgress = mutableMapOf<Long, Int>()
-    private val mediaDocStartScripts = mutableMapOf<Long, ScriptHandler>()
-    private val adDocStartScripts = mutableMapOf<Long, ScriptHandler>()
-    private val mediaBridgeTokens = mutableMapOf<Long, String>()
+    private val scripts = DocumentScriptRegistry()
     private val renderCrashTracker = mutableMapOf<Long, Pair<Long, Int>>()
     private val tabStateStore = TabWebStateStore(activity.filesDir)
     internal val allowedHttpHosts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
@@ -55,9 +48,10 @@ internal class WebViewPoolManager(
         poolProvider = { poolReadOnlyView },
         pauseAllWebViewsAndTimers = ::pauseAllWebViewsAndTimers
     )
-    internal val darkBgFilter = DarkBackgroundImageController { wv ->
-        ownerOf(wv) != null && !activity.isDestroyed && !activity.isFinishing
-    }
+    internal val pageTone = PageToneController(
+        pageLookForUrl = activity::pageLookForUrl,
+        isWebViewAlive = { wv -> ownerOf(wv) != null && !activity.isDestroyed && !activity.isFinishing }
+    )
 
     private inner class DownloadJsBridge {
         @JavascriptInterface
@@ -89,7 +83,7 @@ internal class WebViewPoolManager(
     fun applyBackgroundPlaybackSetting(enabled: Boolean) {
         for ((id, wv) in pool) {
             wv.settings.mediaPlaybackRequiresUserGesture = !enabled
-            syncDocumentStartMediaScript(id, wv, enabled)
+            scripts.syncMediaScript(id, wv, enabled)
         }
         if (!enabled) {
             pipMedia.stopBackgroundMedia()
@@ -98,71 +92,18 @@ internal class WebViewPoolManager(
         }
     }
 
-    private fun syncDocumentStartMediaScript(tabId: Long, wv: WebView, enabled: Boolean) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        if (enabled) {
-            if (!mediaDocStartScripts.containsKey(tabId)) {
-                val token = mediaBridgeTokens.getOrPut(tabId) { UUID.randomUUID().toString() }
-                try {
-                    mediaDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
-                        wv,
-                        MediaBridge.buildScript(token),
-                        setOf("*")
-                    )
-                } catch (_: Exception) {
-                }
-            }
-        } else {
-            mediaDocStartScripts.remove(tabId)?.remove()
-        }
-    }
-
-    private fun syncDocumentStartAdScript(tabId: Long, wv: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        adDocStartScripts.remove(tabId)?.remove()
-        if (!activity.isStateInitialized() || !activity.state.adBlock) return
-        try {
-            adDocStartScripts[tabId] = WebViewCompat.addDocumentStartJavaScript(
-                wv,
-                AdBlocker.documentStartScript,
-                setOf("*")
-            )
-        } catch (_: Exception) {
-        }
-    }
-
     fun applyAdBlockSetting() {
+        val enabled = activity.isStateInitialized() && activity.state.adBlock
         for ((id, wv) in poolReadOnlyView) {
-            syncDocumentStartAdScript(id, wv)
+            scripts.syncAdScript(id, wv, enabled)
         }
     }
 
     /** 全体・サイト別のページの明暗をプール内の全 WebView へ反映する。 */
     fun applyPageTones() {
-        for ((id, wv) in poolReadOnlyView) {
-            val url = wv.url?.takeIf { it.isNotBlank() }
-                ?: activity.findTabById(id)?.url
-                ?: activity.state.findFavoriteByTabId(id)?.effectiveUrl
-            applyPageTone(wv, url)
+        pageTone.applyAll(poolReadOnlyView) { id ->
+            activity.findTabById(id)?.url ?: activity.state.findFavoriteByTabId(id)?.effectiveUrl
         }
-    }
-
-    fun applyPageTone(wv: WebView, url: String?, triggerDarkBgFilter: Boolean = true) {
-        val arch = wv as? ArchWebView ?: return
-        val prevDarkens = arch.pageLook?.darkens == true
-        val next = activity.pageLookForUrl(url)
-        arch.applyPageLook(next)
-        if (!next.darkens && prevDarkens) {
-            darkBgFilter.clear(wv)
-        } else if (triggerDarkBgFilter && next.darkens && !prevDarkens &&
-            !wv.url.isNullOrBlank() && !isNewTabUrl(wv.url)
-        ) {
-            darkBgFilter.scheduleApply(wv, withFollowUp = false)
-        }
-    }
-
-    internal fun applyDarkBackgroundFilter(wv: WebView) {
-        darkBgFilter.scheduleApply(wv, withFollowUp = true)
     }
 
     /**
@@ -249,7 +190,7 @@ internal class WebViewPoolManager(
     @SuppressLint("SetJavaScriptEnabled", "WrongConstant")
     fun acquire(tabId: Long): WebView {
         pool[tabId]?.let { return it }
-        val bridgeToken = mediaBridgeTokens.getOrPut(tabId) { UUID.randomUUID().toString() }
+        val bridgeToken = scripts.tokenFor(tabId)
         val wv = ArchWebView(
             context = PageToneContext(activity),
             isActivityStopped = { pipMedia.lifecycle.isStopped },
@@ -278,21 +219,19 @@ internal class WebViewPoolManager(
             if (activity.state.isDesktopModeForUrl(initialUrl)) {
                 settings.userAgentString = DESKTOP_USER_AGENT
             }
-            applyPageLook(activity.pageLookForUrl(initialUrl))
+            pageTone.applyInitial(this, initialUrl)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                 WebSettingsCompat.setWebAuthenticationSupport(
                     settings,
                     WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
                 )
             }
-            syncDocumentStartMediaScript(tabId, this, activity.state.backgroundPlayback)
-            syncDocumentStartAdScript(tabId, this)
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                try {
-                    WebViewCompat.addDocumentStartJavaScript(this, PageSwipeClaim.SCRIPT, setOf("*"))
-                } catch (_: Exception) {
-                }
-            }
+            scripts.registerInitial(
+                tabId = tabId,
+                wv = this,
+                backgroundPlayback = activity.state.backgroundPlayback,
+                adBlock = activity.isStateInitialized() && activity.state.adBlock
+            )
             setDownloadListener { url, ua, cd, mime, _ ->
                 handleDownload(this, ownerOf(this) ?: tabId, url, ua, cd, mime)
             }
@@ -393,18 +332,13 @@ internal class WebViewPoolManager(
     }
 
     internal fun injectScripts(view: WebView, url: String) {
-        if (activity.state.adBlock) {
-            val host = Uri.parse(url).host
-            if (AdBlocker.isYouTubeHost(host)) view.evaluateJavascript(AdBlocker.youtubeAdBlockScript, null)
-            if (AdBlocker.isGoogleHost(host)) view.evaluateJavascript(AdBlocker.googleSearchAdHideScript, null)
-        }
-        // 読み込み開始時の注入に対応しない WebView 向け。二重には登録されない。
-        view.evaluateJavascript(PageSwipeClaim.SCRIPT, null)
-        if (activity.state.backgroundPlayback) {
-            val tabId = ownerOf(view)
-            val token = tabId?.let { mediaBridgeTokens[it] } ?: ""
-            view.evaluateJavascript(MediaBridge.buildScript(token), null)
-        }
+        scripts.injectOnNavigation(
+            tabId = ownerOf(view),
+            wv = view,
+            url = url,
+            adBlock = activity.state.adBlock,
+            backgroundPlayback = activity.state.backgroundPlayback
+        )
     }
 
     /**
@@ -416,16 +350,8 @@ internal class WebViewPoolManager(
             activity.navGestureController.clearTab(tabId)
         }
         pipMedia.onWebViewDisposed(tabId, wv)
-        darkBgFilter.onWebViewDisposed(wv)
-        try {
-            mediaDocStartScripts.remove(tabId)?.remove()
-        } catch (_: Exception) {
-        }
-        try {
-            adDocStartScripts.remove(tabId)?.remove()
-        } catch (_: Exception) {
-        }
-        mediaBridgeTokens.remove(tabId)
+        pageTone.onWebViewDisposed(wv)
+        scripts.clearTab(tabId)
         suppressHistoryTabs.remove(tabId)
         loadProgress.remove(tabId)
         container.removeView(wv)
@@ -480,9 +406,7 @@ internal class WebViewPoolManager(
             if (activity.uiReady) {
                 activity.navGestureController.clearTab(tabId)
             }
-            try { mediaDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
-            try { adDocStartScripts.remove(tabId)?.remove() } catch (_: Exception) {}
-            mediaBridgeTokens.remove(tabId)
+            scripts.clearTab(tabId)
             suppressHistoryTabs.remove(tabId)
             loadProgress.remove(tabId)
             if (pipMedia.activeMediaTabId == tabId) {
@@ -510,15 +434,8 @@ internal class WebViewPoolManager(
 
     fun destroyAll() {
         pipMedia.onDestroyAll()
-        darkBgFilter.shutdown()
-        for (handler in mediaDocStartScripts.values) {
-            try { handler.remove() } catch (_: Exception) {}
-        }
-        mediaDocStartScripts.clear()
-        for (handler in adDocStartScripts.values) {
-            try { handler.remove() } catch (_: Exception) {}
-        }
-        adDocStartScripts.clear()
+        pageTone.shutdown()
+        scripts.clearAll()
         for (wv in pool.values) {
             (wv as? ArchWebView)?.cancelPipRestore()
             container.removeView(wv)
@@ -527,7 +444,6 @@ internal class WebViewPoolManager(
         }
         pool.clear()
         poolReadOnlyView.clear()
-        mediaBridgeTokens.clear()
         renderCrashTracker.clear()
         suppressHistoryTabs.clear()
         loadProgress.clear()
@@ -567,11 +483,7 @@ internal class WebViewPoolManager(
         }
         activity.showTabProgress(ownerOf(target)?.let(loadProgress::get))
         activity.probeWebSystemBarColors(target)
-        if ((target as? ArchWebView)?.pageLook?.darkens == true &&
-            !target.url.isNullOrBlank() && !isNewTabUrl(target.url)
-        ) {
-            darkBgFilter.scheduleApply(target, withFollowUp = false)
-        }
+        pageTone.onTabShown(target)
     }
 
     /**
