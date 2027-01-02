@@ -48,7 +48,7 @@
 - **通行密钥（WebAuthn）支持**
   - 通过 `androidx.webkit` 与 Android Credential Manager 支持 WebView 内的通行密钥认证
 - **广告拦截与深色模式**
-  - 内置规则列表广告拦截（包括 Google 搜索的赞助广告），以及应用自带的网页深色模式（反转页面颜色），两者均可按网站切换
+  - 内置规则列表广告拦截（包括 Google 搜索的赞助广告），以及网页明暗切换（浅色会降低过亮的白色，深色使用 Android 标准深色化，也可跟随设备），可全局或按网站设置
 - **自适应图标（Adaptive Icon）**
   - 延续 macOS 版 Arch 的图标设计，并适配 Android 各启动器遮罩形状（圆形、圆角矩形等）
 
@@ -114,7 +114,7 @@ app/src/main/
 │   ├── BrowserState*.kt / StateStore.kt      # 标签页、空间、收藏夹与历史的状态和保存
 │   ├── CommandSearch.kt                      # 命令栏搜索与建议引擎
 │   ├── WebViewPoolManager.kt / Tab*Client.kt # WebView 管理与页面回调
-│   ├── AdBlocker.kt / WebDarkModeEngine.kt   # 广告拦截与网页深色化
+│   ├── AdBlocker.kt / PageTone.kt   # 广告拦截与网页明暗
 │   ├── Media*.kt / PipMediaController.kt     # 音视频后台播放与画中画
 │   └── FaviconCache.kt                       # 站点图标获取与缓存
 └── res/

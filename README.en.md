@@ -48,7 +48,7 @@ Swipe from the left edge to summon the sidebar and manage **Spaces, Favorites, S
 - **Passkey (WebAuthn) Support**
   - Supports WebAuthn / passkeys inside WebView via `androidx.webkit` and Android Credential Manager
 - **Ad Blocking & Dark Mode**
-  - Built-in filter list ad blocking (including sponsored results on Google Search) and the app's own web dark mode, which inverts page colors; both can be switched per site
+  - Built-in filter list ad blocking (including sponsored results on Google Search) and page tone switching (light dims bright whites, dark uses Android's standard darkening, or follow the device), set globally or per site
 - **Adaptive Icon**
   - Shares the Arch for macOS visual identity, adapted for Android launcher masks (circle, squircle, rounded square, etc.)
 
@@ -114,7 +114,7 @@ app/src/main/
 │   ├── BrowserState*.kt / StateStore.kt      # Tab, Space, Favorite, and history state and persistence
 │   ├── CommandSearch.kt                      # Command bar search and suggestion engine
 │   ├── WebViewPoolManager.kt / Tab*Client.kt # WebView management and page callbacks
-│   ├── AdBlocker.kt / WebDarkModeEngine.kt   # Ad blocking and web page darkening
+│   ├── AdBlocker.kt / PageTone.kt   # Ad blocking and page tone
 │   ├── Media*.kt / PipMediaController.kt     # Background media playback and picture-in-picture
 │   └── FaviconCache.kt                       # Favicon fetching and caching
 └── res/
