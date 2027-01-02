@@ -57,6 +57,7 @@ internal class StateStore(
             o.put("title", h.title)
             o.put("url", h.url)
             o.put("time", h.time)
+            if (h.spaceId > 0L) o.put("spaceId", h.spaceId)
             arr.put(o)
         }
         return arr.toString()
@@ -167,7 +168,8 @@ internal class StateStore(
                 loaded += HistoryEntry(
                     o.optString("title", ""),
                     url,
-                    o.optLong("time", 0L)
+                    o.optLong("time", 0L),
+                    o.optLong("spaceId", 0L)
                 )
             }
             if (loaded.isNotEmpty() || arr.length() == 0) {

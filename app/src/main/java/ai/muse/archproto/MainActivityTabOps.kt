@@ -230,7 +230,7 @@ internal fun MainActivity.archiveTab(tab: TabData) {
     val sp = space
     val ts = System.currentTimeMillis()
     val result = removeTab(tab) ?: return
-    state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts)
+    state.addArchive(tab.title.ifBlank { tab.url }, tab.url, ts, sp.id)
     saveState()
     showUndoSnackbar("「${tab.displayTitle}」をアーカイブしました") {
         if (sp !in state.spaces) return@showUndoSnackbar

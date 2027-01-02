@@ -178,27 +178,29 @@ internal fun MainActivity.showLinkContextMenu(
 ) {
     hapticTick(webView)
     val display = Uri.parse(url).host?.ifBlank { null } ?: url
-    val actions = mutableListOf<Pair<String, () -> Unit>>()
+    val actions = mutableListOf<Triple<String, MenuIcon, () -> Unit>>()
     if (url.startsWith("http://") || url.startsWith("https://")) {
-        actions += "新しいタブで開く" to { addTabWithUrl(url, display) }
+        actions += Triple("新しいタブで開く", MenuIcon.NEW_TAB) { addTabWithUrl(url, display) }
         val folder = state.folderOfTab(sourceTabId)
         if (folder != null) {
-            actions += "フォルダで開く" to { addTabWithUrl(url, display, folder.id) }
+            actions += Triple("フォルダで開く", MenuIcon.FOLDER) { addTabWithUrl(url, display, folder.id) }
         }
-        actions += "バックグラウンドで開く" to { addBackgroundTabWithUrl(url, display) }
+        actions += Triple("バックグラウンドで開く", MenuIcon.BACKGROUND_TAB) { addBackgroundTabWithUrl(url, display) }
         if (folder != null) {
-            actions += "バックグラウンドでフォルダで開く" to { addBackgroundTabWithUrl(url, display, folder.id) }
+            actions += Triple("バックグラウンドでフォルダで開く", MenuIcon.BACKGROUND_FOLDER) {
+                addBackgroundTabWithUrl(url, display, folder.id)
+            }
         }
     }
     val dlImage = imageUrl ?: if (isImage) url else null
     if (!dlImage.isNullOrBlank()) {
-        actions += "画像を保存" to {
+        actions += Triple("画像を保存", MenuIcon.SAVE_IMAGE) {
             val ua = if (isWebViewInitialized()) webView.settings.userAgentString else ""
             downloads.startDownload(dlImage, ua, "", "image/*")
         }
     }
-    actions += "URL をコピー" to { copyTextToClipboard("URL", url) }
-    showDarkMenuDialog(display, actions.map { it.first }) { which ->
-        actions[which].second()
+    actions += Triple("URL をコピー", MenuIcon.COPY) { copyTextToClipboard("URL", url) }
+    showDarkMenuDialog(display, actions.map { it.first }, actions.map { it.second }) { which ->
+        actions[which].third()
     }
 }

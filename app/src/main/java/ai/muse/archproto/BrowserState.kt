@@ -136,14 +136,17 @@ class FavoriteData(
 class HistoryEntry(
     var title: String,
     var url: String,
-    var time: Long
+    var time: Long,
+    /** 閲覧したスペース。記録を始める前の履歴は 0(不明)。 */
+    var spaceId: Long = 0L
 )
 
 /** One archived tab: closed, but kept so it can be reopened as a tab. */
 class ArchiveEntry(
     var title: String,
     var url: String,
-    var time: Long
+    var time: Long,
+    var spaceId: Long = 0L
 )
 
 class SpaceData(
@@ -538,13 +541,15 @@ class BrowserState(
     }
 
     /** Newest first; a reload of the newest entry just refreshes it. */
-    fun addHistory(title: String, url: String, time: Long) {
+    fun addHistory(title: String, url: String, time: Long, spaceId: Long = currentSpaceId) {
         val last = history.firstOrNull()
-        if (last != null && last.url == url) {
+        // 別のスペースで開き直した分は、別の訪問として残す。
+        if (last != null && last.url == url && (last.spaceId == spaceId || last.spaceId == 0L)) {
             last.title = title
             last.time = time
+            last.spaceId = spaceId
         } else {
-            history.add(0, HistoryEntry(title, url, time))
+            history.add(0, HistoryEntry(title, url, time, spaceId))
         }
         while (history.size > MAX_HISTORY_ENTRIES) history.removeAt(history.lastIndex)
         markHistoryModified()
@@ -575,8 +580,8 @@ class BrowserState(
     }
 
     /** Newest first, capped; the oldest fall off. */
-    fun addArchive(title: String, url: String, time: Long) {
-        archive.add(0, ArchiveEntry(title, url, time))
+    fun addArchive(title: String, url: String, time: Long, spaceId: Long = currentSpaceId) {
+        archive.add(0, ArchiveEntry(title, url, time, spaceId))
         while (archive.size > 100) archive.removeAt(archive.lastIndex)
     }
 

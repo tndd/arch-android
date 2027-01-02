@@ -7,6 +7,12 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+/** 線の上の点の形。通常の訪問、まとまり、まとまりを開いた中の訪問。 */
+internal enum class RailDot { PLAIN, GROUP, CHILD }
+
+/** 線でつながる隣の点。色の境目と長さを決めるのに使う。 */
+internal data class RailNode(val spaceId: Long, val dot: RailDot)
+
 internal enum class TimelineLineStyle {
     NONE,
     SOLID,
@@ -28,7 +34,8 @@ internal object HistoryTimelineBuilder {
         val url: String,
         val time: Long,
         val isArchive: Boolean,
-        val isArchived: Boolean = isArchive
+        val isArchived: Boolean = isArchive,
+        val spaceId: Long = 0L
     )
 
     /** 保存されている1件の訪問を指す。 */
@@ -55,9 +62,11 @@ internal object HistoryTimelineBuilder {
             val label: String,
             val count: Int,
             val session: Int,
-            val level: Int,
             val dayLevel: Int,
-            val passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE
+            val passThroughLine: TimelineLineStyle = TimelineLineStyle.NONE,
+            /** 日付をまたいで通る線の上下の点。 */
+            val above: RailNode? = null,
+            val below: RailNode? = null
         ) : LibraryItem()
 
         data class TimelineEntry(
@@ -70,18 +79,22 @@ internal object HistoryTimelineBuilder {
             val isArchive: Boolean,
             val isArchived: Boolean = isArchive,
             val session: Int,
-            val level: Int,
+            val spaceId: Long,
             val firstInDay: Boolean,
             val lastInDay: Boolean,
             val topLine: TimelineLineStyle,
             val bottomLine: TimelineLineStyle,
             val query: String,
             val faviconVersion: Int,
-            /** まとまりを開いた中の行。 */
-            val nested: Boolean = false,
+            /** まとまりを開いた中の行なら、そのまとまりの [DomainGroup.itemKey]。 */
+            val groupKey: String? = null,
             /** この行がまとめている訪問。同じ題名が続いた分は1行になる。 */
-            val records: List<RecordKey> = listOf(RecordKey(url, time))
-        ) : LibraryItem()
+            val records: List<RecordKey> = listOf(RecordKey(url, time)),
+            val above: RailNode? = null,
+            val below: RailNode? = null
+        ) : LibraryItem() {
+            val nested: Boolean get() = groupKey != null
+        }
 
         /** 連続する同じホストの訪問をまとめた行。[url] と題名の並びは新しい順。 */
         data class DomainGroup(
@@ -92,12 +105,14 @@ internal object HistoryTimelineBuilder {
             val timeLabel: String,
             val records: List<RecordKey>,
             val expanded: Boolean,
-            val level: Int,
+            val spaceId: Long,
             val firstInDay: Boolean,
             val lastInDay: Boolean,
             val topLine: TimelineLineStyle,
             val bottomLine: TimelineLineStyle,
-            val faviconVersion: Int
+            val faviconVersion: Int,
+            val above: RailNode? = null,
+            val below: RailNode? = null
         ) : LibraryItem()
 
         data class EmptyState(
@@ -188,15 +203,13 @@ internal object HistoryTimelineBuilder {
         val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.JAPAN)
         data class BucketedRecord(val record: RawRecord, val bucketKey: String, val session: Int)
 
-        // 先に全件から連続区間と日別件数を決め、検索で中間の行が消えても色を保つ。
+        // 先に全件から連続区間と日別件数を決め、検索で中間の行が消えても線と色を保つ。
         var run = 0
         val all = records.mapIndexed { i, rec ->
             if (i > 0 && computeConnectionStyle(records[i - 1].time, "", rec.time, "") != TimelineLineStyle.SOLID) run++
             BucketedRecord(rec, if (rec.time > 0) keyFmt.format(Date(rec.time)) else "older", run)
         }
-        val sizes = all.groupingBy { it.session }.eachCount()
         val days = all.groupingBy { it.bucketKey }.eachCount()
-        val runScale = HistoryScale(sizes.values)
         val dayScale = HistoryScale(days.values)
         val bucketed = all.filter { matches(it.record) }
         val bucketCounts = bucketed.groupingBy { it.bucketKey }.eachCount()
@@ -220,7 +233,7 @@ internal object HistoryTimelineBuilder {
         }
 
         /** [from]..[to] の訪問を1行にする。通常の行は1件、まとまりの中では同じ題名の分。 */
-        fun entry(from: Int, to: Int, top: TimelineLineStyle, nested: Boolean, lastInDay: Boolean) {
+        fun entry(from: Int, to: Int, top: TimelineLineStyle, groupKey: String?, lastInDay: Boolean) {
             val cur = bucketed[from]
             val host = extractHost(cur.record.url)
             items += LibraryItem.TimelineEntry(
@@ -233,14 +246,14 @@ internal object HistoryTimelineBuilder {
                 isArchive = isArchive,
                 isArchived = cur.record.isArchived,
                 session = cur.session,
-                level = runScale.level(sizes.getValue(cur.session)),
-                firstInDay = !nested && bucketed.getOrNull(from - 1)?.bucketKey != cur.bucketKey,
+                spaceId = cur.record.spaceId,
+                firstInDay = groupKey == null && bucketed.getOrNull(from - 1)?.bucketKey != cur.bucketKey,
                 lastInDay = lastInDay,
                 topLine = top,
                 bottomLine = line(bucketed[to], bucketed.getOrNull(to + 1)),
                 query = rawQuery.trim(),
                 faviconVersion = faviconVersionProvider(host),
-                nested = nested,
+                groupKey = groupKey,
                 records = (from..to).map { RecordKey(bucketed[it].record.url, bucketed[it].record.time) }
             )
         }
@@ -266,7 +279,6 @@ internal object HistoryTimelineBuilder {
                         cur.bucketKey.startsWith("$year-") -> dayFmt.format(Date(cur.record.time))
                         else -> otherYearFmt.format(Date(cur.record.time))
                     },
-                    level = runScale.level(sizes.getValue(cur.session)),
                     dayLevel = dayScale.level(days.getValue(cur.bucketKey)),
                     count = bucketCounts[cur.bucketKey] ?: 1,
                     session = cur.session,
@@ -275,11 +287,12 @@ internal object HistoryTimelineBuilder {
             }
 
             val end = if (!grouping) i else runEnd(i, bucketed.lastIndex) {
-                bucketed[it].bucketKey == cur.bucketKey && groupHost(bucketed[it].record) == groupHost(cur.record)
+                bucketed[it].bucketKey == cur.bucketKey && bucketed[it].record.spaceId == cur.record.spaceId &&
+                    groupHost(bucketed[it].record) == groupHost(cur.record)
             }
             val lastInDay = bucketed.getOrNull(end + 1)?.bucketKey != cur.bucketKey
             if (end == i) {
-                entry(i, i, topLine, nested = false, lastInDay = lastInDay)
+                entry(i, i, topLine, groupKey = null, lastInDay = lastInDay)
             } else {
                 val run = bucketed.subList(i, end + 1)
                 val oldest = run.last().record
@@ -297,7 +310,7 @@ internal object HistoryTimelineBuilder {
                     timeLabel = if (first == newest) newest else "$first–$newest",
                     records = run.map { RecordKey(it.record.url, it.record.time) },
                     expanded = expanded,
-                    level = runScale.level(sizes.getValue(cur.session)),
+                    spaceId = cur.record.spaceId,
                     firstInDay = prev?.bucketKey != cur.bucketKey,
                     lastInDay = lastInDay && !expanded,
                     topLine = topLine,
@@ -315,7 +328,7 @@ internal object HistoryTimelineBuilder {
                                 titleOf(bucketed[it].record) == titleOf(bucketed[from].record)
                         }
                         val top = if (from == i) TimelineLineStyle.SOLID else line(bucketed[from - 1], bucketed[from])
-                        entry(from, to, top, nested = true, lastInDay = to == end && lastInDay)
+                        entry(from, to, top, groupKey = key, lastInDay = to == end && lastInDay)
                         from = to + 1
                     }
                 }
@@ -323,7 +336,25 @@ internal object HistoryTimelineBuilder {
             i = end + 1
         }
 
-        return items
+        return linkRailNodes(items)
+    }
+
+    /** 隣り合う行に、線でつながる相手の点を持たせる。日付の見出しを挟む時は見出しが受け持つ。 */
+    private fun linkRailNodes(items: List<LibraryItem>): List<LibraryItem> {
+        fun node(index: Int): RailNode? = when (val item = items.getOrNull(index)) {
+            is LibraryItem.TimelineEntry ->
+                RailNode(item.spaceId, if (item.nested) RailDot.CHILD else RailDot.PLAIN)
+            is LibraryItem.DomainGroup -> RailNode(item.spaceId, RailDot.GROUP)
+            else -> null
+        }
+        return items.mapIndexed { i, item ->
+            when (item) {
+                is LibraryItem.TimelineEntry -> item.copy(above = node(i - 1), below = node(i + 1))
+                is LibraryItem.DomainGroup -> item.copy(above = node(i - 1), below = node(i + 1))
+                is LibraryItem.DateHeader -> item.copy(above = node(i - 1), below = node(i + 1))
+                else -> item
+            }
+        }
     }
 
     private fun buildFrequentSiteCards(

@@ -38,9 +38,7 @@ class HistoryColorsTest {
             }
             val records = visits(today, now) + visits(10, now - 86_400_000L)
             val items = HistoryTimelineBuilder.build(records, false, "", now, { 0 })
-            val runs = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
             val days = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.DateHeader>()
-            assertEquals(days.map { it.dayLevel }, runs.filter { it.firstInDay }.map { it.level })
             return days.map { it.dayLevel }
         }
         assertEquals(listOf(0, 3), levels(8))
@@ -58,7 +56,7 @@ class HistoryColorsTest {
         val items = HistoryTimelineBuilder.build(visits + earlier, false, "match", now, { 0 })
         val entries = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.TimelineEntry>()
         val dates = items.filterIsInstance<HistoryTimelineBuilder.LibraryItem.DateHeader>()
-        assertEquals(listOf(3, 3), entries.map { it.level })
+        assertEquals(1, entries.map { it.session }.distinct().size)
         assertEquals(listOf(0, 3), dates.map { it.dayLevel })
         assertEquals("12/29  火曜日", dates.first().label)
         assertEquals(TimelineLineStyle.SOLID, dates.last().passThroughLine)

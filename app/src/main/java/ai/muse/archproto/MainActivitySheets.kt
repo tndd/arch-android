@@ -1,5 +1,9 @@
 package ai.muse.archproto
 
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -243,7 +247,12 @@ internal fun MainActivity.showDarkDialog(
     }
 }
 
-internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>, onSelect: (Int) -> Unit) {
+internal fun MainActivity.showDarkMenuDialog(
+    title: String,
+    items: List<String>,
+    icons: List<MenuIcon> = emptyList(),
+    onSelect: (Int) -> Unit
+) {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     box.addView(TextView(this).apply {
         text = title
@@ -273,9 +282,15 @@ internal fun MainActivity.showDarkMenuDialog(title: String, items: List<String>,
         group.addView(TextView(this).apply {
             text = label
             textSize = TextSize.ITEM
-            setTextColor(if (isDanger) themePalette.dangerText else textMain)
+            val color = if (isDanger) themePalette.dangerText else textMain
+            setTextColor(color)
             background = rippleBorderless(12)
             setPadding(dp(16), dp(14), dp(16), dp(14))
+            icons.getOrNull(idx)?.let { icon ->
+                gravity = Gravity.CENTER_VERTICAL
+                compoundDrawablePadding = dp(14)
+                setCompoundDrawablesRelative(menuIconDrawable(icon, color), null, null, null)
+            }
             setOnClickListener {
                 dismissActiveSheet()
                 onSelect(idx)
@@ -299,3 +314,16 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         setPadding(dp(14), dp(11), dp(14), dp(11))
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }
+
+private fun MainActivity.menuIconDrawable(icon: MenuIcon, color: Int): Drawable {
+    val size = dp(22)
+    val view = MenuIconView(this, icon, color)
+    view.measure(
+        View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+    )
+    view.layout(0, 0, size, size)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    view.draw(Canvas(bitmap))
+    return BitmapDrawable(resources, bitmap).apply { setBounds(0, 0, size, size) }
+}
