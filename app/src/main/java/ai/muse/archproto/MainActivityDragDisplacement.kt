@@ -138,7 +138,7 @@ internal fun MainActivity.applyTabDragDisplacements() {
 
             // Header moves only by cumulative shift from folders above it.
             val headerV = block.headerView
-            if (headerV.translationY != blockShift) {
+            if (headerV != null && headerV.translationY != blockShift) {
                 headerV.animate().translationY(blockShift).setDuration(140).start()
             }
 

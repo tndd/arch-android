@@ -472,6 +472,60 @@ class GestureJourneyTest : UiJourneyTestBase() {
         )
     }
 
+    /** 画面内に全体が見えているタブ行を上から返す。 */
+    private fun visibleTabRows(activity: MainActivity): List<Pair<TabData, Rect>> {
+        val rows = mutableListOf<Pair<TabData, Rect>>()
+        instrumentation.runOnMainSync {
+            val list = activity.tabRecycler.flowViewport()
+            for (i in 0 until activity.tabRecycler.childCount) {
+                val child = activity.tabRecycler.getChildAt(i)
+                val tab = (activity.tabRecycler.getChildViewHolder(child) as? TabRowHolder)?.tab ?: continue
+                val rect = screenRect(child)
+                if (list.contains(rect)) rows += tab to rect
+            }
+        }
+        return rows.sortedBy { it.second.top }
+    }
+
+    private fun scrollList(activity: MainActivity, dy: () -> Int) {
+        instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, dy()) }
+        instrumentation.waitForIdleSync()
+        assertTrue("folder header is off screen", device.findObject(By.text("Reading")) == null)
+    }
+
+    private fun folderIdsByTab(state: JSONObject): Map<Long, Long> =
+        tabsOf(state).associate { it.getLong("id") to it.optLong("folderId") }
+
+    @Test
+    fun folderTabReorder_withHeaderOffscreen_keepsTabInFolder() {
+        val activity = launchOfflineSidebarFixture(flowFolder = "Reading", folderTabs = 30)
+        val before = awaitState("folder seeded") { s -> folderIdsByTab(s).values.count { it > 0 } == 31 }
+        scrollList(activity) { activity.favBox.height + rowHPx * 12 }
+        val rows = visibleTabRows(activity)
+        val (dragged, from) = rows[rows.size / 2]
+        val (target, to) = rows[rows.size / 2 - 1]
+        longPressDrag(from.centerX(), from.centerY(), to.centerX(), to.top + to.height() / 4)
+        val after = awaitState("rows swapped") { s ->
+            val ids = tabsOf(s).map { it.getLong("id") }
+            ids.indexOf(dragged.id) < ids.indexOf(target.id)
+        }
+        assertEquals(folderIdsByTab(before), folderIdsByTab(after))
+    }
+
+    @Test
+    fun tabDrag_intoFolder_withHeaderOffscreen_joinsFolder() {
+        val activity = launchOfflineSidebarFixture(flowFolder = "Reading", folderTabs = 30)
+        awaitState("folder seeded") { s -> folderIdsByTab(s).values.count { it > 0 } == 31 }
+        scrollList(activity) { 100_000 }
+        val rows = visibleTabRows(activity)
+        val (dragged, from) = rows.first { it.first.folderId == null }
+        val folderRows = rows.filter { it.first.folderId != null }
+        val (neighbor, to) = folderRows[folderRows.size - 2]
+        val folderId = requireNotNull(neighbor.folderId)
+        longPressDrag(from.centerX(), from.centerY(), to.centerX(), to.centerY())
+        awaitState("tab joined the folder") { folderIdsByTab(it)[dragged.id] == folderId }
+    }
+
     @Test
     fun folderLongPress_withoutMoving_opensMenu() {
         launchOfflineSidebarFixture(flowFolder = "Reading")
@@ -1222,7 +1276,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
     private fun launchOfflineSidebarFixture(
         emptyStock: Boolean = false,
         flowFolder: String? = null,
-        extraTabs: Int = 0
+        extraTabs: Int = 0,
+        folderTabs: Int = 0
     ): MainActivity {
         val context = instrumentation.targetContext
         val seed = BrowserState.seedForTest().apply { startupNewTabMinutes = -1 }
@@ -1246,6 +1301,9 @@ class GestureJourneyTest : UiJourneyTestBase() {
             val folder = FolderData(seed.newId(), flowFolder, pinned = false)
             space.folders += folder
             space.tabs.single { it.url == URL_MOON }.folderId = folder.id
+            repeat(folderTabs) {
+                space.tabs += TabData(seed.newId(), "about:blank", "Child ${it + 1}").apply { folderId = folder.id }
+            }
         }
         repeat(extraTabs) { space.tabs += TabData(seed.newId(), "about:blank", "Extra ${it + 1}") }
         java.io.File(context.filesDir, "arch-state.json").writeText(seed.toJson().toString())

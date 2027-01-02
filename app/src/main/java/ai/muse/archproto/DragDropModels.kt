@@ -28,11 +28,12 @@ internal class DropZone(
 
 internal class FolderBlock(
     val folder: FolderData,
-    val headerView: View,
+    /** 一覧で見出しが画面外にあるときは null。 */
+    val headerView: View?,
     val childViews: List<View>,
     val rect: Rect
 ) {
-    val allViews: List<View> = listOf(headerView) + childViews
+    val allViews: List<View> = listOfNotNull(headerView) + childViews
 }
 
 internal class FolderBarOverlay(
