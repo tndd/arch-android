@@ -142,6 +142,11 @@ class GestureJourneyTest : UiJourneyTestBase() {
         device.findObject(By.desc(MainActivity.ADDRESS_PILL_DESC))
 
     private fun openSidebar() {
+        // 項目を選んだ直後は、波紋を見せてから閉じる。閉じ切る前に開く操作をすると打ち消される。
+        awaitCondition("sidebar closed before reopening") {
+            val bounds = addressField()?.visibleBounds
+            bounds == null || bounds.isEmpty
+        }
         val w = device.displayWidth
         val h = device.displayHeight
         device.swipe((w * 0.15).toInt(), h / 2, (w * 0.65).toInt(), h / 2, 20)

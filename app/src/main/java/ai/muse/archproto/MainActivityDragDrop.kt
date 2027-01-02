@@ -99,7 +99,8 @@ internal fun MainActivity.morphForPoint(rawX: Float, rawY: Float): Float {
 internal fun MainActivity.liftForDrag(view: View) {
     hapticTick(view)
     view.parent?.requestDisallowInterceptTouchEvent(true)
-    view.animate().scaleX(LIFT_SCALE).scaleY(LIFT_SCALE).setDuration(90).start()
+    // 持ち上げた項目に、押した時の傾きは残さない。
+    view.animate().scaleX(LIFT_SCALE).scaleY(LIFT_SCALE).rotationY(0f).setDuration(90).start()
 }
 
 internal fun settleLifted(view: View) {
