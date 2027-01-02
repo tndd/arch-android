@@ -120,6 +120,18 @@ class LayoutRegressionTest : UiJourneyTestBase() {
         }
     }
 
+    @Test fun firstSidebarOpen_doesNotDropRowsFromAbove() {
+        start()
+        main { activity.openSidebar() }
+        // 行の移動アニメーション (250ms) の途中を見る。
+        SystemClock.sleep(60)
+        main {
+            val list = activity.tabRecycler
+            assertFalse(list.itemAnimator?.isRunning == true)
+            assertEquals(List(list.childCount) { 0f }, List(list.childCount) { list.getChildAt(it).translationY })
+        }
+    }
+
     @Test fun spaceSlide_keepsGridAndFooterStill() {
         start()
         main {

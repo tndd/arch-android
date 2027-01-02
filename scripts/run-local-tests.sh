@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 専用エミュレーターを複数台起動し、画面テストを分担して実行する。
-# 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021] [テスト名の一部...]
+# 使い方: bash scripts/run-local-tests.sh [台数=2] [AVD名=Arch5021] [テスト名の一部...]
 # 例: bash scripts/run-local-tests.sh 2 Arch5021 stockDrag FolderDrag
 # テスト名を指定すると一致するものだけを流す。@core は主要な操作の一覧(instrumentation-core.txt)。
 # 開発の途中は @core か関係するテストだけを流し、全件はマージ前に流す。
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-COUNT="${1:-3}"
+COUNT="${1:-2}"
 AVD="${2:-Arch5021}"
 PATTERNS=("${@:3}")
 SCREEN="${SCREEN:-ci}"

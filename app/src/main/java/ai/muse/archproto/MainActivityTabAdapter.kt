@@ -49,8 +49,13 @@ internal sealed class TabListItem {
 internal class TabListAdapter(private val activity: MainActivity) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     var items: MutableList<TabListItem> = mutableListOf()
 
-    fun submit(newItems: MutableList<TabListItem>) {
+    fun submit(newItems: MutableList<TabListItem>, animate: Boolean = true) {
         val oldItems = items
+        if (!animate) {
+            items = newItems
+            notifyDataSetChanged()
+            return
+        }
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldItems.size
             override fun getNewListSize(): Int = newItems.size

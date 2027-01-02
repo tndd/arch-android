@@ -530,6 +530,9 @@ internal fun MainActivity.refreshSidebarDynamic() {
         sidebarDirty = true
         return
     }
+    // 閉じている間に古くなった一覧は、差分の動きを付けずに出す。
+    // 動かすと、開いた瞬間に行が上から降ってくる。
+    val stale = sidebarDirty
     sidebarDirty = false
     openSwipeView = null // rows are rebuilt below; any open swipe row is gone
     // A space with zero tabs must still rebuild the sidebar (empty
@@ -548,7 +551,7 @@ internal fun MainActivity.refreshSidebarDynamic() {
     rebuildFavorites()
     rebuildSpaceHeader()
     rebuildPinned()
-    rebuildTabList()
+    rebuildTabList(animate = !stale)
     rebuildSpaceIndicators()
 }
 
