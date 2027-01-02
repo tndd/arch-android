@@ -89,12 +89,21 @@ internal class SidebarList(
     private var pointerY = 0f
     private var scrolling = false
     private var lastFrame = 0L
+    // 端の近くで持ち上げただけではスクロールしない。端の帯の外を通るか、端へ向かって動かすと有効になる。
+    private var topArmed = false
+    private var bottomArmed = false
+    private var highestY = 0f
+    private var lowestY = 0f
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (ownsDrag) finishScrollDrag(null)
             downX = event.rawX
             downY = event.rawY
+            topArmed = false
+            bottomArmed = false
+            highestY = downY
+            lowestY = downY
         }
         if (!ownsDrag) {
             val handled = super.dispatchTouchEvent(event)
@@ -146,9 +155,16 @@ internal class SidebarList(
 
     private fun edgeSpeed(): Float {
         val bounds = screenRect(this)
-        if (!bounds.contains(pointerX.toInt(), pointerY.toInt())) return 0f
+        if (pointerX.toInt() !in bounds.left until bounds.right) return 0f
         val edge = minOf(activity.dpF(56), height / 3f)
-        val distance = pointerY - pointerY.coerceIn(bounds.top + edge, bounds.bottom - edge)
+        highestY = minOf(highestY, pointerY)
+        lowestY = maxOf(lowestY, pointerY)
+        val towardEdge = activity.dpF(12)
+        if (pointerY > bounds.top + edge || lowestY - pointerY >= towardEdge) topArmed = true
+        if (pointerY < bounds.bottom - edge || pointerY - highestY >= towardEdge) bottomArmed = true
+        // 指が一覧の上下へはみ出しても、端にあるときと同じ最大の速さで送り続ける。
+        val distance = (pointerY - pointerY.coerceIn(bounds.top + edge, bounds.bottom - edge)).coerceIn(-edge, edge)
+        if (distance < 0 && !topArmed || distance > 0 && !bottomArmed) return 0f
         if (distance == 0f || !canScrollVertically(if (distance < 0) -1 else 1)) return 0f
         return activity.dpF(1100) * distance / edge
     }

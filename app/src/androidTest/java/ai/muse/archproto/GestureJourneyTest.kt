@@ -396,6 +396,49 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     @Test
+    fun dragFromTopEdge_waitsForMoveTowardEdge_andScrollsOutsideList() {
+        val activity = launchOfflineSidebarFixture(extraTabs = 30)
+        awaitState("long list") { unpinnedUrls(it).size > 30 }
+        instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height + rowHPx * 10) }
+        instrumentation.waitForIdleSync()
+        val list = Rect()
+        var start = 0
+        fun offset(): Int {
+            var value = 0
+            instrumentation.runOnMainSync { value = activity.tabRecycler.computeVerticalScrollOffset() }
+            return value
+        }
+        instrumentation.runOnMainSync {
+            assertTrue(activity.tabRecycler.getGlobalVisibleRect(list))
+            start = activity.tabRecycler.computeVerticalScrollOffset()
+        }
+        val density = activity.resources.displayMetrics.density
+        val x = list.centerX()
+        val pressY = list.top + (16 * density).toInt()
+        val insideY = list.top + (48 * density).toInt()
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
+        send(MotionEvent.ACTION_DOWN, pressY)
+        try {
+            SystemClock.sleep(900)
+            send(MotionEvent.ACTION_MOVE, insideY)
+            SystemClock.sleep(700)
+            var dragging = false
+            instrumentation.runOnMainSync { dragging = activity.dragInProgress }
+            assertTrue("row lifted", dragging)
+            assertEquals("moving away from the edge must not scroll", start, offset())
+            var jitter = 0
+            awaitCondition("list scrolls to the top while the pointer is above it") {
+                jitter = 1 - jitter
+                send(MotionEvent.ACTION_MOVE, list.top - 10 - jitter)
+                offset() == 0
+            }
+        } finally {
+            send(MotionEvent.ACTION_CANCEL, insideY)
+        }
+    }
+
+    @Test
     fun quickVerticalSwipe_onTabRows_scrollsWithoutReordering() {
         val activity = launchOfflineSidebarFixture(extraTabs = 30)
         val address = Rect()
