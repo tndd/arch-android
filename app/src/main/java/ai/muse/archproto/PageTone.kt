@@ -83,9 +83,9 @@ data class PageLook(
         const val MAX_SEPIA_PERCENT = 100
         const val PERCENT_STEP = 5
 
-        /** セピア 100% で白から引く割合。青を多く引いて紙のような色にする。 */
-        private const val SEPIA_GREEN = 0.10f
-        private const val SEPIA_BLUE = 0.26f
+        /** セピア 100% で白から引く割合。青を多く、緑を少なめに引いてクリーム色にする。 */
+        private const val SEPIA_GREEN = 0.08f
+        private const val SEPIA_BLUE = 0.42f
 
         /** 標準の暗色化で白い背景が変わる色。 */
         const val DARK_PAGE_COLOR = 0xFF121212.toInt()
