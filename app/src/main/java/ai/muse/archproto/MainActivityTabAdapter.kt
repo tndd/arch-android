@@ -194,9 +194,7 @@ internal fun MainActivity.createFolderRowView(): LinearLayout {
     row.setOnClickListener {
         val f = (row.tag as? FolderRowHolder)?.folder ?: return@setOnClickListener
         openSwipeView = null
-        f.expanded = !f.expanded
-        saveState()
-        rebuildTabList()
+        toggleFolder(f, row) { rebuildTabList() }
     }
     installFolderDrag(
         row,
@@ -233,6 +231,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         // A recycled row starts closed and unswiped, whatever the previous occupant was doing.
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
+        activity.applyFolderRowHeight(wrap, t.folderId)
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
         face.background = if (isActive) activity.rounded(activity.themePalette.tileSelectedBg, 10) else null
         activity.setRowSwipeLayersVisible(face, false)

@@ -142,11 +142,7 @@ private fun MainActivity.createPinnedFolderRowView(folder: FolderData): LinearLa
         layoutParams = LinearLayout.LayoutParams(-1, tabRowH)
         tag = folder
     }
-    row.setOnClickListener {
-        folder.expanded = !folder.expanded
-        saveState()
-        refreshSidebarDynamic()
-    }
+    row.setOnClickListener { toggleFolder(folder, row) { refreshSidebarDynamic() } }
     installFolderDrag(row, resolveFolder = { folder })
     return row
 }
@@ -283,6 +279,7 @@ private fun MainActivity.tabRow(
         resolveTab = { tab }
     )
     wrap.tag = tab
+    applyFolderRowHeight(wrap, tab.folderId)
     if (folderColor != null) {
         // Shift the entire swipe container right so the active highlight,
         // swipe buttons, and sliding face never collide with the folder bar.
