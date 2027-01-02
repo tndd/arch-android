@@ -55,7 +55,7 @@ internal fun MainActivity.buildMorphGhostForTab(tab: TabData, rowW: Int): MorphG
         this,
         rowW, tabRowH, gridTileWidth(rowW), dp(64),
         tabRowFace(tab), tileFace(asFav),
-        if (isActive) palette.tileSelectedBg else palette.rowSwipeSurface, palette.tileBg
+        if (isActive) palette.tileSelectedBg else palette.rowSwipeSurface, tileSurfaceColor()
     )
 }
 
@@ -67,7 +67,7 @@ private fun MainActivity.buildMorphGhostForFav(fav: FavoriteData, tileW: Int, ti
         this,
         rowW, tabRowH, tileW, tileH,
         tabRowFace(asTab), tileFace(fav),
-        palette.rowSwipeSurface, palette.tileBg
+        palette.rowSwipeSurface, tileSurfaceColor()
     )
 }
 

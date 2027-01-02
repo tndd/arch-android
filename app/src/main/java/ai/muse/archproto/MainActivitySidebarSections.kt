@@ -54,24 +54,18 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
     val host = Uri.parse(fav.url).host ?: ""
     val sel = state.activeFavoriteTabId == fav.tabId
     val palette = themePalette
-    val brandTint = ThemePaletteFactory.favoriteBrandTint(host)
-    val baseTileColor = if (brandTint != null) {
-        ThemePaletteFactory.blendArgb(palette.tileBg, brandTint, 0.14f)
-    } else {
-        palette.tileBg
-    }
-    val selTileColor = if (brandTint != null) {
-        ThemePaletteFactory.blendArgb(palette.tileSelectedBg, brandTint, 0.16f)
-    } else {
-        palette.tileSelectedBg
-    }
+    // 開いていないタイルは背景の色に合わせ、開いているタイルだけサイトの色で縁取る。
+    val accent = tileAccent(host)
     val tileView = FrameLayout(this).apply {
         tag = fav
         contentDescription = fav.name
         background = if (sel) {
-            rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+            rounded(
+                ThemePaletteFactory.blendArgb(tileSurfaceColor(), accent, if (palette.isLight) 0.14f else 0.22f),
+                15, accent, 2
+            )
         } else {
-            rounded(baseTileColor, 15, palette.tileBorder, 1)
+            rounded(ThemePaletteFactory.withAlpha(palette.textMain, TILE_SURFACE_ALPHA), 15)
         }
         val inner = LinearLayout(this@favoriteTile).apply {
             orientation = LinearLayout.VERTICAL
@@ -80,7 +74,7 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         }
         inner.addView(favoriteGlyph(fav))
         addView(inner)
-        installPressEffect(this, PressShape.TILE)
+        installPressEffect(this, PressShape.TILE, accent)
         setOnClickListener {
             pressBurst(this, PressShape.TILE)
             selectFavorite(fav, PRESS_SETTLE_DELAY_MS)
@@ -88,6 +82,28 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
     }
     installFavDrag(tileView, fav)
     return tileView
+}
+
+private const val TILE_SURFACE_ALPHA = 0x12
+
+/** 開いていないタイルと同じ見た目の不透明な色。持ち上げた項目にも使う。 */
+internal fun MainActivity.tileSurfaceColor(): Int {
+    val palette = themePalette
+    val background = ThemePaletteFactory.blendArgb(palette.sidebarTop, palette.sidebarBottom, 0.3f)
+    return ThemePaletteFactory.blendArgb(background, palette.textMain, TILE_SURFACE_ALPHA / 255f)
+}
+
+/** サイトの色。アイコンから分からない間はスペースのテーマの色。 */
+private fun MainActivity.tileAccent(host: String): Int {
+    ThemePaletteFactory.favoriteBrandTint(host)?.let { return it }
+    val icon = if (uiReady) faviconCache.getCached(host) else null
+    val color = icon?.let {
+        val small = android.graphics.Bitmap.createScaledBitmap(it, 24, 24, true)
+        val pixels = IntArray(24 * 24)
+        small.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+        ThemePaletteFactory.dominantColor(pixels)
+    }
+    return color ?: themePalette.accentColor
 }
 
 /** Real site favicon when available, falling back to a crisp brand glyph or letter disc. */
@@ -166,7 +182,7 @@ private fun MainActivity.emptyTile(): View {
     val palette = themePalette
     return FrameLayout(this).apply {
         contentDescription = "お気に入りを追加"
-        background = rounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x8C), 15)
+        background = rounded(ThemePaletteFactory.withAlpha(palette.textMain, TILE_SURFACE_ALPHA / 2), 15)
         addView(TextView(this@emptyTile).apply {
             text = "＋"
             textSize = 16f

@@ -44,8 +44,8 @@ internal enum class PressShape(
 }
 
 /** [view] に押し込みと光を付ける。押下状態に従うので、スクロールやドラッグで外れれば戻る。 */
-internal fun MainActivity.installPressEffect(view: View, shape: PressShape) {
-    view.foreground = PressDrawable(this, view, shape)
+internal fun MainActivity.installPressEffect(view: View, shape: PressShape, tint: Int? = null) {
+    view.foreground = PressDrawable(this, view, shape, tint)
 }
 
 /** 押したことが確定した時の波紋と光沢。 */
@@ -54,7 +54,8 @@ internal fun MainActivity.pressBurst(view: View, shape: PressShape) {
     if (!ValueAnimator.areAnimatorsEnabled() || !view.isAttachedToWindow) return
     val bounds = Rect(0, 0, view.width, view.height)
     sidebar.offsetDescendantRectToMyCoords(view, bounds)
-    val burst = BurstDrawable(this, RectF(bounds), shape)
+    val tint = (view.foreground as? PressDrawable)?.tint ?: themePalette.accentColor
+    val burst = BurstDrawable(this, RectF(bounds), shape, tint)
     val spread = dp(shape.spreadDp + 4)
     burst.setBounds(bounds.left - spread, bounds.top - spread, bounds.right + spread, bounds.bottom + spread)
     sidebar.overlay.add(burst)
@@ -85,7 +86,8 @@ private abstract class EffectDrawable : Drawable() {
 private class PressDrawable(
     private val activity: MainActivity,
     private val view: View,
-    private val shape: PressShape
+    private val shape: PressShape,
+    val tint: Int?
 ) : EffectDrawable() {
     private var pressed = false
     private var hotX = 0f
@@ -165,7 +167,7 @@ private class PressDrawable(
         paint.shader = null
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = activity.dpF(2)
-        paint.color = activity.themePalette.accentColor
+        paint.color = tint ?: activity.themePalette.accentColor
         rect.inset(activity.dpF(1), activity.dpF(1))
         canvas.drawRoundRect(rect, radius, radius, paint)
     }
@@ -174,7 +176,8 @@ private class PressDrawable(
 private class BurstDrawable(
     private val activity: MainActivity,
     private val target: RectF,
-    private val shape: PressShape
+    private val shape: PressShape,
+    private val tint: Int
 ) : EffectDrawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
@@ -220,7 +223,7 @@ private class BurstDrawable(
         for ((widthDp, strength) in listOf(6 to 0.25f, 2 to 1f)) {
             paint.strokeWidth = activity.dpF(widthDp)
             paint.color = ThemePaletteFactory.withAlpha(
-                activity.themePalette.accentColor,
+                tint,
                 (255 * strength * fade.coerceIn(0f, 1f)).toInt()
             )
             canvas.drawRoundRect(rect, radius + spread, radius + spread, paint)
