@@ -6,7 +6,7 @@ package ai.muse.archproto
  *    YouTube first-party ad endpoints, and ad-tagged googlevideo streams.
  * 2. Page layer ([youtubeAdBlockScript]): hides YouTube mobile/desktop ad DOM
  *    slots, strips ad payloads (`adPlacements`, `playerAds`, `adSlots`) from
- *    `ytInitialPlayerResponse` / `fetch` / `XHR` / `JSON.parse`, and fast-skips
+ *    `ytInitialPlayerResponse` / `fetch` / `JSON.parse`, and fast-skips
  *    any ad that still enters `.ad-showing` state on the HTML5 player.
  * 3. Page layer ([googleSearchAdHideScript]): hides sponsored blocks that Google
  *    Search renders as first-party HTML, which the network layer cannot block.
@@ -140,7 +140,7 @@ internal object AdBlocker {
      * Idempotent script injected on YouTube pages (mobile & desktop) when
      * ad blocking is enabled:
      * - Cosmetic CSS hiding promoted cards, banners, and player ad overlays
-     * - Player JSON pruning via JSON.parse / fetch / XHR hooks
+     * - Player JSON pruning via JSON.parse / fetch hooks
      * - Active `.ad-showing` fallback that mutes, seeks to end, and clicks skip
      */
     val youtubeAdBlockScript: String = """
@@ -210,6 +210,9 @@ internal object AdBlocker {
                       ('adSlotRenderer' in item.richItemRenderer.content)) {
                     isAd = true;
                   }
+                  // Shorts の広告は、次の動画一覧に印を付けた項目として混ざる。
+                  var reel = item.command && item.command.reelWatchEndpoint;
+                  if (reel && reel.adClientParams && reel.adClientParams.isAd) isAd = true;
                   if (isAd) {
                     obj.splice(i, 1);
                   } else {
@@ -235,6 +238,7 @@ internal object AdBlocker {
               text.indexOf('playerAds') !== -1 ||
               text.indexOf('adSlots') !== -1 ||
               text.indexOf('adSlotRenderer') !== -1 ||
+              text.indexOf('adClientParams') !== -1 ||
               text.indexOf('promotedVideoRenderer') !== -1 ||
               text.indexOf('promotedSparklesWebRenderer') !== -1;
           }
@@ -251,7 +255,7 @@ internal object AdBlocker {
             return res;
           };
 
-          // Hook fetch for /youtubei/v1/player, /next, /browse, /search
+          // Hook fetch for /youtubei/v1/player, /next, /browse, /search, /reel/reel_watch_sequence
           if (typeof window.fetch === 'function') {
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
@@ -259,7 +263,8 @@ internal object AdBlocker {
               var isYtApi = reqUrl.indexOf('/youtubei/v1/player') !== -1 ||
                             reqUrl.indexOf('/youtubei/v1/next') !== -1 ||
                             reqUrl.indexOf('/youtubei/v1/browse') !== -1 ||
-                            reqUrl.indexOf('/youtubei/v1/search') !== -1;
+                            reqUrl.indexOf('/youtubei/v1/search') !== -1 ||
+                            reqUrl.indexOf('/youtubei/v1/reel/reel_watch_sequence') !== -1;
               if (!isYtApi) return origFetch.apply(this, arguments);
               return origFetch.apply(this, arguments).then(function(resp) {
                 try {
