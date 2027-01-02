@@ -6,7 +6,7 @@ package ai.muse.archproto
  *    YouTube first-party ad endpoints, and ad-tagged googlevideo streams.
  * 2. Page layer ([youtubeAdBlockScript]): hides YouTube mobile/desktop ad DOM
  *    slots, strips ad payloads (`adPlacements`, `playerAds`, `adSlots`) from
- *    `ytInitialPlayerResponse` / `fetch` / `XHR` / `JSON.parse`, and fast-skips
+ *    `ytInitialPlayerResponse` / `fetch` / `JSON.parse`, and fast-skips
  *    any ad that still enters `.ad-showing` state on the HTML5 player.
  * 3. Page layer ([googleSearchAdHideScript]): hides sponsored blocks that Google
  *    Search renders as first-party HTML, which the network layer cannot block.
@@ -140,7 +140,7 @@ internal object AdBlocker {
      * Idempotent script injected on YouTube pages (mobile & desktop) when
      * ad blocking is enabled:
      * - Cosmetic CSS hiding promoted cards, banners, and player ad overlays
-     * - Player JSON pruning via JSON.parse / fetch / XHR hooks
+     * - Player JSON pruning via JSON.parse / fetch hooks
      * - Active `.ad-showing` fallback that mutes, seeks to end, and clicks skip
      */
     val youtubeAdBlockScript: String = """
