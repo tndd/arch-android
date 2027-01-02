@@ -194,6 +194,7 @@ class BrowserState(
     @Volatile var adBlock: Boolean = true,
     internal var pageTone: PageTone = PageTone(),
     var dimPercent: Int = PageLook.DEFAULT_DIM_PERCENT,
+    var sepiaPercent: Int = 0,
     var appThemeMode: String = THEME_MODE_SYSTEM,
     var backgroundPlayback: Boolean = true,
     var rightEdgeForwardGesture: Boolean = true,

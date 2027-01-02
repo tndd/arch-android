@@ -21,6 +21,7 @@ internal fun serializeBrowserState(
     root.put("adBlock", state.adBlock)
     root.put("pageTone", state.pageTone.toJson())
     root.put("dimPercent", state.dimPercent)
+    root.put("sepiaPercent", state.sepiaPercent)
     root.put("appThemeMode", state.appThemeMode)
     root.put("backgroundPlayback", state.backgroundPlayback)
     root.put("rightEdgeForwardGesture", state.rightEdgeForwardGesture)
@@ -350,6 +351,7 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             pageTone = pageTone,
             dimPercent = root.optInt("dimPercent", PageLook.DEFAULT_DIM_PERCENT)
                 .coerceIn(PageLook.MIN_DIM_PERCENT, PageLook.MAX_DIM_PERCENT),
+            sepiaPercent = root.optInt("sepiaPercent", 0).coerceIn(0, PageLook.MAX_SEPIA_PERCENT),
             appThemeMode = appThemeMode,
             backgroundPlayback = root.optBoolean("backgroundPlayback", true),
             rightEdgeForwardGesture = root.optBoolean("rightEdgeForwardGesture", true),

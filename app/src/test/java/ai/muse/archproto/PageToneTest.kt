@@ -57,5 +57,8 @@ class PageToneTest {
         assertEquals("黒い見出しは黒のまま", 0xFF000000.toInt(), dark.barColor(0xFF000000.toInt()))
         assertEquals(0xFFD9D9D9.toInt(), PageLook(dark = false, adjust = true).barColor(white))
         assertEquals(0xFF808080.toInt(), PageLook(dark = false, adjust = true, dimPercent = 50).barColor(white))
+        val sepia = PageLook(dark = false, adjust = true, dimPercent = 0, sepiaPercent = 100)
+        assertEquals(0xFFFFE6BD.toInt(), sepia.barColor(white))
+        assertEquals("黒い文字は黒のまま", 0xFF000000.toInt(), sepia.barColor(0xFF000000.toInt()))
     }
 }

@@ -126,7 +126,13 @@ internal fun SettingsController.refreshDetailedSettings() {
             })
             addView(PageToneRow(activity, url = null, cardSurfaceColor(0x6E)))
         },
-        dimRow(),
+        percentSliderRow(
+            "ライトの減光", activity.state.dimPercent,
+            PageLook.MIN_DIM_PERCENT, PageLook.MAX_DIM_PERCENT
+        ) { activity.state.dimPercent = it },
+        percentSliderRow(
+            "ライトのセピア", activity.state.sepiaPercent, 0, PageLook.MAX_SEPIA_PERCENT
+        ) { activity.state.sepiaPercent = it },
         siteToneRow
     ))
 
@@ -312,21 +318,27 @@ internal fun SettingsController.showDomainDesktopManager() {
     }
 }
 
-/** ライトのページを暗くする強さ。指を離した時点でページに反映する。 */
-private fun SettingsController.dimRow(): View {
-    val step = PageLook.DIM_PERCENT_STEP
+/** ライトのページの見え方を割合で選ぶ行。指を離した時点でページに反映する。 */
+private fun SettingsController.percentSliderRow(
+    title: String,
+    initial: Int,
+    minPercent: Int,
+    maxPercent: Int,
+    store: (Int) -> Unit
+): View {
+    val step = PageLook.PERCENT_STEP
     val row = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(6))
     }
     val value = TextView(activity).apply {
-        text = "${activity.state.dimPercent}%"
+        text = "$initial%"
         textSize = TextSize.LABEL
         setTextColor(activity.muted)
     }
     row.addView(LinearLayout(activity).apply {
         addView(TextView(activity).apply {
-            text = "ライトの減光"
+            text = title
             textSize = TextSize.ITEM
             setTextColor(activity.textMain)
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -334,17 +346,19 @@ private fun SettingsController.dimRow(): View {
     })
     val accent = ColorStateList.valueOf(activity.themePalette.accentColor)
     row.addView(SeekBar(activity).apply {
-        contentDescription = "ライトの減光"
-        min = PageLook.MIN_DIM_PERCENT / step
-        max = PageLook.MAX_DIM_PERCENT / step
-        progress = activity.state.dimPercent / step
+        contentDescription = title
+        min = minPercent / step
+        max = maxPercent / step
+        progress = initial / step
         progressTintList = accent
         thumbTintList = accent
+        var current = initial
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 val percent = progress * step
-                if (percent == activity.state.dimPercent) return
-                activity.state.dimPercent = percent
+                if (percent == current) return
+                current = percent
+                store(percent)
                 value.text = "$percent%"
                 activity.hapticTick(bar)
                 // 指で引いている間は反映を待つ。読み上げ操作などはその場で反映する。

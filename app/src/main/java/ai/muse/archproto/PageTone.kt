@@ -3,6 +3,7 @@ package ai.muse.archproto
 import android.content.Context
 import android.view.ContextThemeWrapper
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** ページの明暗の選択肢。[key] は保存名。 */
 enum class PageToneMode(val key: String, val label: String) {
@@ -41,39 +42,54 @@ data class PageTone(val mode: PageToneMode = PageToneMode.DARK, val enabled: Boo
  * 実際の見せ方。[dark] は `prefers-color-scheme` としてサイトに伝わる。
  * [adjust] のときだけ、暗い側は Android 標準の暗色化、明るい側は減光をかける。
  */
-data class PageLook(val dark: Boolean, val adjust: Boolean, val dimPercent: Int = DEFAULT_DIM_PERCENT) {
+data class PageLook(
+    val dark: Boolean,
+    val adjust: Boolean,
+    val dimPercent: Int = DEFAULT_DIM_PERCENT,
+    val sepiaPercent: Int = 0
+) {
     val darkens: Boolean get() = dark && adjust
     val dims: Boolean get() = !dark && adjust
 
     /** ページ上の色 [argb] に合わせるシステムバーの色。暗くしたページの横でバーだけが明るく残らないようにする。 */
     fun barColor(argb: Int): Int = when {
         darkens && brightness(argb) > DARK_MAX_BRIGHTNESS -> DARK_PAGE_COLOR
-        dims -> dimmed(argb)
+        dims -> tinted(argb)
         else -> argb
     }
 
-    private fun dimmed(argb: Int): Int {
-        val v = dimColor(dimPercent, 1f) and 0xFF
-        fun channel(shift: Int) = ((argb ushr shift) and 0xFF) * v / 255
+    /** ライトのページに乗算で重ねる色。[amount] は切り替えの進み具合（0〜1）。 */
+    fun overlayColor(amount: Float): Int {
+        val a = amount.coerceIn(0f, 1f)
+        val white = 255 * (1f - dimPercent / 100f * a)
+        val sepia = sepiaPercent / 100f * a
+        val r = white.roundToInt()
+        val g = (white * (1f - SEPIA_GREEN * sepia)).roundToInt()
+        val b = (white * (1f - SEPIA_BLUE * sepia)).roundToInt()
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun tinted(argb: Int): Int {
+        val over = overlayColor(1f)
+        fun channel(shift: Int) = ((argb ushr shift) and 0xFF) * ((over ushr shift) and 0xFF) / 255
         return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
     companion object {
         /** 減光の強さ。白の明るさを下げる割合（%）。 */
         const val DEFAULT_DIM_PERCENT = 15
-        const val MIN_DIM_PERCENT = 5
+        const val MIN_DIM_PERCENT = 0
         const val MAX_DIM_PERCENT = 50
-        const val DIM_PERCENT_STEP = 5
+        const val MAX_SEPIA_PERCENT = 100
+        const val PERCENT_STEP = 5
+
+        /** セピア 100% で白から引く割合。青を多く引いて紙のような色にする。 */
+        private const val SEPIA_GREEN = 0.10f
+        private const val SEPIA_BLUE = 0.26f
 
         /** 標準の暗色化で白い背景が変わる色。 */
         const val DARK_PAGE_COLOR = 0xFF121212.toInt()
         const val DARK_MAX_BRIGHTNESS = 110
-
-        /** 乗算で重ねる色。[amount] は減光の進み具合（0〜1）。 */
-        fun dimColor(percent: Int, amount: Float): Int {
-            val v = 255 - (255 * percent / 100f * amount.coerceIn(0f, 1f)).toInt()
-            return (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
 
         private fun brightness(argb: Int): Int =
             (((argb ushr 16) and 0xFF) * 299 + ((argb ushr 8) and 0xFF) * 587 + (argb and 0xFF) * 114) / 1000

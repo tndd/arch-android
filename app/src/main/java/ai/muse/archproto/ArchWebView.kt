@@ -148,8 +148,7 @@ internal class ArchWebView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (dimAmount > 0f && !pipTransform) {
-            val percent = pageLook?.dimPercent ?: PageLook.DEFAULT_DIM_PERCENT
-            canvas.drawColor(PageLook.dimColor(percent, dimAmount), PorterDuff.Mode.MULTIPLY)
+            pageLook?.let { canvas.drawColor(it.overlayColor(dimAmount), PorterDuff.Mode.MULTIPLY) }
         }
         val restore = pipRestore ?: return
         val parentColor = ((parent as? View)?.background as? ColorDrawable)?.color
