@@ -203,24 +203,6 @@ internal fun MainActivity.buildSidebar(): LinearLayout {
         setOnClickListener { openCommandBarForCurrentUrl() }
     }
     addressRow.addView(addressPillText)
-    addressReloadStopBtn = AddressReloadIconView(this, muted).apply {
-        contentDescription = "再読み込み"
-        background = rippleBorderless(10)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(COMPACT_TOUCH_HEIGHT_DP))
-        setOnClickListener {
-            hapticTick(this)
-            if (isWebViewInitialized()) {
-                if (activePageLoading) {
-                    webView.stopLoading()
-                    updatePageProgress(100)
-                } else {
-                    webView.reload()
-                }
-            }
-            if (!isTwoPaneActive) closeSidebar()
-        }
-    }
-    addressRow.addView(addressReloadStopBtn)
     addressSliderIcon = SliderIconView(this, palette.tileBg).apply {
         contentDescription = "サイト設定"
         background = rippleBorderless(10)
@@ -430,7 +412,6 @@ internal fun MainActivity.applySpaceThemeBackground() {
         addressLockIcon.tintColor = palette.textMuted
         addressPillText.setTextColor(palette.textMain)
         addressPillText.setHintTextColor(palette.textMuted)
-        addressReloadStopBtn.tintColor = palette.textMuted
         addressSliderIcon.knobColor = palette.tileBg
         addressSliderIcon.lineColor = ThemePaletteFactory.withAlpha(palette.textMuted, 0xC8)
         sidebarDividerLine.setBackgroundColor(palette.dividerLine)

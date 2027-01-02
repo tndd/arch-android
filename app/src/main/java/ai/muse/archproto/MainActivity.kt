@@ -151,7 +151,6 @@ class MainActivity : Activity() {
     internal lateinit var sidebarPinIcon: SidebarPinIconView
     internal lateinit var addressRow: LinearLayout
     internal lateinit var addressLockIcon: LockIconView
-    internal lateinit var addressReloadStopBtn: AddressReloadIconView
     internal lateinit var addressSliderIcon: SliderIconView
     internal lateinit var sidebarDividerLine: View
     internal lateinit var addressPillText: TextView
