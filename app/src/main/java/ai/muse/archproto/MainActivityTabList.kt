@@ -164,11 +164,17 @@ private fun MainActivity.tabRow(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(if (inFolder) dp(10) else dp(12 + indent * 14), 0, 0, 0)
-        background = if (isActive) rippleRounded(themePalette.tileSelectedBg, 10) else null
+        background = if (isActive) rounded(themePalette.tileSelectedBg, 10) else null
         tag = tab
         translationX = 0f
+        installPressEffect(this, PressShape.ROW)
         setOnClickListener { v ->
-            if (v.translationX != 0f) closeSwipeRow(v) else selectTab(tab)
+            if (v.translationX != 0f) {
+                closeSwipeRow(v)
+            } else {
+                pressBurst(v, PressShape.ROW)
+                selectTab(tab, PRESS_SETTLE_DELAY_MS)
+            }
         }
     }
     row.addView(faviconDot(tab.url))

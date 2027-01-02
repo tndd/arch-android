@@ -326,6 +326,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                             decided = true
                             horizontal = true
                             v.cancelLongPress()
+                            v.isPressed = false
                             v.animate().cancel()
                             v.parent?.requestDisallowInterceptTouchEvent(true)
                             setRowSwipeLayersVisible(v, true)

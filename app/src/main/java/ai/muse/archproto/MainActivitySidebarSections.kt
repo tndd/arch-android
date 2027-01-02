@@ -69,9 +69,9 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         tag = fav
         contentDescription = fav.name
         background = if (sel) {
-            rippleRounded(selTileColor, 15, palette.tileSelectedBorder, 2)
+            rounded(selTileColor, 15, palette.tileSelectedBorder, 2)
         } else {
-            rippleRounded(baseTileColor, 15, palette.tileBorder, 1)
+            rounded(baseTileColor, 15, palette.tileBorder, 1)
         }
         val inner = LinearLayout(this@favoriteTile).apply {
             orientation = LinearLayout.VERTICAL
@@ -80,7 +80,11 @@ private fun MainActivity.favoriteTile(fav: FavoriteData): View {
         }
         inner.addView(favoriteGlyph(fav))
         addView(inner)
-        setOnClickListener { selectFavorite(fav) }
+        installPressEffect(this, PressShape.TILE)
+        setOnClickListener {
+            pressBurst(this, PressShape.TILE)
+            selectFavorite(fav, PRESS_SETTLE_DELAY_MS)
+        }
     }
     installFavDrag(tileView, fav)
     return tileView
@@ -162,7 +166,7 @@ private fun MainActivity.emptyTile(): View {
     val palette = themePalette
     return FrameLayout(this).apply {
         contentDescription = "お気に入りを追加"
-        background = rippleRounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x8C), 15)
+        background = rounded(ThemePaletteFactory.withAlpha(palette.tileBg, 0x8C), 15)
         addView(TextView(this@emptyTile).apply {
             text = "＋"
             textSize = 16f
@@ -170,7 +174,11 @@ private fun MainActivity.emptyTile(): View {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         })
-        setOnClickListener { promptAddFavoriteFromEmptyTile() }
+        installPressEffect(this, PressShape.TILE)
+        setOnClickListener {
+            pressBurst(this, PressShape.TILE)
+            promptAddFavoriteFromEmptyTile()
+        }
     }
 }
 

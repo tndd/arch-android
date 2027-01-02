@@ -1,5 +1,6 @@
 package ai.muse.archproto
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
@@ -29,7 +30,29 @@ private class SidebarSectionAdapter(private val section: View) :
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
 }
 
+/** 項目を選んだ後にサイドバーを描き直して閉じる。[delayMs] の間は押した項目を残す。 */
+internal fun MainActivity.settleSelection(delayMs: Long) {
+    cancelPendingSettle()
+    val settle = Runnable {
+        pendingSettle = null
+        refreshSidebarDynamic()
+        closeSidebar()
+    }
+    if (delayMs <= 0L || isTwoPaneActive || !sidebarOpen || !ValueAnimator.areAnimatorsEnabled()) {
+        settle.run()
+    } else {
+        pendingSettle = settle
+        sidebar.postDelayed(settle, delayMs)
+    }
+}
+
+private fun MainActivity.cancelPendingSettle() {
+    pendingSettle?.let { sidebar.removeCallbacks(it) }
+    pendingSettle = null
+}
+
 internal fun MainActivity.openSidebar() {
+    cancelPendingSettle()
     if (isTwoPaneActive) {
         sidebarOpen = true
         scrim.visibility = View.GONE
@@ -52,6 +75,7 @@ internal fun MainActivity.openSidebar() {
 }
 
 internal fun MainActivity.closeSidebar() {
+    cancelPendingSettle()
     hideSettingsPage()
     hideHistoryPage()
     if (isTwoPaneActive) {

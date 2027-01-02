@@ -234,7 +234,7 @@ internal class TabRowHolder(private val activity: MainActivity, val wrap: FrameL
         if (activity.openSwipeView === face) activity.openSwipeView = null
         face.translationX = 0f
         val isActive = activity.state.activeFavoriteTabId == -1L && activity.space.activeTab()?.id == t.id
-        face.background = if (isActive) activity.rippleRounded(activity.themePalette.tileSelectedBg, 10) else null
+        face.background = if (isActive) activity.rounded(activity.themePalette.tileSelectedBg, 10) else null
         activity.setRowSwipeLayersVisible(face, false)
         val barColor = it.folderColor
         val swipeLp = swipeArea.layoutParams as FrameLayout.LayoutParams
@@ -285,9 +285,16 @@ internal fun MainActivity.createTabRowView(): FrameLayout {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         translationX = 0f
+        installPressEffect(this, PressShape.ROW)
         setOnClickListener { v ->
-            if (v.translationX != 0f) closeSwipeRow(v)
-            else holder()?.tab?.let { selectTab(it) }
+            if (v.translationX != 0f) {
+                closeSwipeRow(v)
+            } else {
+                holder()?.tab?.let {
+                    pressBurst(v, PressShape.ROW)
+                    selectTab(it, PRESS_SETTLE_DELAY_MS)
+                }
+            }
         }
     }
     // Reusable favicon badge — avoids recreating views on bind and keeps filtered scaling crisp.
