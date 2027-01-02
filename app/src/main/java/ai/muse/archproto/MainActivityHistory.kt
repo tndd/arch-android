@@ -31,7 +31,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
 
     val page: LinearLayout
     private val searchRow: LinearLayout
-    private val searchIcon: SearchIconView
+    private lateinit var closeBtn: TextView
+    private var searchIcon: SearchIconView
     private val searchEdit: EditText
     private val searchClearBtn: TextView
     private val headings: Map<HistoryTabMode, TextView>
@@ -85,7 +86,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             setOnClickListener { showOrganizeMenu() }
         }
         header.addView(organizeBtn)
-        header.addView(TextView(activity).apply {
+        closeBtn = TextView(activity).apply {
             text = "›"
             contentDescription = "履歴を閉じる"
             textSize = 30f
@@ -93,7 +94,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(activity.dp(46), activity.dp(46))
             setOnClickListener { hide() }
-        })
+        }
+        header.addView(closeBtn)
         page.addView(header)
 
         searchRow = LinearLayout(activity).apply {
@@ -186,6 +188,12 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             intArrayOf(palette.sidebarTop, palette.sidebarBottom)
         )
         organizeBtn.setTextColor(palette.textMuted)
+        closeBtn.setTextColor(palette.textMuted)
+        // 検索アイコンは色を後から変えられないので作り直す。
+        val icon = SearchIconView(activity, palette.accentColor)
+        searchRow.removeView(searchIcon)
+        searchRow.addView(icon, 0, searchIcon.layoutParams)
+        searchIcon = icon
         searchRow.background = activity.rounded(palette.commandBarCard, 13, palette.commandBarBorder, 1)
         searchEdit.setTextColor(palette.textMain)
         searchEdit.setHintTextColor(palette.textMuted)
