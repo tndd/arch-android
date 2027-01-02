@@ -559,9 +559,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
                 }
             }
         )
-        activity.showDarkMenuDialog(entry.title, actions.map { it.first }) { which ->
-            actions[which].second()
-        }
+        val icons = listOf(MenuIcon.NEW_TAB, MenuIcon.BACKGROUND_TAB, MenuIcon.COPY, MenuIcon.DELETE)
+        activity.showPointMenu(actions.mapIndexed { i, a -> PointMenuItem(a.first, icons[i], a.second) })
     }
 
     private var revealAnimator: ValueAnimator? = null
@@ -595,9 +594,7 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             (if (group.expanded) "閉じる" else "開く") to { toggleGroup(group.itemKey) },
             "${group.records.size} 件を削除" to { deleteHistoryRecords(group.records) }
         )
-        activity.showDarkMenuDialog(group.host, actions.map { it.first }) { which ->
-            actions[which].second()
-        }
+        activity.showPointMenu(actions.map { PointMenuItem(it.first, run = it.second) })
     }
 
     private fun deleteHistoryRecords(records: List<HistoryTimelineBuilder.RecordKey>) {

@@ -78,6 +78,20 @@ internal fun BrowserState.addFavorite(name: String, url: String): Boolean {
     return true
 }
 
+/** タイルを今のページでピンし直す。同じページのタイルがほかにあれば何もしない。 */
+internal fun BrowserState.repinFavorite(fav: FavoriteData): Boolean {
+    if (!fav.hasDrifted()) return false
+    val target = fav.effectiveUrl
+    if (favorites.any { it !== fav && (urlMatchesFavorite(target, it.url) || it.url == target) }) return false
+    fav.url = target
+    return true
+}
+
+internal fun BrowserState.removeFavorite(fav: FavoriteData) {
+    if (fav.tabId == activeFavoriteTabId) selectSpace(currentSpace())
+    favorites.remove(fav)
+}
+
 internal fun BrowserState.removeMatchingFavorites(url: String): List<FavoriteData> {
     val removed = favorites.filter { urlMatchesFavorite(url, it.url) || it.url == url }
     if (removed.any { it.tabId == activeFavoriteTabId }) selectSpace(currentSpace())

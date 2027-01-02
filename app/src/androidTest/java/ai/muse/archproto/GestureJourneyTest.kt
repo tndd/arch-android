@@ -537,7 +537,32 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val header = awaitObject("folder header") { device.findObject(By.text("Reading")) }
         val center = header.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         longPressDrag(center.x, center.y, center.x, center.y)
-        awaitObject("folder menu") { device.findObject(By.text("フォルダを編集")) }
+        awaitObject("folder menu") { device.findObject(By.text("名前と色を変更")) }.click()
+        awaitObject("folder editor") { device.findObject(By.text("フォルダを編集")) }
+    }
+
+    @Test
+    fun tabLongPress_withoutMoving_opensMenuAndCloses() {
+        resetAndLaunch()
+        openSidebar()
+        awaitState("active moon") { activeTabUrl(it) == URL_MOON }
+        val before = tabsOf(awaitState("seeded") { true }).size
+        val row = rowCenter(1)
+        longPressDrag(row.x, row.y, row.x, row.y)
+        awaitObject("rename item") { device.findObject(By.text("名前を変更")) }
+        awaitObject("close item") { device.findObject(By.text("タブを閉じる")) }.click()
+        awaitState("tab closed") { tabsOf(it).size == before - 1 }
+    }
+
+    @Test
+    fun tileLongPress_withoutMoving_deletesTile() {
+        resetAndLaunch()
+        openSidebar()
+        val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
+        val center = gmail.visibleBounds.let { Point(it.centerX(), it.centerY()) }
+        longPressDrag(center.x, center.y, center.x, center.y)
+        awaitObject("delete item") { device.findObject(By.text("タイルを削除")) }.click()
+        awaitState("tile deleted") { favoriteUrls(it).size == 3 }
     }
 
     // ---- 3. Tab dragged onto the favorites grid moves (same as swipe) -------

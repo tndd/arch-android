@@ -270,10 +270,6 @@ private fun MainActivity.tabRow(
         isFav = isFav,
         face = row,
         onArchive = { archiveTab(tab) },
-        onRename = {
-            closeSwipeRow(row)
-            promptRenameTab(tab)
-        },
         onPin = { togglePin(tab, wrap) },
         onFav = { toggleFavorite(tab, wrap) },
         resolveTab = { tab }

@@ -38,11 +38,22 @@ import java.io.File
  */
 class MainActivity : Activity() {
 
+    /** 最後に触れた画面上の位置。長押しメニューを指のそばに出すのに使う。 */
+    internal var lastTouchX = 0f
+        private set
+    internal var lastTouchY = 0f
+        private set
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        lastTouchX = ev.rawX
+        lastTouchY = ev.rawY
+        return super.dispatchTouchEvent(ev)
+    }
+
     // Dynamic semantic text & swipe-action colors (follow light/dark ThemePalette)
     internal val textMain: Int get() = themePalette.textMain
     internal val muted: Int get() = themePalette.textMuted
     internal val archiveRed = Color.rgb(0xE8, 0x5D, 0x3F)
-    internal val renameSlate = Color.rgb(0x5F, 0x6B, 0x7A)
     internal val pinBlue = Color.rgb(0x4A, 0x7C, 0xE8)
     internal val favGold = Color.rgb(0xE0, 0x9F, 0x3E)
     internal val tabRowH: Int get() = dp(TAB_ROW_HEIGHT_DP)
@@ -862,6 +873,7 @@ class MainActivity : Activity() {
         const val SWIPE_ACTION_GAP_DP = 2
         const val SWIPE_ACTIONS_WIDTH_DP = SWIPE_ACTION_BUTTON_WIDTH_DP * 2 + SWIPE_ACTION_GAP_DP
         const val SWIPE_REVEAL_OFFSET_DP = 126
+        const val SWIPE_ARCHIVE_OFFSET_DP = SWIPE_ACTION_BUTTON_WIDTH_DP + 8
         const val SWIPE_SNAP_THRESHOLD_RATIO = 0.45f
         const val SWIPE_ANIM_DURATION_MS = 160L
 
@@ -870,7 +882,6 @@ class MainActivity : Activity() {
         const val SWIPE_DESC_GRID = "グリッド"
         const val SWIPE_DESC_UNGRID = "グリッドから外す"
         const val SWIPE_DESC_ARCHIVE = "アーカイブ"
-        const val SWIPE_DESC_RENAME = "名前を変更"
         const val ADDRESS_PILL_DESC = "アドレスバー"
         const val FOLDER_BAR_TAG = "arch_folder_bar"
     }

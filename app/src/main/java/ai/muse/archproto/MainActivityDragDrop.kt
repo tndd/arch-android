@@ -258,7 +258,7 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
             liftForDrag(row)
         } else {
             // アクセシビリティ操作の長押しには指の移動が続かないため、すぐメニューを出す。
-            showFolderMenu(folder)
+            showFolderPointMenu(folder, row)
         }
         true
     }
@@ -311,7 +311,7 @@ internal fun MainActivity.installFolderDrag(row: View, resolveFolder: () -> Fold
                     armed -> {
                         armed = false
                         settleLifted(v)
-                        resolveFolder()?.let { showFolderMenu(it) }
+                        resolveFolder()?.let { showFolderPointMenu(it, v) }
                         false
                     }
                     else -> false
@@ -389,8 +389,14 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
     var armed = false
     var dragging = false
 
+    var touching = false
+
     tile.setOnLongClickListener {
         if (activeSheetOverlay != null || dragInProgress) return@setOnLongClickListener false
+        if (!touching) {
+            showTileMenu(fav, tile)
+            return@setOnLongClickListener true
+        }
         armed = true
         liftForDrag(tile)
         true
@@ -400,6 +406,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX; downRawY = ev.rawY
+                touching = true
                 armed = false; dragging = false
                 false
             }
@@ -430,8 +437,11 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                touching = false
+                val held = armed
                 armed = false
                 settleLifted(tile)
+                if (held) showTileMenu(fav, tile)
                 if (dragging) {
                     dragging = false
                     endDrag(ev.rawX, ev.rawY, downRawX, downRawY)
@@ -439,6 +449,7 @@ internal fun MainActivity.installFavDrag(tile: View, fav: FavoriteData) {
                 } else false
             }
             MotionEvent.ACTION_CANCEL -> {
+                touching = false
                 armed = false
                 settleLifted(tile)
                 if (dragging) {

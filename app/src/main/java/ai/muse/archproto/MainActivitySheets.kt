@@ -250,7 +250,6 @@ internal fun MainActivity.showDarkDialog(
 internal fun MainActivity.showDarkMenuDialog(
     title: String,
     items: List<String>,
-    icons: List<MenuIcon> = emptyList(),
     onSelect: (Int) -> Unit
 ) {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -286,11 +285,6 @@ internal fun MainActivity.showDarkMenuDialog(
             setTextColor(color)
             background = rippleBorderless(12)
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            icons.getOrNull(idx)?.let { icon ->
-                gravity = Gravity.CENTER_VERTICAL
-                compoundDrawablePadding = dp(14)
-                setCompoundDrawablesRelative(menuIconDrawable(icon, color), null, null, null)
-            }
             setOnClickListener {
                 dismissActiveSheet()
                 onSelect(idx)
@@ -315,7 +309,7 @@ internal fun MainActivity.darkDialogInput(hintText: String, initial: String = ""
         layoutParams = LinearLayout.LayoutParams(-1, -2)
     }
 
-private fun MainActivity.menuIconDrawable(icon: MenuIcon, color: Int): Drawable {
+internal fun MainActivity.menuIconDrawable(icon: MenuIcon, color: Int): Drawable {
     val size = dp(22)
     val view = MenuIconView(this, icon, color)
     view.measure(

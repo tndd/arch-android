@@ -200,7 +200,5 @@ internal fun MainActivity.showLinkContextMenu(
         }
     }
     actions += Triple("URL をコピー", MenuIcon.COPY) { copyTextToClipboard("URL", url) }
-    showDarkMenuDialog(display, actions.map { it.first }, actions.map { it.second }) { which ->
-        actions[which].third()
-    }
+    showPointMenu(actions.map { PointMenuItem(it.first, it.second, it.third) })
 }
