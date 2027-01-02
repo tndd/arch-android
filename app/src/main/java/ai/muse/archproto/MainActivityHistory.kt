@@ -188,9 +188,9 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         searchEdit.setHintTextColor(palette.textMuted)
         searchClearBtn.setTextColor(palette.textMuted)
         updateHeading()
-        if (isShown()) {
-            adapter.notifyDataSetChanged()
-        }
+        // 文字色は行を作る時に決まるため、使い回さずに作り直す。
+        recycler.swapAdapter(adapter, true)
+        recycler.recycledViewPool.clear()
     }
 
     private fun updateHeading() {
