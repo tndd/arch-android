@@ -246,18 +246,15 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
         if (horizontal || activeSheetOverlay != null || dragInProgress || resolveTab() == null) {
             return@setOnLongClickListener false
         }
-        if (!trackingTouch) {
-            // アクセシビリティ操作の長押しには指を離す動きが無いため、すぐメニューを出す。
-            resolveTab()?.let { showTabMenu(it, face) }
-            return@setOnLongClickListener true
-        }
-        armed = true
+        // 指を置いたままならメニューを出したまま持ち上げ、動かせば並び替えに移る。
+        armed = trackingTouch
         if (face.translationX != 0f) {
             face.translationX = 0f
             setRowSwipeLayersVisible(face, false)
             if (openSwipeView === face) openSwipeView = null
         }
-        liftForDrag(face)
+        if (armed) liftForDrag(face)
+        resolveTab()?.let { showTabMenu(it, face) }
         true
     }
 
@@ -278,7 +275,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                 false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSheetOverlay != null || (dragInProgress && !dragging)) {
+                if ((activeSheetOverlay != null && !armed) || (dragInProgress && !dragging)) {
                     velocity.release()
                     return@setOnTouchListener false
                 }
@@ -296,6 +293,7 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                             armed = false
                             decided = true
                             dragging = true
+                            dismissActiveSheet()
                             v.isPressed = false
                             v.animate().cancel()
                             v.scaleX = 1f; v.scaleY = 1f
@@ -351,11 +349,9 @@ internal fun MainActivity.installUnifiedTabRowSwipe(
                         true
                     }
                     else -> {
-                        val held = armed
                         armed = false
                         settleLifted(v)
                         endTouch()
-                        if (held) resolveTab()?.let { showTabMenu(it, v) }
                         false
                     }
                 }

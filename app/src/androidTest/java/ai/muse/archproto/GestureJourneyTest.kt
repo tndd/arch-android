@@ -587,6 +587,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val after = awaitState("favorite moved without copy") { s ->
             URL_MOON in favoriteUrls(s) && URL_MOON !in tabUrls(s)
         }
+        assertTrue("動かしたらメニューは閉じる", device.wait(Until.gone(By.text("名前を変更")), 3_000))
         assertEquals(5, favoriteUrls(after).size)
         assertEquals(moonId, after.getLong("activeFavoriteTabId"))
         val favorites = after.getJSONArray("favorites")

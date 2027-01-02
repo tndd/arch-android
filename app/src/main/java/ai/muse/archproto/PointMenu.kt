@@ -2,6 +2,7 @@ package ai.muse.archproto
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -52,7 +53,10 @@ internal fun MainActivity.showPointMenu(items: List<PointMenuItem>, anchor: View
     if (anchor != null && anchor.isAttachedToWindow && anchor.width > 0 && anchor.height > 0) {
         // 押した時の光が写り込まないようにしてから写し取る。
         anchor.isPressed = false
-        val rect = screenRect(anchor)
+        // 押した時の縮みや持ち上げの途中でもずれないよう、変形を含まない配置の位置を使う。
+        val parent = screenRect(anchor.parent as View)
+        val rect = Rect(0, 0, anchor.width, anchor.height)
+        rect.offset(parent.left + anchor.left, parent.top + anchor.top)
         val bitmap = Bitmap.createBitmap(anchor.width, anchor.height, Bitmap.Config.ARGB_8888)
         anchor.draw(Canvas(bitmap))
         copy = ImageView(this).apply {
