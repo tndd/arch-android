@@ -8,6 +8,7 @@
 # 他のプロジェクトや別の worktree のエミュレーターと同時に動く前提で、空いているポートを探し、
 # ログも実行ごとに分ける。自分が起動したもの以外には触らない。
 # 一覧の高さを CI にそろえた小画面にする。SCREEN=native で AVD 本来の画面にする。
+# 描画は手元の GPU を使う。GPU=swiftshader_indirect で CI と同じ CPU 描画にする。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -85,7 +86,7 @@ start_emulator() {
   local index="$1" port
   pick_port || return 1
   "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -port "$port" -read-only \
-    -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+    -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${GPU:-host}" \
     ${nav_args[@]+"${nav_args[@]}"} \
     >"$LOG_DIR/emulator-$index.log" 2>&1 &
   pids[index]=$!
