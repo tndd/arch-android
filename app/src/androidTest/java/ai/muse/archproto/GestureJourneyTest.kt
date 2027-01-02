@@ -353,9 +353,12 @@ class GestureJourneyTest : UiJourneyTestBase() {
     fun dragAtEdges_scrollsBothWaysAndDropsOnGrid() {
         val activity = launchOfflineSidebarFixture(extraTabs = 30)
         val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
-        val src = rowCenter(1)
         val grid = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
         val list = tabRecycler().visibleBounds
+        // 小さい画面ではタブ行が下端の自動スクロール域にしか見えないため、グリッドの分だけ先に送る。
+        instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height) }
+        instrumentation.waitForIdleSync()
+        val src = rowCenter(1)
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
         fun holdAtEdge(direction: Int) {
@@ -399,7 +402,8 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val order = tabsOf(before).map { it.getLong("id") }
         awaitCondition("first row visible") { findSidebarText("github orion") != null }
 
-        val list = flowBounds()
+        // グリッドも一緒に流れるため、最初の行を画面外へ出すには一覧全体の高さを使う。
+        val list = tabRecycler().visibleBounds
         pressMoveDrag(list.centerX(), list.bottom - rowHPx / 2, list.centerX(), list.top + rowHPx / 2)
 
         awaitCondition("list scrolled past the first row") { findSidebarText("github orion") == null }
