@@ -29,6 +29,13 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             matching(ids, ["works", "typo"])
 
+    def test_core_list_can_be_combined_with_names(self):
+        ids = [ID, ID + "Other", "ai.muse.archproto.Else#thing"]
+        self.assertEqual(matching(ids, ["@core"], [ids[2]]), ids[2:])
+        self.assertEqual(matching(ids, ["@core", "Other"], [ids[2]]), ids[1:])
+        with self.assertRaises(ValueError):
+            matching(ids, ["@core"], ["ai.muse.archproto.Gone#missing"])
+
     def test_invalid_shard_rejected(self):
         for inventory, index, count in (([ID], 0, 0), ([ID], -1, 1),
                                         ([ID], 1, 1), ([ID], 0, 2), ([ID, ID], 0, 1)):

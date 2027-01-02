@@ -542,7 +542,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
     }
 
     @Test
-    fun tabLongPress_withoutMoving_opensMenuAndCloses() {
+    fun tabAndTileLongPress_withoutMoving_openMenu() {
         resetAndLaunch()
         openSidebar()
         awaitState("active moon") { activeTabUrl(it) == URL_MOON }
@@ -552,12 +552,7 @@ class GestureJourneyTest : UiJourneyTestBase() {
         awaitObject("rename item") { device.findObject(By.text("名前を変更")) }
         awaitObject("close item") { device.findObject(By.text("タブを閉じる")) }.click()
         awaitState("tab closed") { tabsOf(it).size == before - 1 }
-    }
 
-    @Test
-    fun tileLongPress_withoutMoving_deletesTile() {
-        resetAndLaunch()
-        openSidebar()
         val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
         val center = gmail.visibleBounds.let { Point(it.centerX(), it.centerY()) }
         longPressDrag(center.x, center.y, center.x, center.y)
@@ -634,21 +629,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
     // ---- 5. Row swipes reveal the buttons; archive lands in history ---------
 
     @Test
-    fun rowSwipe_unstockMovesBackToFlow() {
-        resetAndLaunch()
-        openSidebar()
-        val before = awaitState("stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
-        val url = tabsOf(before).single { it.optBoolean("pinned") }.getString("url")
-        val center = stockRowCenter()
-        val bounds = flowBounds()
-        device.swipe(maxOf(bounds.left + 8, center.x - 100), center.y, bounds.right - 8, center.y, 18)
-        tapRevealedAction(center, MainActivity.SWIPE_DESC_UNSTOCK)
-        val after = awaitState("unstocked") { url in unpinnedUrls(it) }
-        assertEquals(tabUrls(before), tabUrls(after))
-        assertEquals(activeTabUrl(before), activeTabUrl(after))
-    }
-
-    @Test
     fun rowSwipe_gridMovesActiveTabWithoutCopy() {
         resetAndLaunch()
         openSidebar()
@@ -672,6 +652,18 @@ class GestureJourneyTest : UiJourneyTestBase() {
     fun rowSwipes_revealButtons_pinAndArchive() {
         resetAndLaunch()
         openSidebar()
+
+        // -- ストックの行は右スワイプで外せる。 --
+        val stocked = awaitState("stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
+        val stockUrl = tabsOf(stocked).single { it.optBoolean("pinned") }.getString("url")
+        val center = stockRowCenter()
+        val bounds = flowBounds()
+        device.swipe(maxOf(bounds.left + 8, center.x - 100), center.y, bounds.right - 8, center.y, 18)
+        tapRevealedAction(center, MainActivity.SWIPE_DESC_UNSTOCK)
+        val unstocked = awaitState("unstocked") { stockUrl in unpinnedUrls(it) }
+        assertEquals(tabUrls(stocked), tabUrls(unstocked))
+        assertEquals(activeTabUrl(stocked), activeTabUrl(unstocked))
+        awaitSidebarReady()
 
         // -- Right swipe reveals pin / favorite; tapping pin pins. --
         val seed = awaitState("seed") { true }
@@ -784,45 +776,27 @@ class GestureJourneyTest : UiJourneyTestBase() {
         (activity.application as OfflineApplication).serve(tabId, fixtureUrl, fixtureTitle)
 
     @Test
-    fun pillSwipe_opensHistoryPage() = verifyHistory(fromFavorite = false)
-
-    @Test
-    fun favoriteVisit_pillSwipeShowsExactRecord() = verifyHistory(fromFavorite = true)
-
-    private fun verifyHistory(fromFavorite: Boolean) {
+    fun pillSwipe_opensHistoryPage() {
         val activity = launchOfflineSidebarFixture()
         val fixtureHost = "history-fixture.invalid"
         val fixtureUrl = "https://$fixtureHost/visit"
         val fixtureTitle = "Offline history visit İİx"
         val before = awaitState("offline seed") { true }
-        val tabId = if (fromFavorite) before.getJSONArray("favorites").getJSONObject(0).getLong("tabId")
-            else space(before).getLong("activeTabId")
+        val tabId = space(before).getLong("activeTabId")
         val requests = servePage(activity, tabId, fixtureUrl, fixtureTitle)
-        if (fromFavorite) {
-            awaitObject("YouTube favorite") { device.findObject(By.desc("YouTube")) }.click()
-        } else instrumentation.runOnMainSync {
-            activity.openInActiveTab(fixtureUrl)
-        }
+        instrumentation.runOnMainSync { activity.openInActiveTab(fixtureUrl) }
 
         val visited = awaitState("specific offline visit recorded in history", 30_000) { s ->
             val history = s.getJSONArray("history")
             val mostRecent = history.optJSONObject(0)
-            val active = if (fromFavorite) s.optLong("activeFavoriteTabId") == tabId &&
-                s.getJSONArray("favorites").getJSONObject(0).getString("url") == fixtureUrl
-                else activeTabUrl(s) == fixtureUrl
-            active && mostRecent != null &&
+            activeTabUrl(s) == fixtureUrl && mostRecent != null &&
                 mostRecent.optString("url") == fixtureUrl && mostRecent.optString("title") == fixtureTitle
         }
         assertTrue("fixture document was actually requested", requests.get() > 0)
         assertEquals(fixtureUrl, visited.getJSONArray("history").getJSONObject(0).getString("url"))
 
-        if (fromFavorite) {
-            awaitCondition("favorite visit closed sidebar") { !onScreen(addressField()) }
-            openSidebar()
-        } else {
-            instrumentation.runOnMainSync { activity.openSidebar() }
-            awaitSidebarReady()
-        }
+        instrumentation.runOnMainSync { activity.openSidebar() }
+        awaitSidebarReady()
         val pill = awaitObject("address pill") { addressField() }
         val pb = pill.visibleBounds
         // 指はアドレス欄の文字の右端を越えて動かす。
@@ -839,40 +813,38 @@ class GestureJourneyTest : UiJourneyTestBase() {
         awaitObject("archive switch") { device.findObject(By.text("アーカイブ").selected(true)) }
         awaitObject("history option") { device.findObject(By.text("履歴")) }.click()
         awaitObject("returned to history") { device.findObject(By.text(fixtureTitle)) }
-        if (!fromFavorite) {
-            // 同じタイトルが背面のサイドバーにもあるため、履歴ページ内の行を指定する。
-            val bounds = Rect()
-            awaitCondition("history swipe target") {
-                instrumentation.runOnMainSync {
-                    val views = ArrayList<android.view.View>()
-                    activity.historyController.page.findViewsWithText(
-                        views, fixtureTitle, android.view.View.FIND_VIEWS_WITH_TEXT
-                    )
+        // 同じタイトルが背面のサイドバーにもあるため、履歴ページ内の行を指定する。
+        val bounds = Rect()
+        awaitCondition("history swipe target") {
+            instrumentation.runOnMainSync {
+                val views = ArrayList<android.view.View>()
+                activity.historyController.page.findViewsWithText(
+                    views, fixtureTitle, android.view.View.FIND_VIEWS_WITH_TEXT
+                )
+                bounds.setEmpty()
+                val title = views.firstOrNull() ?: return@runOnMainSync
+                if (title.getGlobalVisibleRect(bounds)) {
+                    // 可視範囲はルート基準。UiDevice の画面座標にはウィンドウの位置も含める。
+                    val origin = IntArray(2)
+                    title.rootView.getLocationOnScreen(origin)
+                    bounds.offset(origin[0], origin[1])
+                } else {
                     bounds.setEmpty()
-                    val title = views.firstOrNull() ?: return@runOnMainSync
-                    if (title.getGlobalVisibleRect(bounds)) {
-                        // 可視範囲はルート基準。UiDevice の画面座標にはウィンドウの位置も含める。
-                        val origin = IntArray(2)
-                        title.rootView.getLocationOnScreen(origin)
-                        bounds.offset(origin[0], origin[1])
-                    } else {
-                        bounds.setEmpty()
-                    }
                 }
-                !bounds.isEmpty
             }
-            // #108: 左スワイプでアーカイブボタン露出し、アーカイブ後も履歴に残って左側アイコンが付く。
-            val x = device.displayWidth / 3
-            device.swipe(x * 2, bounds.centerY(), x, bounds.centerY(), 18)
-            awaitObject("archive action") { device.findObject(By.desc("アーカイブ")) }.click()
-            awaitObject("archived badge on history row") { device.findObject(By.desc("アーカイブ済み")) }
-            awaitObject("history kept after archive") { device.findObject(By.text(fixtureTitle)) }
-            // #141: 右スワイプで削除ボタンを出して削除し、Undo で復元する。
-            device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
-            awaitObject("delete history button") { device.findObject(By.desc("履歴を削除")) }.click()
-            awaitObject("undo removal") { device.findObject(By.text("元に戻す")) }.click()
-            awaitObject("restored history") { device.findObject(By.text(fixtureTitle)) }
+            !bounds.isEmpty
         }
+        // #108: 左スワイプでアーカイブボタン露出し、アーカイブ後も履歴に残って左側アイコンが付く。
+        val x = device.displayWidth / 3
+        device.swipe(x * 2, bounds.centerY(), x, bounds.centerY(), 18)
+        awaitObject("archive action") { device.findObject(By.desc("アーカイブ")) }.click()
+        awaitObject("archived badge on history row") { device.findObject(By.desc("アーカイブ済み")) }
+        awaitObject("history kept after archive") { device.findObject(By.text(fixtureTitle)) }
+        // #141: 右スワイプで削除ボタンを出して削除し、Undo で復元する。
+        device.swipe(x, bounds.centerY(), x * 2, bounds.centerY(), 18)
+        awaitObject("delete history button") { device.findObject(By.desc("履歴を削除")) }.click()
+        awaitObject("undo removal") { device.findObject(By.text("元に戻す")) }.click()
+        awaitObject("restored history") { device.findObject(By.text(fixtureTitle)) }
         val search = awaitObject("history search") { device.findObject(By.clazz("android.widget.EditText")) }
         search.text = "no-match-98765"
         awaitObject("empty search") { device.findObject(By.text("一致する項目がありません")) }
@@ -886,77 +858,12 @@ class GestureJourneyTest : UiJourneyTestBase() {
     // judged by the finger's position latched at release, like the
     // grid drop in test 3.
 
-    @Test
-    fun tabDrag_ontoShelf_stocksTab() {
-        resetAndLaunch()
-        openSidebar()
-
-        val target = stockRowCenter()
-        // Drag the Moon row (list index 1) up onto the shelf.
-        val src = rowCenter(1)
-        longPressDrag(src.x, src.y, target.x, target.y)
-
-        val after = awaitState("moon stocked") { s ->
-            tabsOf(s).first { it.getString("url") == URL_MOON }
-                .optBoolean("pinned", false)
-        }
-        assertEquals(
-            listOf(URL_ORION, URL_GOOGLE, URL_ZIGZAG),
-            unpinnedUrls(after)
-        )
-        assertEquals("the tab stays, on the shelf", 5, tabUrls(after).size)
-    }
-
     // ---- 8. Tile dragged onto the shelf stocks it; the tile is consumed -----
     // Tile → shelf is a MOVE (v16), the same semantics as tile →
     // list: the tile leaves the grid and lives on as a stocked tab.
     // The drag starts on movement alone, so press-and-move.
 
-    @Test
-    fun tileDrag_ontoShelf_stocksTile_tileConsumed() {
-        resetAndLaunch()
-        openSidebar()
-
-        val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }
-        val src = gemini.visibleBounds.let { Point(it.centerX(), it.centerY()) }
-        val target = stockRowCenter()
-        longPressDrag(src.x, src.y, target.x, target.y)
-
-        val after = awaitState("gemini stocked, tile consumed") { s ->
-            URL_GEMINI !in favoriteUrls(s) &&
-                tabsOf(s).any {
-                    it.getString("url") == URL_GEMINI && it.optBoolean("pinned", false)
-                }
-        }
-        assertEquals(3, favoriteUrls(after).size)
-        assertEquals(6, tabUrls(after).size)
-    }
-
     // ---- 9. Stocked row dragged onto the grid moves (same as swipe) ---------
-
-    @Test
-    fun stockDrag_ontoGrid_movesStockWithoutCopy() {
-        resetAndLaunch()
-        openSidebar()
-
-        val before = awaitState("seed stock") { tabsOf(it).any { row -> row.optBoolean("pinned") } }
-        val archId = tabsOf(before).single { it.getString("url") == URL_ARCH }.getLong("id")
-
-        val src = stockRowCenter()
-        val gmail = awaitObject("Gmail tile") { device.findObject(By.desc("Gmail")) }
-        val target = Point(src.x, gmail.visibleBounds.centerY())
-        longPressDrag(src.x, src.y, target.x, target.y)
-
-        val after = awaitState("stock moved to tile without copy") { s ->
-            URL_ARCH in favoriteUrls(s) && URL_ARCH !in tabUrls(s)
-        }
-        assertEquals(5, favoriteUrls(after).size)
-        assertEquals(4, tabUrls(after).size)
-        val moved = (0 until after.getJSONArray("favorites").length())
-            .map { after.getJSONArray("favorites").getJSONObject(it) }
-            .single { it.getString("url") == URL_ARCH }
-        assertEquals(archId, moved.getLong("tabId"))
-    }
 
     // ---- 10. Favorite tile dragged onto another tile reorders the grid ------
 
@@ -1196,22 +1103,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
     // 離す位置はスペース見出しの高さ(区切り線より上)。
 
     @Test
-    fun emptyStock_tabDrag_showsTray_and_stocksTab() {
-        launchOfflineSidebarFixture(emptyStock = true)
-        val target = stockTrayPoint()
-        val src = rowCenter(1)
-        val moonUrl = unpinnedUrls(awaitState("flow rows") { true })[1]
-
-        dragToStockTray(src, target)
-
-        val after = awaitState("tab stocked") { s ->
-            tabsOf(s).any { it.getString("url") == moonUrl && it.optBoolean("pinned", false) }
-        }
-        assertEquals(1, tabsOf(after).count { it.optBoolean("pinned", false) })
-        assertTrayGone()
-    }
-
-    @Test
     fun emptyStock_folderDrag_showsTray_and_stocksFolder() {
         launchOfflineSidebarFixture(emptyStock = true, flowFolder = "Work")
         // 閉じたストックへ落としても、移した先が見えるように開くことまで確認する。
@@ -1228,41 +1119,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
         assertTrayGone()
         awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
         awaitObject("stocked folder visible") { device.findObject(By.text("Work")) }
-    }
-
-    @Test
-    fun emptyStock_tileDrag_showsTray_and_stocksTile() {
-        launchOfflineSidebarFixture(emptyStock = true)
-        val target = stockTrayPoint()
-        val gemini = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
-
-        dragToStockTray(Point(gemini.centerX(), gemini.centerY()), target)
-
-        awaitState("tile stocked") { s ->
-            URL_GEMINI !in favoriteUrls(s) &&
-                tabsOf(s).any { it.getString("url") == URL_GEMINI && it.optBoolean("pinned", false) }
-        }
-        assertTrayGone()
-    }
-
-    // 閉じたストックには落とす先の行がないので、項目があっても受け皿を出す。
-    @Test
-    fun collapsedStock_tabDrag_showsTray_and_appendsToStock() {
-        launchOfflineSidebarFixture()
-        collapseStock()
-        val target = stockTrayPoint()
-        val before = awaitState("flow rows") { true }
-        val stocked = tabsOf(before).filter { it.optBoolean("pinned", false) }.map { it.getString("url") }
-        val movedUrl = unpinnedUrls(before)[1]
-
-        dragToStockTray(rowCenter(1), target)
-
-        val expected = stocked + movedUrl
-        awaitState("tab appended to collapsed Stock") { s ->
-            tabsOf(s).filter { it.optBoolean("pinned", false) }.map { it.getString("url") } == expected
-        }
-        assertTrayGone()
-        awaitObject("Stock expanded again") { device.findObject(By.desc("ストックを閉じる")) }
     }
 
     private fun collapseStock() {

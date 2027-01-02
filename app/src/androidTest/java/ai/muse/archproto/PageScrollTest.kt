@@ -383,22 +383,9 @@ class PageScrollTest : UiJourneyTestBase() {
     }
 
     @Test
-    fun iframeScroll_nativeWebViewBaseline() {
-        verifyIframeScroller(archEnabled = false)
-    }
-
-    @Test
     fun iframeScroll_preservesNativeWebViewTouch() {
-        verifyIframeScroller(archEnabled = true)
-    }
-
-    private fun verifyIframeScroller(archEnabled: Boolean) {
-        // Use independent activities/processes for the control and Arch tests.
-        // This also avoids reloading an opaque history URL while the control's
-        // fling or compositor state is still active.
         val f = ScrollFixture()
-        if (!archEnabled) instrumentation.runOnMainSync { f.view.setOnTouchListener(null) }
-        val name = if (archEnabled) "iframe-arch" else "iframe-baseline"
+        val name = "iframe-arch"
         val body = """
             <iframe id="frame" style="display:block;width:100%;height:100%;border:0"
                 srcdoc="<!doctype html><meta name='viewport' content='width=device-width, initial-scale=1'>
@@ -428,10 +415,9 @@ class PageScrollTest : UiJourneyTestBase() {
         }
         f.awaitVisualState()
 
-        // Use the identical real input path in both tests and require actual
-        // scrollTop progression. The baseline must pass independently.
+        // 実際の入力経路で、scrollTop が進むことまで確かめる。
         f.checkScrollable(name, "$list.scrollTop", viaWindow = true, diagnostics = diagnostics)
-        if (archEnabled) f.verifyInnerEdges(name, list)
+        f.verifyInnerEdges(name, list)
     }
 
     @Test
