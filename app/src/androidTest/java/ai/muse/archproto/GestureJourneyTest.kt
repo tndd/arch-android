@@ -354,9 +354,6 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val activity = launchOfflineSidebarFixture(extraTabs = 30)
         val before = awaitState("long list") { unpinnedUrls(it).size > 30 }
         val grid = awaitObject("Gemini tile") { device.findObject(By.desc("Gemini")) }.visibleBounds
-        // UiAutomator の範囲は実際の一覧より下へはみ出すことがあるため、アプリ側の座標を使う。
-        val list = Rect()
-        instrumentation.runOnMainSync { assertTrue(activity.tabRecycler.getGlobalVisibleRect(list)) }
         // 小さい画面ではタブ行が下端の自動スクロール域にしか見えないため、グリッドの分だけ先に送る。
         instrumentation.runOnMainSync { activity.tabRecycler.scrollBy(0, activity.favBox.height) }
         instrumentation.waitForIdleSync()
@@ -364,13 +361,21 @@ class GestureJourneyTest : UiJourneyTestBase() {
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Int, y: Int) = inject(action, x.toFloat(), y.toFloat(), down)
         fun holdAtEdge(direction: Int) {
-            val y = if (direction > 0) list.bottom - 5 else list.top + 5
-            send(MotionEvent.ACTION_MOVE, src.x, y)
+            // 一覧の高さは表示直後に変わることがあるため、その時点の端を測り直して指を置き続ける。
+            // 急な移動の直後は Android が先読みした座標を届け、同じ座標を送る間は戻らないので 1px 揺らす。
+            var jitter = 0
             awaitCondition("drag reaches edge $direction") {
                 var reached = false
+                val list = Rect()
                 instrumentation.runOnMainSync {
+                    assertTrue(activity.tabRecycler.getGlobalVisibleRect(list))
                     reached = activity.dragInProgress && !activity.tabRecycler.canScrollVertically(direction) &&
                         activity.tabRecycler.canScrollVertically(-direction)
+                }
+                if (!reached) {
+                    jitter = 1 - jitter
+                    val edge = if (direction > 0) list.bottom - 5 else list.top + 5
+                    send(MotionEvent.ACTION_MOVE, src.x, edge - direction * jitter)
                 }
                 reached
             }
