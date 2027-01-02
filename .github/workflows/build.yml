@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    # ready_for_review はドラフト解除の時点で画面テストを動かすために必要。
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # Cancel only superseded runs of the same pull request. Pushes/tags/manual
@@ -75,10 +73,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # ドラフト PR は assemble だけを動かす。後続の build と release は連動して skipped になる。
+  # PR は assemble だけを動かす。画面テストは main へのマージと手動実行で動かし、
+  # 後続の build と release は連動して skipped になる。
   instrumentation:
     needs: assemble
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
