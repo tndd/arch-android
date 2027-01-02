@@ -347,9 +347,9 @@ internal fun MainActivity.refreshTabRow(tabId: Long) {
  *  (v10): folder headers with their visible children, then the
  *  unfiled tabs, then the create-folder footer. Rebuilding means
  *  re-deriving that list from state and handing it over. */
-internal fun MainActivity.rebuildTabList() {
+internal fun MainActivity.rebuildTabList(animate: Boolean = true) {
     if (!uiReady) return
-    tabAdapter.submit(buildTabListItems())
+    tabAdapter.submit(buildTabListItems(), animate)
 }
 
 private fun MainActivity.buildTabListItems(): MutableList<TabListItem> {
