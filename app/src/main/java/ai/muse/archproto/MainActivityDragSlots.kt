@@ -67,61 +67,32 @@ internal fun MainActivity.collectPinnedFolderBlocks(): List<FolderBlock> {
     return blocks
 }
 
+/**
+ * 画面にある行をフォルダごとにまとめる。一覧は画面外の行を持たないため、
+ * 並び順ではなく各行のデータで所属を判定し、見出しがなくても子の行を含める。
+ */
 internal fun MainActivity.collectFlowFolderBlocks(): List<FolderBlock> {
     if (!uiReady || !tabRecycler.isAttachedToWindow) return emptyList()
-    val ordered = mutableListOf<Pair<View, Rect>>()
-    for (i in 0 until tabRecycler.childCount) {
-        val child = tabRecycler.getChildAt(i)
-        ordered += child to screenRect(child)
-    }
-    ordered.sortBy { it.second.top }
-
-    val blocks = mutableListOf<FolderBlock>()
-    var curFolder: FolderData? = null
-    var curHeader: View? = null
-    var curChildren = mutableListOf<View>()
-    var curRect: Rect? = null
-
-    fun flush() {
-        val f = curFolder
-        val h = curHeader
-        val r = curRect
-        if (f != null && h != null && r != null) {
-            blocks += FolderBlock(f, h, curChildren.toList(), r)
-        }
-        curFolder = null
-        curHeader = null
-        curChildren = mutableListOf()
-        curRect = null
-    }
-
-    for ((child, rect) in ordered) {
-        when (val holder = tabRecycler.getChildViewHolder(child)) {
-            is FolderRowHolder -> {
-                val f = holder.folder
-                if (f != null) {
-                    flush()
-                    curFolder = f
-                    curHeader = child
-                    curRect = Rect(rect)
-                } else {
-                    flush()
-                }
+    val headers = mutableMapOf<Long, View>()
+    val children = mutableMapOf<Long, MutableList<View>>()
+    val rects = mutableMapOf<FolderData, Rect>()
+    val rows = (0 until tabRecycler.childCount).map { tabRecycler.getChildAt(it) }
+        .map { it to screenRect(it) }
+        .sortedBy { it.second.top }
+    for ((child, rect) in rows) {
+        val folder = when (val holder = tabRecycler.getChildViewHolder(child)) {
+            is FolderRowHolder -> holder.folder?.also { headers[it.id] = child }
+            is TabRowHolder -> holder.tab?.folderId?.let { id ->
+                space.folders.firstOrNull { it.id == id }
+                    ?.also { children.getOrPut(id) { mutableListOf() } += child }
             }
-            is TabRowHolder -> {
-                val t = holder.tab
-                if (curFolder != null && t != null && t.folderId == curFolder!!.id) {
-                    curChildren += child
-                    curRect?.union(rect)
-                } else {
-                    flush()
-                }
-            }
-            else -> flush()
-        }
+            else -> null
+        } ?: continue
+        rects[folder]?.union(rect) ?: run { rects[folder] = Rect(rect) }
     }
-    flush()
-    return blocks
+    return rects.map { (folder, rect) ->
+        FolderBlock(folder, headers[folder.id], children[folder.id].orEmpty(), rect)
+    }.sortedBy { it.rect.top }
 }
 
 private fun MainActivity.collectPinnedUnfiledTabs(): List<Triple<View, Rect, TabData>> {
