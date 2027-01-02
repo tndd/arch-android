@@ -105,26 +105,33 @@ internal class TabNavigationClient(
         manager.injectScripts(view, url)
     }
 
-    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-        super.doUpdateVisitedHistory(view, url, isReload)
-        manager.pageTone.onDocumentCommitted(view, url)
-        activity.applyTextZoomForWebView(view, url)
-        manager.injectScripts(view, url)
-        val backForward = view.copyBackForwardList()
-        val index = backForward.currentIndex
-        val previousUrl = if (index > 0) backForward.getItemAtIndex(index - 1)?.url else null
-        val visited = visits.onUrlCommitted(url, index, previousUrl)
-        if (!isHistoryRecordableUrl(url)) return
-        if (visited) recordVisit(view, url)
-        var changed = visited
+    private fun applyDocumentSettings(view: WebView, url: String, isPageFinished: Boolean) {
+        if (isPageFinished) {
+            activity.applyTextZoomForWebView(view, url)
+            manager.injectScripts(view, url)
+            manager.pageTone.onPageFinished(view, url)
+        } else {
+            manager.pageTone.onDocumentCommitted(view, url)
+            activity.applyTextZoomForWebView(view, url)
+            manager.injectScripts(view, url)
+        }
+    }
+
+    private fun syncTabMetadata(view: WebView, url: String, clearSwipeGuard: Boolean): Boolean {
+        var changed = false
         val tab = activity.findTabById(tabId)
         if (tab != null) {
+            if (clearSwipeGuard && tab.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
+                activity.swipeGuardId = -1L
+                activity.swipeGuardUrl = null
+            }
             if (tab.url != url) {
                 tab.url = url
                 changed = true
             }
-            if (!view.title.isNullOrBlank() && tab.title != view.title) {
-                tab.title = view.title!!
+            val title = view.title
+            if (!title.isNullOrBlank() && tab.title != title) {
+                tab.title = title
                 changed = true
             }
         } else {
@@ -133,18 +140,35 @@ internal class TabNavigationClient(
                     fav.currentUrl = url
                     changed = true
                 }
-                if (!view.title.isNullOrBlank() && fav.currentTitle != view.title) {
-                    fav.currentTitle = view.title!!
+                val title = view.title
+                if (!title.isNullOrBlank() && fav.currentTitle != title) {
+                    fav.currentTitle = title
                     changed = true
                 }
             }
         }
-        if (changed) {
-            activity.saveState()
-            if (activity.state.activeDisplayTabId() == tabId) {
-                activity.refreshSidebarDynamic()
-                activity.probeWebSystemBarColors(view)
-            }
+        return changed
+    }
+
+    private fun notifyStateUpdated(view: WebView) {
+        activity.saveState()
+        if (activity.state.activeDisplayTabId() == tabId) {
+            activity.refreshSidebarDynamic()
+            activity.probeWebSystemBarColors(view)
+        }
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        applyDocumentSettings(view, url, isPageFinished = false)
+        val backForward = view.copyBackForwardList()
+        val index = backForward.currentIndex
+        val previousUrl = if (index > 0) backForward.getItemAtIndex(index - 1)?.url else null
+        val visited = visits.onUrlCommitted(url, index, previousUrl)
+        if (!isHistoryRecordableUrl(url)) return
+        if (visited) recordVisit(view, url)
+        if (syncTabMetadata(view, url, clearSwipeGuard = false) || visited) {
+            notifyStateUpdated(view)
         }
     }
 
@@ -211,29 +235,10 @@ internal class TabNavigationClient(
         // 抑制フラグは記録しないページでも消費し、次のページへ持ち越さない。
         val visited = visits.onPageFinished(url, quiet = manager.consumeHistorySuppression(tabId))
         if (isNewTabUrl(url)) return
-        activity.applyTextZoomForWebView(view, url)
-        manager.injectScripts(view, url)
-        manager.pageTone.onPageFinished(view, url)
-        val tab = activity.findTabById(tabId)
-        if (tab != null) {
-            if (tab.id == activity.swipeGuardId && url != activity.swipeGuardUrl) {
-                activity.swipeGuardId = -1L
-                activity.swipeGuardUrl = null
-            }
-            tab.url = url
-            if (!view.title.isNullOrBlank()) tab.title = view.title!!
-        } else {
-            activity.state.findFavoriteByTabId(tabId)?.let { fav ->
-                fav.currentUrl = url
-                if (!view.title.isNullOrBlank()) fav.currentTitle = view.title!!
-            }
-        }
+        applyDocumentSettings(view, url, isPageFinished = true)
+        syncTabMetadata(view, url, clearSwipeGuard = true)
         if (visited) recordVisit(view, url)
-        activity.saveState()
-        if (activity.state.activeDisplayTabId() == tabId) {
-            activity.refreshSidebarDynamic()
-            activity.probeWebSystemBarColors(view)
-        }
+        notifyStateUpdated(view)
         view.postDelayed({
             if (!activity.isDestroyed &&
                 activity.uiReady &&
