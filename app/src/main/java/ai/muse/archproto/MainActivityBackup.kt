@@ -135,7 +135,7 @@ internal fun MainActivity.applyImportedBrowserState(imported: BrowserState) {
     state = imported
     state.markHistoryModified()
     saveState(immediate = true)
-    applyDarkMode()
+    applyPageTone()
     val activeFav = state.activeFavorite()
     if (activeFav != null) {
         showFavoriteWebView(activeFav, quietInitialLoad = true)

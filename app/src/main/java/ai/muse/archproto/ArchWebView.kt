@@ -1,10 +1,15 @@
 package ai.muse.archproto
 
+import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.PorterDuff
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.webkit.WebView
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /** バックグラウンド再生中は Chromium に非表示を通知しない。 */
 internal class ArchWebView(
@@ -14,6 +19,44 @@ internal class ArchWebView(
 ) : WebView(context) {
     init {
         overScrollMode = View.OVER_SCROLL_NEVER
+    }
+
+    var pageLook: PageLook? = null
+        private set
+    private var dimAmount = 0f
+    private var dimAnimator: ValueAnimator? = null
+
+    /** ページの明暗を再読み込みなしで切り替える。 */
+    fun applyPageLook(next: PageLook) {
+        val previous = pageLook
+        if (next == previous) return
+        pageLook = next
+        (context as? PageToneContext)?.setDark(next.dark)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            // テーマは設定が変わったときに読み直されるため、必ず一度変えてから目的の値にする。
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, !next.darkens)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, next.darkens)
+        }
+        val target = if (next.dims) 1f else 0f
+        dimAnimator?.cancel()
+        if (previous == null || !isShown) {
+            dimAmount = target
+            invalidate()
+            return
+        }
+        dimAnimator = ValueAnimator.ofFloat(dimAmount, target).apply {
+            duration = 220L
+            addUpdateListener {
+                dimAmount = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        dimAnimator?.end()
+        super.onDetachedFromWindow()
     }
 
     var onScrollProbeEvaluation: (() -> Unit)? = null
@@ -104,6 +147,9 @@ internal class ArchWebView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (dimAmount > 0f && !pipTransform) {
+            pageLook?.let { canvas.drawColor(it.overlayColor(dimAmount), PorterDuff.Mode.MULTIPLY) }
+        }
         val restore = pipRestore ?: return
         val parentColor = ((parent as? View)?.background as? ColorDrawable)?.color
             ?.takeIf { android.graphics.Color.alpha(it) > 0 }
@@ -124,7 +170,7 @@ internal class ArchWebView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
-        val pip = (context as? android.app.Activity)?.isInPictureInPictureMode == true
+        val pip = (((context as? PageToneContext)?.baseContext ?: context) as? Activity)?.isInPictureInPictureMode == true
         if (pip && w > 0 && h > 0 && pageWidth > 0 && pageHeight > 0 && visibility == VISIBLE) {
             pipTransform = true
             val scale = maxOf(w.toFloat() / pageWidth, h.toFloat() / pageHeight)

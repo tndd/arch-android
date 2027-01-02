@@ -16,58 +16,53 @@ internal object SystemBarTintParser {
 
     private val RGB_CSS_REGEX = Regex("""^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$""")
 
-    val PROBE_JS: String = """
+    /**
+     * ページの上端と下端に見えている色を読む。半透明の幕は下の背景と重ねた色にする。
+     * 読めるのは暗色化前の色なので、[darkens] のときは重ねる前に明るい色を暗色化後の色へ直す。
+     */
+    fun probeJs(darkens: Boolean): String = """
         (function() {
           try {
-            function normalizeCssColor(raw) {
-              if (!raw) return null;
-              var el = document.createElement('span');
-              el.style.color = '';
-              el.style.color = raw;
-              if (!el.style.color) return null;
-              var host = document.body || document.documentElement;
-              if (!host) return raw;
-              el.style.display = 'none';
-              host.appendChild(el);
-              var resolved = getComputedStyle(el).color;
-              host.removeChild(el);
-              return resolved || raw;
-            }
-            function visibleBg(el) {
-              var cur = el;
-              while (cur && cur.nodeType === 1) {
-                var cs = getComputedStyle(cur);
-                if (cs && cs.backgroundColor && cs.backgroundColor !== 'transparent' && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-                  var m = cs.backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
-                  if (m && (m[4] === undefined || parseFloat(m[4]) >= 0.25)) {
-                    return cs.backgroundColor;
-                  }
-                }
-                cur = cur.parentElement;
+            var ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            function rgba(raw) {
+              if (!raw || raw === 'transparent' || !CSS.supports('color', raw)) return null;
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = raw;
+              ctx.fillRect(0, 0, 1, 1);
+              var d = ctx.getImageData(0, 0, 1, 1).data;
+              if (d[3] === 0) return null;
+              var c = [d[0], d[1], d[2], d[3] / 255];
+              if ($darkens && (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000 > ${PageLook.DARK_MAX_BRIGHTNESS}) {
+                c[0] = c[1] = c[2] = 18;
               }
-              return null;
+              return c;
             }
+            function over(top, base) {
+              var a = top[3];
+              return [0, 1, 2].map(function(i) { return Math.round(top[i] * a + base[i] * (1 - a)); }).concat(1);
+            }
+            function visibleBg(el, base) {
+              var layers = [];
+              for (var cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+                var c = rgba(getComputedStyle(cur).backgroundColor);
+                if (c) layers.push(c);
+                if (c && c[3] >= 1) break;
+              }
+              return layers.reduceRight(function(under, c) { return over(c, under); }, base);
+            }
+            function css(c) { return 'rgb(' + c[0] + ', ' + c[1] + ', ' + c[2] + ')'; }
             var metaTop = null;
             var metas = document.querySelectorAll('meta[name="theme-color" i]');
-            for (var i = 0; i < metas.length; i++) {
+            for (var i = 0; i < metas.length && !metaTop; i++) {
               var media = metas[i].getAttribute('media');
-              if (!media || (window.matchMedia && window.matchMedia(media).matches)) {
-                var c = metas[i].getAttribute('content');
-                if (c && c.trim()) {
-                  var norm = normalizeCssColor(c.trim());
-                  if (norm) { metaTop = norm; break; }
-                }
-              }
+              if (!media || window.matchMedia(media).matches) metaTop = rgba((metas[i].getAttribute('content') || '').trim());
             }
             var w = Math.max(1, window.innerWidth || 360);
             var h = Math.max(1, window.innerHeight || 640);
-            var topEl = document.elementFromPoint(w * 0.5, 4);
-            var bottomEl = document.elementFromPoint(w * 0.5, Math.max(4, h - 6));
-            var docBg = visibleBg(document.body) || visibleBg(document.documentElement);
-            var top = metaTop || visibleBg(topEl) || docBg;
-            var bottom = visibleBg(bottomEl) || docBg || top;
-            var darkened = document.documentElement.getAttribute('data-arch-dark') === '1';
-            return JSON.stringify({ top: top || '', bottom: bottom || '', darkened: darkened });
+            var docBg = visibleBg(document.body || document.documentElement, rgba('white'));
+            var top = metaTop ? over(metaTop, docBg) : visibleBg(document.elementFromPoint(w * 0.5, 4), docBg);
+            var bottom = visibleBg(document.elementFromPoint(w * 0.5, Math.max(4, h - 6)), docBg);
+            return JSON.stringify({ top: css(top), bottom: css(bottom) });
           } catch (e) {
             return '';
           }
@@ -136,14 +131,8 @@ internal object SystemBarTintParser {
         if (unquoted.isBlank()) return null
         return try {
             val obj = JSONObject(unquoted)
-            // 暗色化フィルタの適用中は、読んだ色ではなく画面に見える色に合わせる。
-            val darkened = obj.optBoolean("darkened", false)
-            fun visible(key: String): Int? {
-                val color = parseCssColor(obj.optString(key, "")) ?: return null
-                return if (darkened) WebDarkModeEngine.filteredColor(color) else color
-            }
-            val top = visible("top")
-            val bottom = visible("bottom")
+            val top = parseCssColor(obj.optString("top", ""))
+            val bottom = parseCssColor(obj.optString("bottom", ""))
             if (top == null && bottom == null) null else PageBarColors(top ?: bottom, bottom ?: top)
         } catch (_: Exception) {
             null

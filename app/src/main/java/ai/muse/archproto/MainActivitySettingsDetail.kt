@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.view.View
+import android.widget.SeekBar
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.provider.Settings
 import android.view.Gravity
@@ -79,12 +82,12 @@ internal fun SettingsController.refreshDetailedSettings() {
         showDomainDesktopManager()
     }
 
-    val customDarkCount = activity.state.domainDarkModes.size
-    val domainDarkRow = navRow(
-        title = "サイト別のダークモード",
-        valueText = if (customDarkCount == 0) "なし" else "${customDarkCount}件"
+    val siteToneCount = activity.state.domainPageTones.size
+    val siteToneRow = navRow(
+        title = "サイト別のページの明暗",
+        valueText = if (siteToneCount == 0) "なし" else "${siteToneCount}件"
     ) {
-        showDomainDarkModeManager()
+        showSitePageToneManager()
     }
 
     val themeModeValue = when (activity.state.appThemeMode) {
@@ -104,7 +107,7 @@ internal fun SettingsController.refreshDetailedSettings() {
             else -> THEME_MODE_SYSTEM
         }
         activity.saveState()
-        activity.applyDarkMode()
+        activity.applyPageTone()
         activity.refreshSidebarDynamic()
     }
 
@@ -113,13 +116,24 @@ internal fun SettingsController.refreshDetailedSettings() {
         defaultZoomRow,
         domainZoomsRow,
         domainDesktopRow,
-        toggleRow("Web ダークモード", "ライト専用ページを自動で暗色化（Dark Reader 風・即時反映）", activity.state.darkMode) { on ->
-            activity.state.setDefaultDarkMode(on)
-            activity.saveState()
-            activity.applyDarkMode()
-            refreshDetailedSettings()
+        LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply {
+                text = "ページの明暗"
+                textSize = TextSize.ITEM
+                setTextColor(activity.textMain)
+                setPadding(activity.dp(14), activity.dp(12), activity.dp(14), 0)
+            })
+            addView(PageToneRow(activity, url = null, cardSurfaceColor(0x6E)))
         },
-        domainDarkRow
+        percentSliderRow(
+            "ライトの減光", activity.state.dimPercent,
+            PageLook.MIN_DIM_PERCENT, PageLook.MAX_DIM_PERCENT
+        ) { activity.state.dimPercent = it },
+        percentSliderRow(
+            "ライトのセピア", activity.state.sepiaPercent, 0, PageLook.MAX_SEPIA_PERCENT
+        ) { activity.state.sepiaPercent = it },
+        siteToneRow
     ))
 
     // 2. Privacy & Media
@@ -304,26 +318,83 @@ internal fun SettingsController.showDomainDesktopManager() {
     }
 }
 
-internal fun SettingsController.showDomainDarkModeManager() {
-    val entries = activity.state.domainDarkModes.entries.sortedBy { it.key }
+/** ライトのページの見え方を割合で選ぶ行。指を離した時点でページに反映する。 */
+private fun SettingsController.percentSliderRow(
+    title: String,
+    initial: Int,
+    minPercent: Int,
+    maxPercent: Int,
+    store: (Int) -> Unit
+): View {
+    val step = PageLook.PERCENT_STEP
+    val row = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(6))
+    }
+    val value = TextView(activity).apply {
+        text = "$initial%"
+        textSize = TextSize.LABEL
+        setTextColor(activity.muted)
+    }
+    row.addView(LinearLayout(activity).apply {
+        addView(TextView(activity).apply {
+            text = title
+            textSize = TextSize.ITEM
+            setTextColor(activity.textMain)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(value)
+    })
+    val accent = ColorStateList.valueOf(activity.themePalette.accentColor)
+    row.addView(SeekBar(activity).apply {
+        contentDescription = title
+        min = minPercent / step
+        max = maxPercent / step
+        progress = initial / step
+        progressTintList = accent
+        thumbTintList = accent
+        var current = initial
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                val percent = progress * step
+                if (percent == current) return
+                current = percent
+                store(percent)
+                value.text = "$percent%"
+                activity.hapticTick(bar)
+                // 指で引いている間は反映を待つ。読み上げ操作などはその場で反映する。
+                if (!bar.isPressed) commit()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = commit()
+            private fun commit() {
+                activity.saveState()
+                activity.applyPageTone()
+            }
+        })
+    }, LinearLayout.LayoutParams(-1, activity.dp(TOUCH_TARGET_DP)))
+    return row
+}
+
+internal fun SettingsController.showSitePageToneManager() {
+    val entries = activity.state.domainPageTones.entries.sortedBy { it.key }
     if (entries.isEmpty()) {
-        activity.showInfoSnackbar("サイト別のダークモード設定はありません")
+        activity.showInfoSnackbar("サイト別のページの明暗の設定はありません")
         return
     }
-    val items = entries.map { (domain, enabled) ->
-        "$domain（${if (enabled) "常に ON" else "除外 (OFF)"}）— 全体設定に戻す"
+    val items = entries.map { (domain, tone) ->
+        "$domain（${if (tone.enabled) tone.mode.label else "OFF"}）— 全体設定に戻す"
     } + listOf("すべて消去")
-    activity.showDarkMenuDialog("サイト別のダークモード", items) { which ->
+    activity.showDarkMenuDialog("サイト別のページの明暗", items) { which ->
         if (which == entries.size) {
-            activity.state.domainDarkModes.clear()
-            activity.showInfoSnackbar("サイト別のダークモード設定をリセットしました")
+            activity.state.domainPageTones.clear()
+            activity.showInfoSnackbar("サイト別のページの明暗をリセットしました")
         } else {
             val d = entries[which].key
-            activity.state.domainDarkModes.remove(d)
+            activity.state.domainPageTones.remove(d)
             activity.showInfoSnackbar("$d を全体設定に戻しました")
         }
         activity.saveState()
-        activity.applyDarkMode()
+        activity.applyPageTone()
         refreshDetailedSettings()
     }
 }

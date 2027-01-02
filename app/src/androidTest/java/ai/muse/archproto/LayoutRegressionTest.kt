@@ -205,14 +205,14 @@ class LayoutRegressionTest : UiJourneyTestBase() {
             checkZoomTrack()
             val global = shown.indexOf("全体")
             assertEquals(0, shown.indexOf("このサイト"))
-            assertTrue(shown.indexOf("ダークモード") in 1 until global)
+            assertTrue(shown.indexOf("このサイトのみ") in 1 until global)
             assertTrue(shown.indexOf("広告ブロック") > global)
             assertEquals(1, shown.count { it == "すべての設定" })
-            assertEquals(1, shown.count { "ダークモード" in it })
             activity.hideSettingsPage()
             activity.addTab()
             activity.showSettingsPage()
-            assertFalse("ページがなければサイトの欄は出さない", "このサイト" in texts(activity.settingsController.quickBody))
+            val withoutPage = texts(activity.settingsController.quickBody)
+            assertTrue("ページがなければサイトの欄は出さない", withoutPage.none { it.startsWith("このサイト") })
         }
     }
 
