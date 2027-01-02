@@ -69,6 +69,7 @@ internal fun serializeBrowserState(
             ho.put("title", h.title)
             ho.put("url", h.url)
             ho.put("time", h.time)
+            if (h.spaceId > 0L) ho.put("spaceId", h.spaceId)
             histArr.put(ho)
         }
     }
@@ -81,6 +82,7 @@ internal fun serializeBrowserState(
             ao.put("title", a.title)
             ao.put("url", a.url)
             ao.put("time", a.time)
+            if (a.spaceId > 0L) ao.put("spaceId", a.spaceId)
             archArr.put(ao)
         }
     }
@@ -225,7 +227,8 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             history += HistoryEntry(
                 ho.optString("title", ""),
                 url,
-                ho.optLong("time", 0L)
+                ho.optLong("time", 0L),
+                ho.optLong("spaceId", 0L)
             )
         }
 
@@ -239,7 +242,8 @@ internal fun deserializeBrowserState(root: JSONObject): BrowserState? {
             archive += ArchiveEntry(
                 ao.optString("title", ""),
                 url,
-                ao.optLong("time", 0L)
+                ao.optLong("time", 0L),
+                ao.optLong("spaceId", 0L)
             )
         }
 

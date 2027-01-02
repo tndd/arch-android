@@ -58,6 +58,28 @@ internal class HistoryAdapter(
         revealed = null
     }
 
+    private var revealKey: String? = null
+    private var revealFraction = 1f
+
+    private fun spaceColor(spaceId: Long): Int =
+        activity.state.spaces.firstOrNull { it.id == spaceId }?.color ?: UNKNOWN_SPACE_COLOR
+
+    private fun railNeighbor(node: RailNode?): Pair<Int, RailDot>? = node?.let { spaceColor(it.spaceId) to it.dot }
+
+    /** [key] のまとまりの中の行を、本来の高さの [fraction] 倍で表示する。 */
+    fun setReveal(list: RecyclerView, key: String?, fraction: Float) {
+        revealKey = key
+        revealFraction = fraction
+        for (i in 0 until list.childCount) {
+            (list.getChildViewHolder(list.getChildAt(i)) as? EntryHolder)?.applyReveal(list.width)
+        }
+    }
+
+    // 画面外に控えていた行は bind し直されないため、戻る時にも高さを合わせる。
+    override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
+        (holder as? EntryHolder)?.applyReveal((holder.itemView.parent as? View)?.width ?: 0)
+    }
+
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         if (holder is EntryHolder && holder.cardWrap === revealed) closeSwipe()
     }
@@ -262,8 +284,9 @@ internal class HistoryAdapter(
         }
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DateHeader) {
-            rail.passThroughLine = item.passThroughLine
-            rail.accentColor = historyColor(item.level)
+            rail.passThrough = if (item.passThroughLine != TimelineLineStyle.SOLID) null else {
+                spaceColor(item.above?.spaceId ?: 0L) to spaceColor(item.below?.spaceId ?: 0L)
+            }
             // Tighter vertical padding when a solid session line runs across midnight so the flow feels continuous.
             val topPad = if (item.passThroughLine == TimelineLineStyle.SOLID) activity.dp(6) else activity.dp(12)
             labelRow.setPadding(activity.dp(4), topPad, activity.dp(2), activity.dp(6))
@@ -410,14 +433,37 @@ internal class HistoryAdapter(
         private val chevron: View = card.getChildAt(5)
         private val archiveSwipeBtn: FrameLayout = cardWrap.getChildAt(0) as FrameLayout
         private val deleteSwipeBtn: TextView = cardWrap.getChildAt(1) as TextView
+        private var groupKey: String? = null
+
+        fun applyReveal(width: Int) {
+            val revealing = groupKey != null && groupKey == revealKey
+            val fraction = if (revealing) revealFraction else 1f
+            var height = ViewGroup.LayoutParams.WRAP_CONTENT
+            if (revealing && width > 0) {
+                row.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                // 測り直しの前に固定した高さがあっても、中身の高さから割り出す。
+                height = (cardWrap.measuredHeight * fraction).toInt()
+            }
+            if (row.layoutParams.height != height) {
+                row.layoutParams = row.layoutParams.apply { this.height = height }
+            }
+            rail.dotScale = fraction
+            cardWrap.alpha = fraction
+        }
 
         fun bind(item: HistoryTimelineBuilder.LibraryItem.TimelineEntry) {
             val palette = activity.themePalette
             bindRow(!item.isArchive, item.firstInDay, item.lastInDay)
-            rail.showDot = !item.nested
-            rail.topLine = item.topLine
-            rail.bottomLine = item.bottomLine
-            rail.accentColor = historyColor(item.level)
+            rail.style = RailStyle(
+                if (item.nested) RailDot.CHILD else RailDot.PLAIN,
+                spaceColor(item.spaceId), item.topLine, item.bottomLine,
+                railNeighbor(item.above), railNeighbor(item.below)
+            )
+            groupKey = item.groupKey
+            applyReveal((row.parent as? View)?.width ?: activity.window.decorView.width)
             // まとまりの中はアイコンの分だけ下げ、見出しの文字にそろえる。
             fav.visibility = if (item.nested) View.INVISIBLE else View.VISIBLE
             countBadge.visibility = View.GONE
@@ -475,10 +521,12 @@ internal class HistoryAdapter(
         fun bind(item: HistoryTimelineBuilder.LibraryItem.DomainGroup) {
             val palette = activity.themePalette
             bindRow(false, item.firstInDay, item.lastInDay)
-            rail.showDot = true
-            rail.topLine = item.topLine
-            rail.bottomLine = item.bottomLine
-            rail.accentColor = historyColor(item.level)
+            rail.style = RailStyle(
+                RailDot.GROUP, spaceColor(item.spaceId), item.topLine, item.bottomLine,
+                railNeighbor(item.above), railNeighbor(item.below)
+            )
+            groupKey = null
+            applyReveal(0)
             archiveBadge.visibility = View.GONE
             restoreBtn.visibility = View.GONE
             fav.visibility = View.VISIBLE

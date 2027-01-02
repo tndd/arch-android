@@ -23,7 +23,10 @@ internal class TabNavigationClient(
     /** 閲覧履歴への唯一の記録口。タイトルが後から届いた場合は TabChromeClient が更新する。 */
     private fun recordVisit(view: WebView, url: String) {
         val title = view.title?.takeIf { it.isNotBlank() } ?: (Uri.parse(url).host ?: url)
-        activity.state.addHistory(title, url, System.currentTimeMillis())
+        // お気に入りのようにスペースに属さないタブは、表示中のスペースで閲覧したとみなす。
+        val spaceId = activity.state.spaces.firstOrNull { space -> space.tabs.any { it.id == tabId } }?.id
+            ?: activity.state.currentSpaceId
+        activity.state.addHistory(title, url, System.currentTimeMillis(), spaceId)
     }
 
     override fun shouldOverrideUrlLoading(

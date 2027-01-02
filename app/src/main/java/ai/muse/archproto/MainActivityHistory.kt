@@ -1,5 +1,8 @@
 package ai.muse.archproto
 
+import android.animation.ValueAnimator
+import android.animation.AnimatorListenerAdapter
+import android.animation.Animator
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -471,7 +474,8 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
             }
         } else {
             val ts = System.currentTimeMillis()
-            activity.state.addArchive(title.ifBlank { url }, url, ts)
+            val spaceId = activity.state.history.firstOrNull { it.url == url && it.time == time }?.spaceId ?: 0L
+            activity.state.addArchive(title.ifBlank { url }, url, ts, spaceId)
             activity.saveState()
             refresh()
             activity.showUndoSnackbar("アーカイブに追加しました") {
@@ -552,9 +556,30 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         }
     }
 
+    private var revealAnimator: ValueAnimator? = null
+
+    /** まとまりの中の行は、高さを伸び縮みさせて出し入れする。線は行の配置に追従して切れない。 */
     private fun toggleGroup(key: String) {
-        if (!expandedGroups.add(key)) expandedGroups.remove(key)
-        refresh()
+        revealAnimator?.end()
+        val opening = key !in expandedGroups
+        if (opening) {
+            expandedGroups.add(key)
+            adapter.setReveal(recycler, key, 0f)
+            refresh()
+        }
+        revealAnimator = ValueAnimator.ofFloat(if (opening) 0f else 1f, if (opening) 1f else 0f).apply {
+            duration = GROUP_REVEAL_MS
+            addUpdateListener { adapter.setReveal(recycler, key, it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    revealAnimator = null
+                    if (!opening) expandedGroups.remove(key)
+                    adapter.setReveal(recycler, null, 1f)
+                    if (!opening) refresh()
+                }
+            })
+            start()
+        }
     }
 
     private fun showGroupMenu(group: HistoryTimelineBuilder.LibraryItem.DomainGroup) {
@@ -579,13 +604,17 @@ internal class HistoryController(private val activity: MainActivity) : OverlayPa
         val isArchive = mode == HistoryTabMode.ARCHIVE
         val rawRecords = if (isArchive) {
             activity.state.archive.map {
-                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = true, isArchived = true)
+                HistoryTimelineBuilder.RawRecord(
+                    it.title, it.url, it.time, isArchive = true, isArchived = true, spaceId = it.spaceId
+                )
             }
         } else {
             val archivedUrls = activity.state.archive.mapTo(HashSet()) { normalizeComparableUrl(it.url) }
             activity.state.history.map {
                 val archived = normalizeComparableUrl(it.url) in archivedUrls
-                HistoryTimelineBuilder.RawRecord(it.title, it.url, it.time, isArchive = false, isArchived = archived)
+                HistoryTimelineBuilder.RawRecord(
+                    it.title, it.url, it.time, isArchive = false, isArchived = archived, spaceId = it.spaceId
+                )
             }
         }
         val favVer: (String) -> Int = { host ->
@@ -634,3 +663,5 @@ internal fun MainActivity.isHistoryPageShown(): Boolean =
 internal fun MainActivity.refreshHistoryPage() {
     if (uiReady) historyController.refresh()
 }
+
+private const val GROUP_REVEAL_MS = 130L
