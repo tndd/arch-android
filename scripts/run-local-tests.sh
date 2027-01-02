@@ -2,7 +2,7 @@
 # 専用エミュレーターを複数台起動し、画面テストを分担して実行する。
 # 使い方: bash scripts/run-local-tests.sh [台数=3] [AVD名=Arch5021]
 # AVD は読み取り専用で起動するので、端末の中身は変わらない。
-# 画面は CI と同じ 320x640。SCREEN=native で AVD 本来の画面にする。
+# 一覧の高さを CI にそろえた小画面にする。SCREEN=native で AVD 本来の画面にする。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -53,7 +53,8 @@ prepare() {
     sleep 3
   done
   if [[ "$SCREEN" == ci ]]; then
-    adb -s "$serial" shell 'wm size 320x640; wm density 160'
+    # CI は 320x640。API 35 は画面下に 24px の余白が残るので、その分だけ高くする。
+    adb -s "$serial" shell 'wm size 320x664; wm density 160'
   fi
   # CI と同じく、公開サイトへつながらない状態にする。
   adb -s "$serial" shell 'cmd connectivity airplane-mode enable; svc wifi disable'
